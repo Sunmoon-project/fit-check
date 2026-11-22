@@ -56,7 +56,7 @@ import { bodySimilarity, splitReviews, matchReviews, BODY_SIM } from '../src/lib
 import { runHfTryOn, parseSse, spaceBaseUrl, isValidSpaceId, clearTryOnCache, garmentDescription, isTryOnSupported, DEFAULT_SPACE } from '../server/hfTryOn.js'
 
 import { toContribution, toBand, toDomain, contributionKey, ALLOWED_DOMAINS, SCHEMA_VERSION } from '../src/lib/contribution.js'
-import { MAX_STEPS, MAX_MS, STALL_LIMIT, STOP_REASONS, AUTO_TARGET, MORE_STEP, shouldStop, isSafeMoreButton, isReviewTab, isInnerScroller, loadTarget, loadResultText, toReportStop } from '../src/lib/reviewLoader.js'
+import { MAX_STEPS, MAX_MS, STALL_LIMIT, STOP_REASONS, AUTO_TARGET, MORE_STEP, shouldStop, isSafeMoreButton, isReviewTab, isInnerScroller, loadTarget, reviewPageLink, loadResultText, toReportStop } from '../src/lib/reviewLoader.js'
 import { CONSENT_SUMMARY, CONSENT_VERSION } from '../src/data/consent.js'
 import { loadConsent, purgeStaleConsent, saveConsent, enqueueContribution, loadContribQueue, recordsForUpload } from '../src/lib/storage.js'
 
@@ -1464,7 +1464,7 @@ test('content.js: 더보기 후보는 button으로 좁고, 중단은 대기를 �
   assert.ok(!src.includes('javascript:'))
   assert.ok(src.includes(`querySelectorAll('button, [role="button"]')`))
   assert.ok(src.includes('quietWait(STEP_QUIET_MS, STEP_WAIT_MS, state)') && src.includes('loader.wake()'))
-  assert.ok(src.includes('count, total, target }') && !src.includes('total: null'))
+  assert.ok(src.includes('count, total, target,') && !src.includes('total: null'))
   assert.ok(src.includes(`behavior: 'instant'`))
 })
 
@@ -1528,7 +1528,17 @@ test('reviewLoader: 자동은 30건까지, 더 불러오기는 누를 때마다 
   assert.equal(AUTO_TARGET, 30)
   assert.equal(MORE_STEP, 10)
   assert.equal(loadTarget(11, 'auto'), 30)
+  assert.equal(loadTarget(34, 'auto'), 44, '화면 요소가 이미 30을 넘으면 10건 더')
+  assert.equal(loadTarget(20, 'page'), 100)
   assert.equal(loadTarget(11, 'more'), 21)
+  {
+    const h = 'https://shop.com/p/1'
+    assert.equal(reviewPageLink('후기 전체보기', '/review/1', h), 'https://shop.com/review/1')
+    assert.equal(reviewPageLink('리뷰 (1,234) 전체보기', '/r', h), 'https://shop.com/r')
+    assert.equal(reviewPageLink('후기 전체보기', 'https://other.com/r', h), null, '다른 사이트로 가는 링크는 안 열어요')
+    assert.equal(reviewPageLink('구매하기', '/buy', h), null)
+    assert.equal(reviewPageLink('리뷰 더보기', '/p/1', h), null, '같은 주소면 따로 열 필요 없어요')
+  }
   assert.equal(loadTarget(30, 'more'), 40)
   assert.equal(loadTarget(null, 'more'), 10)
 })
@@ -3835,11 +3845,11 @@ const NO_FROM_TO = (texts) => !texts.some((t) => /건에서 .*건으로/.test(t)
 await atest('content.js(가짜 DOM, vm): 내 사이즈 찾기는 리뷰를 30건까지 자동으로 불러오고 진행 건수와 결과 한 줄을 보여준다', async () => {
   const { doc, clicks } = loadPage(11)
   const { texts, created } = await runContentInFakeDom(doc)
-  assert.equal(clicks.more, 2, '11 -> 21 -> 31건, 30건을 넘으면 멈춰요')
+  assert.equal(clicks.more, 9, '11 -> 31건(자동) -> 101건(더 모으기), 100건을 넘으면 멈춰요')
   assert.equal(clicks.buy, 0, '구매하기는 누르지 않아요')
-  assert.ok(texts.includes('불러온 리뷰 11건') && texts.includes('불러온 리뷰 31건'), '진행 건수')
+  assert.ok(texts.includes('불러온 리뷰 11건') && texts.includes('불러온 리뷰 31건') && texts.includes('불러온 리뷰 101건'), '진행 건수')
   assert.ok(created.some((e) => e.tagName === 'BUTTON' && e.textContent === '중단'), '자동 불러오기 중에도 중단 버튼')
-  assert.ok(texts.includes('리뷰 20건을 더 불러왔어요(총 31건)'), texts.filter((t) => t.includes('불러')).join('|'))
+  assert.ok(texts.includes('리뷰 90건을 더 불러왔어요(총 101건)'), texts.filter((t) => t.includes('불러')).join('|'))
   assert.ok(NO_FROM_TO(texts))
 })
 
@@ -3848,11 +3858,11 @@ await atest('content.js(가짜 DOM, vm): 리뷰 더 불러오기는 누를 때�
   const { texts, created } = await runContentInFakeDom(doc)
   const moreBtn = () => created.filter((e) => e.tagName === 'BUTTON' && e.textContent === '리뷰 더 불러오기').at(-1)
   await moreBtn()._l.click()
-  assert.equal(clicks.more, 3, '한 번 누르면 더보기 한 번(10건)')
-  assert.ok(texts.includes('리뷰 10건을 더 불러왔어요(총 41건)'), texts.filter((t) => t.includes('불러')).join('|'))
+  assert.equal(clicks.more, 10, '한 번 누르면 더보기 한 번(10건)')
+  assert.ok(texts.includes('리뷰 10건을 더 불러왔어요(총 111건)'), texts.filter((t) => t.includes('불러')).join('|'))
   await moreBtn()._l.click()
-  assert.equal(clicks.more, 4)
-  assert.ok(texts.includes('리뷰 10건을 더 불러왔어요(총 51건)'))
+  assert.equal(clicks.more, 11)
+  assert.ok(texts.includes('리뷰 10건을 더 불러왔어요(총 121건)'))
   assert.equal(clicks.buy, 0)
   assert.ok(NO_FROM_TO(texts))
 })
@@ -3870,11 +3880,12 @@ await atest('content.js(가짜 DOM, vm): 더보기가 없어 늘지 않으면 "N
   assert.ok(NO_FROM_TO(texts))
 })
 
-await atest('content.js(가짜 DOM, vm): 리뷰가 이미 30건 이상이면 자동으로 불러오지 않는다', async () => {
+await atest('content.js(가짜 DOM, vm): 리뷰가 30건 이상이면 30건 자동 단계는 건너뛰고 100건까지 더 모은다', async () => {
   const { doc, clicks } = loadPage(31)
   const { texts } = await runContentInFakeDom(doc)
-  assert.equal(clicks.more, 0)
-  assert.ok(!texts.some((t) => t.startsWith('불러온 리뷰')))
+  assert.equal(clicks.more, 7, '31 -> 101건')
+  assert.equal(clicks.buy, 0)
+  assert.ok(texts.includes('리뷰 70건을 더 불러왔어요(총 101건)'), texts.filter((t) => t.includes('불러')).join('|'))
 })
 
 // ---------- 신발 리뷰 수정 ----------

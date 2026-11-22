@@ -7,6 +7,10 @@ export const MORE_STEP = 10 // '리뷰 더 불러오기'를 한 번 누를 때 �
 export const MAX_STEPS = 15 // 한 번에 반복할 최대 횟수
 export const MAX_MS = 20000 // 한 번에 쓸 최대 시간
 export const STALL_LIMIT = 2 // 리뷰가 늘지 않은 단계가 이만큼 이어지면 멈춤
+// 후기 전체보기 페이지(보이지 않는 창)에서 모을 때: 상품 페이지보다 많이, 오래 모아요.
+export const PAGE_TARGET = 100
+export const PAGE_MAX_STEPS = 60
+export const PAGE_MAX_MS = 45000
 
 export const STOP_REASONS = ['no-more', 'limit-steps', 'limit-time', 'aborted', 'reached-total', 'reached-target']
 
@@ -27,16 +31,32 @@ export function toReportStop(reason) {
 /** 이번에 불러올 목표 건수: 자동(auto)은 AUTO_TARGET건까지, 더 불러오기(more)는 지금 건수 + MORE_STEP건 */
 export function loadTarget(current, mode) {
   const n = Number.isFinite(current) && current > 0 ? Math.floor(current) : 0
-  return mode === 'auto' ? AUTO_TARGET : n + MORE_STEP
+  // 자동은 AUTO_TARGET건, 다만 화면 요소 수가 이미 넘으면(사진 칸까지 세는 사이트) 지금보다 MORE_STEP건 더
+  return mode === 'page' ? Math.max(PAGE_TARGET, n + MORE_STEP) : mode === 'auto' ? Math.max(AUTO_TARGET, n + MORE_STEP) : n + MORE_STEP
 }
 
-export function shouldStop({ steps = 0, elapsedMs = 0, stalls = 0, aborted = false, count = 0, total = null, target = null } = {}) {
+// 리뷰 영역의 '후기 전체보기'·'리뷰 더보기' 같은 링크 중 같은 사이트의 다른 주소로 가는 것만 골라요. 아니면 null
+const REVIEW_PAGE_TEXT = /^(?:(?:상품\s?|구매\s?|전체\s?|포토\s?)?(?:후기|리뷰)\s?(?:\(?[\d,]+\)?\s?)?(?:전체\s?보기|모두\s?보기|더\s?보기|전체)|전체\s?(?:후기|리뷰)(?:\s?보기)?)\s?(?:\(?[\d,]+\)?)?\s?[>›→]?$/
+export function reviewPageLink(text, href, here) {
+  const t = String(text ?? '').replace(/\s+/g, ' ').trim()
+  if (!t || t.length > 24 || !REVIEW_PAGE_TEXT.test(t)) return null
+  try {
+    const u = new URL(href, here)
+    const h = new URL(here)
+    if (u.origin !== h.origin || (u.pathname === h.pathname && u.search === h.search)) return null
+    return u.href
+  } catch {
+    return null
+  }
+}
+
+export function shouldStop({ steps = 0, elapsedMs = 0, stalls = 0, aborted = false, count = 0, total = null, target = null, maxSteps = MAX_STEPS, maxMs = MAX_MS } = {}) {
   if (aborted) return 'aborted'
   if (Number.isFinite(total) && total > 0 && count >= total) return 'reached-total'
   if (Number.isFinite(target) && target > 0 && count >= target) return 'reached-target'
   if (stalls >= STALL_LIMIT) return 'no-more'
-  if (steps >= MAX_STEPS) return 'limit-steps'
-  if (elapsedMs >= MAX_MS) return 'limit-time'
+  if (steps >= maxSteps) return 'limit-steps'
+  if (elapsedMs >= maxMs) return 'limit-time'
   return null
 }
 
