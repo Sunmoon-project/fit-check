@@ -101,7 +101,8 @@ function useStore(onSaved) {
     } else return
     webview?.injectJavaScript(`window.__fcReply&&window.__fcReply(${msg.id},${JSON.stringify(result)});true;`)
     // 내 체형 시트에서 저장하면 잠깐 '저장했어요'를 보여 준 뒤 시트를 닫아요.
-    if (trusted && msg.op === 'set' && msg.payload[PROFILE_KEY]) setTimeout(() => onSaved?.(), 450)
+    // 사진·카메라로 잰 값을 바로 저장할 때(stay)는 결과 표를 보도록 시트를 닫지 않아요.
+    if (trusted && msg.op === 'set' && msg.payload[PROFILE_KEY] && !msg.stay) setTimeout(() => onSaved?.(), 450)
   }
   return { profile, onMessage }
 }

@@ -1,10 +1,12 @@
 // 웹 앱 페이지(허용한 주소)에서만 도는 브리지. 확장 대기열의 옷 정보를 웹 앱에 window.postMessage로 전달하고,
-// 웹 앱이 처리했다고 알려준(ack) 항목만 대기열에서 지워요. 네트워크 호출이 없고, 체형 정보는 다루지 않습니다.
-// 웹 페이지가 확장에 시킬 수 있는 일은 '대기열 다시 받기(ready)'와 '처리한 id 알리기(ack)' 둘뿐이에요.
+// 웹 앱이 처리했다고 알려준(ack) 항목만 대기열에서 지워요. 네트워크 호출이 없어요.
+// 웹 페이지가 확장에 시킬 수 있는 일은 '대기열 다시 받기(ready)', '처리한 id 알리기(ack)', '웹에서 저장한 체형 반영(profile)' 셋이에요.
+// 체형은 buildProfile로 다시 검사한 값만 확장 저장소(이 브라우저)에 넣어요.
 import {
   SYNC_QUEUE_KEY, isAllowedPage, postTargetOrigin, isTrustedMessage, pruneQueue, removeAcked,
-  makeDeliverMessage, parseAckMessage, isReadyMessage,
+  makeDeliverMessage, parseAckMessage, isReadyMessage, parseProfileMessage,
 } from '../src/lib/wardrobeSync.js'
+import { EXT_PROFILE_KEY, buildProfile } from '../src/lib/extProfile.js'
 
 function start() {
   const loc = window.location
@@ -27,6 +29,12 @@ function start() {
     if (!isTrustedMessage(event, window, loc)) return
     if (isReadyMessage(event.data)) {
       deliver()
+      return
+    }
+    const incoming = parseProfileMessage(event.data)
+    if (incoming) {
+      const { profile } = buildProfile(incoming)
+      if (profile) chrome.storage.local.set({ [EXT_PROFILE_KEY]: profile })
       return
     }
     const ids = parseAckMessage(event.data)

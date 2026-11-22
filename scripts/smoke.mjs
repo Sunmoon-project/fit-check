@@ -2896,13 +2896,15 @@ await atest('브리지(가짜 window): 허용 목록에 없는 페이지에서�
   }
 })
 
-test('빌드된 웹 앱 소스: 자동 가져오기 연결과 알림이 App에 있고, 확장 → 웹 메시지에 체형 정보 필드가 없다', () => {
+test('빌드된 웹 앱 소스: 자동 가져오기 연결과 알림이 App에 있고, 확장 → 웹 메시지에 체형 정보 필드가 없다(체형은 웹 → 확장만)', () => {
   const app = readFileSync(new URL('../src/App.jsx', import.meta.url), 'utf8')
   assert.ok(app.includes('connectExtensionSync') && app.includes('applyDelivery') && app.includes('sync-notice'))
   const sync = readFileSync(new URL('../src/lib/wardrobeSync.js', import.meta.url), 'utf8')
   assert.ok(!/preferredFit|footLength|loadProfile|EXT_PROFILE_KEY/.test(sync))
   const bridge = readFileSync(new URL('../extension/bridge.js', import.meta.url), 'utf8')
-  assert.ok(!/EXT_PROFILE_KEY|fitcheckProfile|innerHTML|eval\(/.test(bridge))
+  // 체형은 웹 → 확장 한 방향만: 브리지는 체형을 읽지 않고(get 없음), buildProfile을 거친 값만 써요.
+  assert.ok(!/get\(\s*EXT_PROFILE_KEY|fitcheckProfile|innerHTML|eval\(/.test(bridge))
+  assert.ok(/buildProfile\(incoming\)/.test(bridge) && /set\(\{ \[EXT_PROFILE_KEY\]: profile \}\)/.test(bridge))
   assert.ok(!bridge.includes("'*'"), 'targetOrigin 결정은 postTargetOrigin 한 곳')
 })
 
@@ -6612,6 +6614,19 @@ test('가격: 서버 파서는 JSON-LD 가격을 숫자로, 옷장 항목은 숫
   const html2 = textOf(render(WEB.PriceCompare, { wardrobe: [w('https://www.musinsa.com/products/1', '나이키 클럽 후디 BV2654-063', 79000), w('https://www.29cm.co.kr/products/2', '나이키 클럽 후디 BV2654-063', 69000)], onBack: () => {} }))
   assert.ok(html2.includes('가격 비교') && html2.includes('29CM') && html2.includes('최저') && html2.includes('69,000원'), html2.slice(0, 300))
 })
+
+// ---- 웹 체형 → 확장 ----
+{
+  const { makeProfileMessage, parseProfileMessage } = await import('../src/lib/wardrobeSync.js')
+  const { buildProfile } = await import('../src/lib/extProfile.js')
+  test('웹 체형 메시지: 모양이 맞으면 꺼내고, 확장은 buildProfile로 다시 검사해 저장', () => {
+    const p = { gender: 'male', height: 175, weight: 70, preferredFit: 'regular', measurements: { chest: '96', waist: '' } }
+    const got = parseProfileMessage(makeProfileMessage(p))
+    assert.deepEqual(buildProfile(got).profile.measurements, { chest: 96 })
+    assert.equal(parseProfileMessage({ source: 'fitcheck-ext', v: 1, type: 'profile', profile: p }), null, '확장이 보낸 척하는 메시지는 무시')
+    assert.ok(buildProfile({ ...p, height: 999 }).error, '이상한 값은 저장하지 않아요')
+  })
+}
 
 // ---- 카메라 자동 측정 자세 판정 (가짜 관절) ----
 {

@@ -14,7 +14,7 @@ const ext = (f) => readFileSync(resolve(root, 'dist-extension', f), 'utf8')
 const SHIM = `function __fcChrome(){
   var seq=0,cbs={};
   window.__fcReply=function(id,data){var f=cbs[id];delete cbs[id];if(f)f(data)};
-  function call(op,payload,cb){var id=++seq;cbs[id]=cb;window.ReactNativeWebView.postMessage(JSON.stringify({fc:1,id:id,op:op,payload:payload}))}
+  function call(op,payload,cb){var id=++seq;cbs[id]=cb;window.ReactNativeWebView.postMessage(JSON.stringify({fc:1,id:id,op:op,payload:payload,stay:!!window.__fcStay}))}
   return {fitcheckMobile:true,
     storage:{local:{get:function(k,cb){call('get',k,cb)},set:function(o,cb){call('set',o,cb)},remove:function(k,cb){call('remove',k,cb)}}},
     runtime:{lastError:null,getManifest:function(){return {version:'mobile'}},onMessage:{addListener:function(){}}}}

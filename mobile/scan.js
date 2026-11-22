@@ -111,7 +111,14 @@ async function measureImage(img) {
   if (!r.ok) return r.reason
   for (const [k] of PARTS) if (Number.isFinite(r.values[k])) f[`m-${k}`].value = r.values[k]
   showResult(img, pose, r, formula)
-  say(`직접 잰 치수 칸에 채웠어요. 확인하고 저장하기를 눌러 주세요.${r.warnings.length ? ` ${r.warnings.join(' ')}` : ''}`)
+  // 잰 값은 바로 저장해 쇼핑몰 분석에 그대로 쓰여요(시트는 닫지 않아요).
+  window.__fcStay = true
+  try {
+    form.requestSubmit()
+  } finally {
+    setTimeout(() => (window.__fcStay = false), 0)
+  }
+  say(`잰 치수를 저장했어요. 이제 쇼핑몰 분석에 바로 쓰여요.${r.warnings.length ? ` ${r.warnings.join(' ')}` : ''}`)
   return null
 }
 
