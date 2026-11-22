@@ -64,7 +64,20 @@ button.secondary:active{transform:scale(.98);background:#1b64da}
 .scan-tip{margin:12px 2px 0;font-size:14px;line-height:1.5;color:var(--sub);text-wrap:pretty}
 .scan-msg{margin:10px 2px 0;font-size:14px;font-weight:600;line-height:1.5;color:var(--accent)}
 .scan-msg:empty{display:none}
-.scan-msg.err{color:#e5484d}`
+.scan-msg.err{color:#e5484d}
+.scan-result{margin-top:14px;padding:14px;border-radius:14px;background:#fff}
+.scan-fig{position:relative;display:flex;justify-content:center;background:#191f28;border-radius:12px;overflow:hidden}
+.scan-fig img{display:block;max-width:100%;max-height:340px}
+.scan-fig svg{position:absolute;inset:0;width:100%;height:100%}
+.scan-table{width:100%;margin-top:14px;border-collapse:collapse;font-size:15px;font-variant-numeric:tabular-nums}
+.scan-table th,.scan-table td{padding:10px 4px;text-align:right;border-bottom:1px solid var(--line)}
+.scan-table tr:last-child th,.scan-table tr:last-child td{border-bottom:0}
+.scan-table tr:first-child th{padding-top:0;font-size:12px;font-weight:600;color:var(--mute)}
+.scan-table th:first-child{text-align:left;color:var(--ink);font-weight:700}
+.scan-table th i{display:inline-block;width:10px;height:10px;margin-right:8px;border-radius:50%;vertical-align:0}
+.scan-table td{color:var(--sub)}
+.scan-table td.v{color:var(--ink);font-weight:800;font-size:17px}
+.scan-unit{margin:10px 0 0;font-size:13px;color:var(--mute)}`
 
 // 사진으로 치수 재기(mobile/scan.js): 앱에만 넣어요. 확장은 외부 코드를 받지 않지만, 앱은 웹과 같이 MediaPipe를 내려받아요.
 const tmp = mkdtempSync(resolve(tmpdir(), 'fitcheck-scan-'))

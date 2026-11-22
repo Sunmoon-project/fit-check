@@ -12,7 +12,7 @@ const SHOULDER_K = 1.27
 const DEPTH = { chest: 0.72, waist: 0.75, hip: 0.8 } // 앞뒤 두께 ÷ 좌우 너비 (가정)
 // 가슴 단면은 타원보다 각져 있어 타원 둘레가 실제보다 8% 안팎 작게 나와요 (평균 체형 폭·두께로 비교한 값).
 const GIRTH_K = { chest: 1.08, waist: 1, hip: 1 }
-const BAND = { chest: 0.33, waist: 0.62, hip: 1.08 } // 어깨선(0)~골반 관절선(1) 사이 상대 높이
+export const BAND = { chest: 0.33, waist: 0.62, hip: 1.08 } // 어깨선(0)~골반 관절선(1) 사이 상대 높이
 const ARM_W = 0.055 // 팔 두께 ≈ 키의 5.5% (팔 중심선에서 몸통 쪽으로 이만큼의 절반을 빼요)
 const PHOTO_WEIGHT = 0.6
 const MAX_DEV = 0.12
