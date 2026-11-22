@@ -10,8 +10,8 @@
       "supportsTablet": true,
       "bundleIdentifier": "com.fitcheck.mobile",
       "infoPlist": {
-        "NSCameraUsageDescription": "전신 사진을 찍어 어깨·가슴·허리 치수를 재요. 사진은 휴대폰 안에서만 분석하고 어디로도 보내지 않아요.",
-        "NSPhotoLibraryUsageDescription": "앨범의 전신 사진으로 치수를 재요. 사진은 휴대폰 안에서만 분석하고 어디로도 보내지 않아요."
+        "NSCameraUsageDescription": "전신 사진을 찍어 어깨·가슴·허리 치수를 재요. 치수는 휴대폰 안에서만 재고, '입혀 보기'를 누를 때만 사진이 합성 AI로 보내져요.",
+        "NSPhotoLibraryUsageDescription": "앨범의 전신 사진으로 치수를 재거나 옷을 입혀 봐요. 치수는 휴대폰 안에서만 재고, '입혀 보기'를 누를 때만 사진이 합성 AI로 보내져요."
       }
     },
     "android": {
