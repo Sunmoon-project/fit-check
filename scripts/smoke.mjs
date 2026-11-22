@@ -6614,6 +6614,16 @@ test('가격: 서버 파서는 JSON-LD 가격을 숫자로, 옷장 항목은 숫
   })
 }
 
+// ---- 모바일 입어 보기: 전신 사진은 앱 화면만 ----
+test('모바일 앱 소스: 쇼핑몰 화면은 전신 사진(fitcheckPhoto)을 읽거나 쓰지 못하고, 입어 보기는 https 옷 사진만 받는다', () => {
+  const app = readFileSync(new URL('../mobile/App.js', import.meta.url), 'utf8')
+  assert.ok(app.includes("const privateKey = (k, trusted) => BAD_KEY.has(k) || (!trusted && k === PHOTO_KEY)"))
+  assert.equal((app.match(/!privateKey\(k, trusted\)/g) || []).length, 3, 'get·set·remove 모두')
+  assert.ok(/msg\.op === 'tryon'[\s\S]{0,300}\^https/.test(app))
+  const content = readFileSync(new URL('../extension/content.js', import.meta.url), 'utf8')
+  assert.ok(/MOBILE && typeof chrome\.fitcheckTryOn === 'function'/.test(content), '확장(데스크톱)에서는 입어 보기 버튼이 없어요')
+})
+
 // ---- 카메라 자동 측정 자세 판정 (가짜 관절) ----
 {
   const { checkPose, poseMotion, STILL_MOTION } = await import('../src/lib/poseCheck.js')

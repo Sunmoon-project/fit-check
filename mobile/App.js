@@ -7,7 +7,7 @@ import { SafeAreaProvider, SafeAreaView } from 'react-native-safe-area-context'
 import { WebView } from 'react-native-webview'
 import AsyncStorage from '@react-native-async-storage/async-storage'
 import { SymbolView } from 'expo-symbols'
-import { CONTENT_JS, PROFILE_HTML } from './injected'
+import { CONTENT_JS, PROFILE_HTML, TRYON_HTML } from './injected'
 
 const STORE_KEY = 'fitcheck.store.v1'
 // 저장소 통로를 쓸 수 있는 쇼핑몰 (확장 manifest의 content_scripts matches와 같아요).
@@ -23,6 +23,9 @@ function isBridgeHost(url) {
 }
 const BAD_KEY = new Set(['__proto__', 'constructor', 'prototype'])
 const PROFILE_KEY = 'fitcheckProfile' // src/lib/extProfile.js의 EXT_PROFILE_KEY와 같아야 해요
+// 내 전신 사진(입어 보기용). 쇼핑몰 페이지 스크립트도 이 저장 통로를 흉내 낼 수 있어서, 앱이 만든 화면(trusted)만 읽고 써요.
+const PHOTO_KEY = 'fitcheckPhoto'
+const privateKey = (k, trusted) => BAD_KEY.has(k) || (!trusted && k === PHOTO_KEY)
 const MALLS = [
   ['무신사', 'musinsa.com', 'https://www.musinsa.com'],
   ['29CM', '29cm.co.kr', 'https://www.29cm.co.kr'],
@@ -60,7 +63,7 @@ const FIT_LABEL = { slim: '슬림', regular: '레귤러', relaxed: '오버핏' }
 
 // 확장의 chrome.storage.local 대용. 값 전체를 한 덩어리로 저장해요.
 // ponytail: 저장할 때마다 전체를 다시 써요. 학습 샘플이 수 MB로 커지면 키별 저장으로 바꾸세요.
-function useStore(onSaved) {
+function useStore(onSaved, onTryOn) {
   const ref = useRef(null) // null이면 아직 읽는 중
   const [profile, setProfile] = useState(null)
   const ready = useRef(
@@ -90,14 +93,19 @@ function useStore(onSaved) {
     if (msg.op === 'get') {
       const keys = msg.payload == null ? Object.keys(data) : [].concat(typeof msg.payload === 'object' && !Array.isArray(msg.payload) ? Object.keys(msg.payload) : msg.payload)
       result = {}
-      for (const k of keys) if (typeof k === 'string' && Object.hasOwn(data, k)) result[k] = data[k]
+      for (const k of keys) if (typeof k === 'string' && !privateKey(k, trusted) && Object.hasOwn(data, k)) result[k] = data[k]
     } else if (msg.op === 'set' || msg.op === 'remove') {
       if (msg.op === 'set') {
         if (!msg.payload || typeof msg.payload !== 'object' || Array.isArray(msg.payload)) return
-        for (const [k, v] of Object.entries(msg.payload)) if (!BAD_KEY.has(k)) data[k] = v
-      } else for (const k of [].concat(msg.payload)) if (typeof k === 'string' && !BAD_KEY.has(k)) delete data[k]
+        for (const [k, v] of Object.entries(msg.payload)) if (!privateKey(k, trusted)) data[k] = v
+      } else for (const k of [].concat(msg.payload)) if (typeof k === 'string' && !privateKey(k, trusted)) delete data[k]
       setProfile(data[PROFILE_KEY] || null)
       await AsyncStorage.setItem(STORE_KEY, JSON.stringify(data)).catch(() => {})
+    } else if (msg.op === 'tryon') {
+      // 쇼핑몰 카드의 '입어 보기': 옷 사진 주소(https)·종류·이름만 받아 앱의 입어 보기 시트를 열어요.
+      const p = msg.payload
+      if (!p || typeof p.garment !== 'string' || !/^https:\/\//i.test(p.garment) || !['top', 'outer'].includes(p.category)) return
+      onTryOn?.({ garment: p.garment.slice(0, 2000), category: p.category, name: typeof p.name === 'string' ? p.name.slice(0, 100) : '' })
     } else return
     webview?.injectJavaScript(`window.__fcReply&&window.__fcReply(${msg.id},${JSON.stringify(result)});true;`)
     // 내 체형 시트에서 저장하면 잠깐 '저장했어요'를 보여 준 뒤 시트를 닫아요.
@@ -207,12 +215,14 @@ function Home({ profile, onProfile, onOpen }) {
 
 export default function App() {
   const [showProfile, setShowProfile] = useState(false)
-  const store = useStore(() => setShowProfile(false))
+  const [tryOn, setTryOn] = useState(null) // 입어 보기 시트: { garment, category, name }
+  const store = useStore(() => setShowProfile(false), setTryOn)
   const [url, setUrl] = useState(null) // null이면 홈 화면
   const [address, setAddress] = useState('')
   const [canGoBack, setCanGoBack] = useState(false)
   const web = useRef(null)
   const profileWeb = useRef(null)
+  const tryOnWeb = useRef(null)
 
   function open(next) {
     const u = toUrl(next)
@@ -306,6 +316,27 @@ export default function App() {
               onMessage={(e) => store.onMessage(profileWeb.current, e, true)}
               keyboardDisplayRequiresUserAction={false}
             />
+          </View>
+        </Modal>
+
+        <Modal visible={!!tryOn} animationType="slide" presentationStyle="pageSheet" onRequestClose={() => setTryOn(null)}>
+          <View style={s.sheet}>
+            <View style={s.sheetHead}>
+              <Text lineBreakStrategyIOS="hangul-word" style={s.sheetTitle}>입어 보기</Text>
+              <Btn style={s.close} onPress={() => setTryOn(null)} label="닫기">
+                <Icon name="xmark" size={14} color={C.sub} />
+              </Btn>
+            </View>
+            {tryOn && (
+              <WebView
+                ref={tryOnWeb}
+                style={s.flex}
+                originWhitelist={['*']}
+                source={{ html: TRYON_HTML, baseUrl: 'https://fitcheck.local/' }}
+                injectedJavaScriptBeforeContentLoaded={`window.__fcTryOn=${JSON.stringify(tryOn)};true;`}
+                onMessage={(e) => store.onMessage(tryOnWeb.current, e, true)}
+              />
+            )}
           </View>
         </Modal>
       </SafeAreaView>

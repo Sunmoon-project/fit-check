@@ -111,6 +111,8 @@ async function measureImage(img) {
   if (!r.ok) return r.reason
   for (const [k] of PARTS) if (Number.isFinite(r.values[k])) f[`m-${k}`].value = r.values[k]
   showResult(img, pose, r, formula)
+  // 잰 사진은 '입어 보기'에도 쓰게 기기에만 저장해요(쇼핑몰 화면은 이 사진을 읽을 수 없어요).
+  if (/^data:image\//.test(img.src || '')) window.chrome.storage.local.set({ fitcheckPhoto: img.src })
   // 잰 값은 바로 저장해 쇼핑몰 분석에 그대로 쓰여요(시트는 닫지 않아요).
   window.__fcStay = true
   try {

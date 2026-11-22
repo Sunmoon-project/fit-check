@@ -310,6 +310,7 @@ tr.rec .cv{color:#9fe0ba}
 .wrap.m .card.min .fold{display:block}
 .wrap.m .card.min .hd{cursor:pointer}
 .ex{display:none}
+.wrap.m .btn.tryon{display:block;width:100%;margin:10px 0 2px;height:46px;border:0;border-radius:12px;background:#e8f3ff;color:#3182f6;font-size:15px;font-weight:700}
 @keyframes sheetIn{from{transform:translateY(40%);opacity:0}}
 @media (prefers-reduced-motion: reduce){*{transition:none!important;animation:none!important}}
 `
@@ -2079,6 +2080,13 @@ function renderResult(r) {
     if (noticeBox) card.append(noticeBox)
     if (r.recommendedSize) card.append(el('div', 'size', r.recommendedLabel || r.recommendedSize))
     card.append(el('p', 'sum', r.manual ? `${r.summary} · 직접 입력한 사이즈표` : r.summary))
+    // 모바일 앱만: 내 사진에 이 옷을 입혀 보는 앱 시트를 열어요(옷 사진 주소만 넘기고, 합성은 앱 화면이 해요). 확장은 네트워크를 쓰지 않아요.
+    if (MOBILE && typeof chrome.fitcheckTryOn === 'function' && /^https:\/\//i.test(r.image || '') && (r.category === 'top' || r.category === 'outer')) {
+      const t = el('button', 'btn tryon', '내 사진에 입혀 보기')
+      t.type = 'button'
+      t.addEventListener('click', () => chrome.fitcheckTryOn({ garment: r.image, category: r.category, name: r.name || '' }))
+      card.append(t)
+    }
     const fold = el('div', 'fold')
     if (!r.sizeFeelUsed) {
       fold.append(loadMoreBlock(r))
