@@ -309,7 +309,7 @@ tr.rec .cv{color:#9fe0ba}
 .wrap.m .card.min{transform:translateY(calc(100% - 46px - env(safe-area-inset-bottom) / 1.25));overflow:hidden}
 .wrap.m .card.min .fold{display:block}
 .wrap.m .card.min .hd{cursor:pointer}
-.wrap.m .ex{display:none}
+.ex{display:none}
 @keyframes sheetIn{from{transform:translateY(40%);opacity:0}}
 @media (prefers-reduced-motion: reduce){*{transition:none!important;animation:none!important}}
 `
@@ -1642,52 +1642,6 @@ async function analyzeLearning(profile, opts) {
   return out
 }
 
-// 학습값 사용 표시와 초기화 버튼 (학습값이 있을 때만)
-function learningBlock(r) {
-  const l = r.learning
-  if (!l) return null
-  const box = el('div', 'tiny lrn')
-  const line = el('p', 'tiny', l.text)
-  line.setAttribute('role', 'status')
-  box.append(line, el('p', 'tiny ex', `${LEARNING_NOTE} ${LEARNING_STORAGE_NOTE}`))
-  const btn = el('button', 'btn', '학습값 초기화')
-  btn.type = 'button'
-  btn.addEventListener('click', async () => {
-    btn.disabled = true
-    try {
-      await resetLearning(chromeAdapter(chrome.storage.local, chrome.runtime))
-      line.textContent = '학습값과 모은 샘플을 모두 지웠어요. 다음 분석부터 기본 기준으로 판정해요.'
-    } catch {
-      line.textContent = '초기화하지 못했어요. 다시 눌러 주세요.'
-      btn.disabled = false
-    }
-  })
-  box.append(btn)
-  return box
-}
-
-// 사이즈표 모음 안내와 비우기 버튼 (사이즈표를 읽어 저장한 상품에서만)
-function chartDbBlock(r) {
-  if (!r.chartRecord) return null
-  const box = el('div', 'tiny lrn')
-  const line = el('p', 'tiny ex', `이 상품의 사이즈표를 사이즈표 모음에 저장했어요. ${SIZE_CHART_DB_STORAGE_NOTE}`)
-  line.setAttribute('role', 'status')
-  const btn = el('button', 'btn', '사이즈표 모음 비우기')
-  btn.type = 'button'
-  btn.addEventListener('click', async () => {
-    btn.disabled = true
-    try {
-      await createSizeChartDb(chromeAdapter(chrome.storage.local, chrome.runtime)).clear()
-      line.textContent = '저장된 사이즈표를 모두 지웠어요.'
-    } catch {
-      line.textContent = '비우지 못했어요. 다시 눌러 주세요.'
-      btn.disabled = false
-    }
-  })
-  box.append(line, btn)
-  return box
-}
-
 // 불러온 뒤 다시 분석하고 결과 한 줄과 진단 값을 붙여요. before는 불러오기 전 카드에 보이던 리뷰 수예요.
 async function reanalyzeAfterLoad(profile, before, res) {
   let next
@@ -2053,7 +2007,7 @@ function usedCard(card, r) {
   card.append(el('p', 'tiny', `근거: ${r.basisLabel}${r.approx ? ' (근사/추정)' : ''} · 후기 없이 판매글로 계산`))
   if (r.perSize?.length) card.append(el('p', 'tiny', `사이즈별: ${r.perSize.map((p) => `${p.size} ${p.label}`).join(' · ')}`))
   // 사진 역검색은 서버가 필요해서 확장에서는 호출하지 않아요(확장은 네트워크 호출 없음). 웹 앱의 '중고 상품 분석'으로 가는 링크만 둬요.
-  const photoLink = el('a', 'weblink', '사진으로 같은 상품 찾기 (웹 앱)')
+  const photoLink = el('a', 'weblink', '핏체크 사이트로 이동')
   photoLink.href = WEB_APP_OPEN_URL
   photoLink.target = '_blank'
   photoLink.rel = 'noopener noreferrer'
@@ -2177,16 +2131,7 @@ function renderResult(r) {
     const dist = fitDistBlock(r.reviewViews)
     if (dist) summarySlot.append(dist)
 
-    // 학습값·사이즈표 모음 안내는 길어서 접어 둬요 (내용과 버튼은 그대로).
-    const learnBox = learningBlock(r)
-    const chartDbBox = chartDbBlock(r)
-    // 모바일 앱에서는 저장 데이터 관리 칸을 보이지 않아요(값은 그대로 저장·사용해요).
-    if (!MOBILE && (learnBox || chartDbBox)) {
-      const data = section('이 브라우저에 저장된 데이터')
-      if (learnBox) data.body.append(learnBox)
-      if (chartDbBox) data.body.append(chartDbBox)
-      fold.append(data.det)
-    }
+    // 학습값·사이즈표 모음 관리 칸은 사용자에게 필요 없어서 보이지 않아요(값은 그대로 저장·사용해요).
     if (r.diagnostics) {
       const rep = section('문제가 있나요? 진단 리포트')
       rep.body.append(reportBlock(formatReport(r.diagnostics)))

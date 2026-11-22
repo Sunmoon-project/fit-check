@@ -5317,7 +5317,7 @@ test('학습 표시: 학습값이 있을 때만 상태 한 줄이 나온다', ()
   assert.ok(learningStatus(m, 'bottom').text.startsWith('학습값 모으는 중'))
 })
 
-await atest('학습 표시: 확장 카드(가짜 DOM, vm)에 학습값 사용 중 표시가 있고 초기화 버튼이 저장된 학습값을 지운다', async () => {
+await atest('학습 표시: 확장 카드(가짜 DOM, vm)는 학습값으로 분석하지만 관리 칸은 보이지 않는다', async () => {
   const html = VIEW_HTML(chartTable(OPTION_LIST_LABELS()))
   const first = analyzePage(fakeDocument(html), 'https://shop.example/products/1', buildProfile({ gender: 'male', height: '175', weight: '70', preferredFit: 'regular' }).profile, '0.1.0')
   assert.equal(first.status, 'ok')
@@ -5327,17 +5327,8 @@ await atest('학습 표시: 확장 카드(가짜 DOM, vm)에 학습값 사용 �
   const store = new Map([[LEARN_KEY, JSON.stringify({ schemaVersion: LEARN_SCHEMA_VERSION, samples, model: trainModel(samples, EASE_RULES) })]])
   const { texts, created } = await runContentInFakeDom(html, {}, {}, store)
   assert.ok(!texts.some((t) => t.includes('분석 중 문제가 생겼어요')))
-  assert.ok(texts.includes('학습값 사용 중(샘플 20건)'), '사용 중 표시')
-  assert.ok(texts.some((t) => t.includes('이 브라우저에만 저장돼요')))
-  const btn = created.find((e) => e.className === 'btn' && e.textContent === '학습값 초기화')
-  assert.ok(btn, '초기화 버튼')
-  btn.click()
-  for (let i = 0; i < 50 && !texts.some((t) => t.includes('학습값과 모은 샘플을 모두 지웠어요')); i++) await new Promise((r) => setTimeout(r, 10))
-  assert.equal(store.has(LEARN_KEY), false, '저장된 학습값이 지워졌다')
-  assert.ok(texts.some((t) => t.includes('학습값과 모은 샘플을 모두 지웠어요')))
-  // 학습값 없이 실행하면 표시도 버튼도 없다
-  const plain = await runContentInFakeDom(html)
-  assert.ok(!plain.texts.some((t) => t.includes('학습값 사용 중')) && !plain.created.some((e) => e.textContent === '학습값 초기화'))
+  // 학습값은 그대로 쓰지만 관리 칸(사용 중 표시·초기화 버튼)은 사용자에게 보이지 않아요.
+  assert.ok(!texts.some((t) => t.includes('학습값 사용 중')) && !created.some((e) => e.textContent === '학습값 초기화'))
 })
 
 test('학습 표시: 웹 결과 화면(서버 렌더)에 학습값 사용 중 표시와 초기화 버튼이 있고, 없으면 나오지 않는다', () => {
@@ -5499,7 +5490,7 @@ test('가짜 HTML: JSON-LD Product의 브랜드와 품번을 사이즈표 모음
   assert.deepEqual([none.chartBrand, none.chartCode], ['', ''])
 })
 
-await atest('사이즈표 DB: 확장(가짜 DOM, vm)이 사이즈표를 읽은 상품만 저장하고 후기 글은 저장하지 않으며 비우기 버튼이 지운다', async () => {
+await atest('사이즈표 DB: 확장(가짜 DOM, vm)이 사이즈표를 읽은 상품만 저장하고 후기 글은 저장하지 않는다', async () => {
   const html = VIEW_HTML(chartTable(OPTION_LIST_LABELS()))
   const store = new Map()
   const { texts, created } = await runContentInFakeDom(html, {}, {}, store)
@@ -5511,12 +5502,7 @@ await atest('사이즈표 DB: 확장(가짜 DOM, vm)이 사이즈표를 읽은 �
   assert.deepEqual(saved.entries[0].sizeChart.headers.slice(1), ['총장', '어깨', '가슴', '소매'])
   const raw = store.get(SIZE_CHART_DB_KEY)
   for (const piece of ['ZQOTHER', '소재가 부드럽고', 'onerror', '"height"', '"weight"']) assert.ok(!raw.includes(piece), piece)
-  assert.ok(texts.some((t) => t.includes('이 브라우저에만 저장돼요')))
-  const btn = created.find((e) => e.className === 'btn' && e.textContent === '사이즈표 모음 비우기')
-  assert.ok(btn, '비우기 버튼')
-  btn.click()
-  for (let i = 0; i < 50 && store.has(SIZE_CHART_DB_KEY); i++) await new Promise((r) => setTimeout(r, 10))
-  assert.equal(store.has(SIZE_CHART_DB_KEY), false)
+  assert.ok(!created.some((e) => e.textContent === '사이즈표 모음 비우기'), '관리 버튼은 카드에 보이지 않아요(웹 사이즈표 탭에서 관리)')
   // 사이즈표를 못 읽은 상품은 저장하지 않고 버튼도 없다
   const noChartStore = new Map()
   const nc = await runContentInFakeDom(wrapBody(NOCHART_HTML), {}, {}, noChartStore)
