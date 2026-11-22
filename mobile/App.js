@@ -297,7 +297,11 @@ export default function App() {
               ref={profileWeb}
               style={s.flex}
               originWhitelist={['*']}
-              source={{ html: PROFILE_HTML }}
+              // 카메라(getUserMedia)는 https 출처에서만 열려서 가상의 https 주소를 기준으로 둬요(실제로 접속하지 않아요).
+              source={{ html: PROFILE_HTML, baseUrl: 'https://fitcheck.local/' }}
+              allowsInlineMediaPlayback
+              mediaPlaybackRequiresUserAction={false}
+              mediaCapturePermissionGrantType="grantIfSameHostElseDeny"
               onMessage={(e) => store.onMessage(profileWeb.current, e, true)}
               keyboardDisplayRequiresUserAction={false}
             />

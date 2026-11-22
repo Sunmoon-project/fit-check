@@ -77,7 +77,15 @@ button.secondary:active{transform:scale(.98);background:#1b64da}
 .scan-table th i{display:inline-block;width:10px;height:10px;margin-right:8px;border-radius:50%;vertical-align:0}
 .scan-table td{color:var(--sub)}
 .scan-table td.v{color:var(--ink);font-weight:800;font-size:17px}
-.scan-unit{margin:10px 0 0;font-size:13px;color:var(--mute)}`
+.scan-unit{margin:10px 0 0;font-size:13px;color:var(--mute)}
+.scan-pick{margin:8px 0 0;height:44px;border:0;background:none;color:var(--sub);font-size:15px;font-weight:600;text-decoration:underline;text-underline-offset:3px}
+.cam{position:fixed;inset:0;z-index:10;background:#000;display:flex;flex-direction:column;justify-content:flex-end}
+.cam video{position:absolute;inset:0;width:100%;height:100%;object-fit:cover}
+.cam video.mirror{transform:scaleX(-1)}
+.cam-count{position:absolute;top:38%;left:0;right:0;text-align:center;font-size:120px;font-weight:800;color:#fff;text-shadow:0 4px 24px rgba(0,0,0,.4)}
+.cam-say{position:relative;margin:0 20px 16px;padding:16px 18px;border-radius:16px;background:rgba(25,31,40,.78);color:#fff;font-size:20px;font-weight:700;line-height:1.4;text-align:center;word-break:keep-all}
+.cam-bar{position:relative;display:flex;gap:10px;padding:0 20px calc(20px + env(safe-area-inset-bottom))}
+.cam-bar button{flex:1;margin:0;height:52px;border:0;border-radius:14px;background:rgba(25,31,40,.78);color:#fff;font-size:16px;font-weight:700}`
 
 // 사진으로 치수 재기(mobile/scan.js): 앱에만 넣어요. 확장은 외부 코드를 받지 않지만, 앱은 웹과 같이 MediaPipe를 내려받아요.
 const tmp = mkdtempSync(resolve(tmpdir(), 'fitcheck-scan-'))

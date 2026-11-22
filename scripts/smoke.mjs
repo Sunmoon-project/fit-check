@@ -6602,6 +6602,34 @@ test('가격: 서버 파서는 JSON-LD 가격을 숫자로, 옷장 항목은 숫
   assert.ok(html2.includes('가격 비교') && html2.includes('29CM') && html2.includes('최저') && html2.includes('69,000원'), html2.slice(0, 300))
 })
 
+// ---- 카메라 자동 측정 자세 판정 (가짜 관절) ----
+{
+  const { checkPose, poseMotion, STILL_MOTION } = await import('../src/lib/poseCheck.js')
+  const pose = (over = {}) => {
+    const L = Array.from({ length: 33 }, () => ({ x: 0.5, y: 0.5, visibility: 1 }))
+    const set = { 2: [0.48, 0.12], 5: [0.52, 0.12], 11: [0.4, 0.25], 12: [0.6, 0.25], 15: [0.3, 0.5], 16: [0.7, 0.5], 23: [0.45, 0.52], 24: [0.55, 0.52], 27: [0.46, 0.9], 28: [0.54, 0.9], ...over }
+    for (const [k, v] of Object.entries(set)) L[k] = v === null ? { x: 0, y: 0, visibility: 0.1 } : { x: v[0], y: v[1], visibility: 1 }
+    return L
+  }
+  test('카메라 자세 판정: 전신·가운데·정면·팔 벌림이면 ok, 아니면 고칠 점 한 문장', () => {
+    assert.equal(checkPose(pose()).ok, true)
+    assert.equal(checkPose(null).code, 'none')
+    assert.equal(checkPose(pose({ 27: null })).code, 'feet')
+    assert.equal(checkPose(pose({ 2: [0.48, 0.01], 5: [0.52, 0.01] })).code, 'edge')
+    assert.equal(checkPose(pose({ 2: [0.48, 0.4], 5: [0.52, 0.4], 27: [0.46, 0.7], 28: [0.54, 0.7] })).code, 'far')
+    const shift = Object.fromEntries(Object.entries({ 11: [0.1, 0.25], 12: [0.3, 0.25], 23: [0.15, 0.52], 24: [0.25, 0.52], 15: [0.02, 0.5], 16: [0.38, 0.5] }))
+    assert.equal(checkPose(pose(shift)).code, 'side')
+    assert.equal(checkPose(pose({ 11: [0.47, 0.25], 12: [0.53, 0.25] })).code, 'turn', '옆으로 서면 어깨가 좁아 보여요')
+    assert.equal(checkPose(pose({ 15: [0.44, 0.5], 16: [0.56, 0.5] })).code, 'arms', '손이 몸에 붙음')
+    assert.ok(checkPose(pose({ 27: null })).say.length < 40, '소리로 읽을 짧은 문장')
+  })
+  test('카메라 자세 판정: 같은 자세면 움직임 0, 크게 움직이면 기준보다 커요', () => {
+    assert.equal(poseMotion(pose(), pose()), 0)
+    assert.ok(poseMotion(pose(), pose({ 11: [0.45, 0.3], 12: [0.65, 0.3], 23: [0.5, 0.57], 24: [0.6, 0.57] })) > STILL_MOTION)
+    assert.equal(poseMotion(null, pose()), Infinity)
+  })
+}
+
 // ---- 사이즈 추천 근거 (fitRationale) ----
 {
   const { generateFitComment: gen, fitRationale, eunNeun } = await import('../src/lib/fitEngine.js')
