@@ -56,7 +56,7 @@ import { bodySimilarity, splitReviews, matchReviews, BODY_SIM } from '../src/lib
 import { runHfTryOn, parseSse, spaceBaseUrl, isValidSpaceId, clearTryOnCache, garmentDescription, isTryOnSupported, DEFAULT_SPACE } from '../server/hfTryOn.js'
 
 import { toContribution, toBand, toDomain, contributionKey, ALLOWED_DOMAINS, SCHEMA_VERSION } from '../src/lib/contribution.js'
-import { MAX_STEPS, MAX_MS, STALL_LIMIT, STOP_REASONS, AUTO_TARGET, MORE_STEP, shouldStop, isSafeMoreButton, isReviewTab, isInnerScroller, loadTarget, loadResultText, toReportStop } from '../src/lib/reviewLoader.js'
+import { MAX_STEPS, MAX_MS, STALL_LIMIT, STOP_REASONS, AUTO_TARGET, MORE_STEP, shouldStop, isSafeMoreButton, isReviewTab, isInnerScroller, loadTarget, reviewPageLink, loadResultText, toReportStop } from '../src/lib/reviewLoader.js'
 import { CONSENT_SUMMARY, CONSENT_VERSION } from '../src/data/consent.js'
 import { loadConsent, purgeStaleConsent, saveConsent, enqueueContribution, loadContribQueue, recordsForUpload } from '../src/lib/storage.js'
 
@@ -1464,7 +1464,7 @@ test('content.js: 더보기 후보는 button으로 좁고, 중단은 대기를 �
   assert.ok(!src.includes('javascript:'))
   assert.ok(src.includes(`querySelectorAll('button, [role="button"]')`))
   assert.ok(src.includes('quietWait(STEP_QUIET_MS, STEP_WAIT_MS, state)') && src.includes('loader.wake()'))
-  assert.ok(src.includes('count, total, target }') && !src.includes('total: null'))
+  assert.ok(src.includes('count, total, target,') && !src.includes('total: null'))
   assert.ok(src.includes(`behavior: 'instant'`))
 })
 
@@ -1528,7 +1528,17 @@ test('reviewLoader: 자동은 30건까지, 더 불러오기는 누를 때마다 
   assert.equal(AUTO_TARGET, 30)
   assert.equal(MORE_STEP, 10)
   assert.equal(loadTarget(11, 'auto'), 30)
+  assert.equal(loadTarget(34, 'auto'), 44, '화면 요소가 이미 30을 넘으면 10건 더')
+  assert.equal(loadTarget(20, 'page'), 100)
   assert.equal(loadTarget(11, 'more'), 21)
+  {
+    const h = 'https://shop.com/p/1'
+    assert.equal(reviewPageLink('후기 전체보기', '/review/1', h), 'https://shop.com/review/1')
+    assert.equal(reviewPageLink('리뷰 (1,234) 전체보기', '/r', h), 'https://shop.com/r')
+    assert.equal(reviewPageLink('후기 전체보기', 'https://other.com/r', h), null, '다른 사이트로 가는 링크는 안 열어요')
+    assert.equal(reviewPageLink('구매하기', '/buy', h), null)
+    assert.equal(reviewPageLink('리뷰 더보기', '/p/1', h), null, '같은 주소면 따로 열 필요 없어요')
+  }
   assert.equal(loadTarget(30, 'more'), 40)
   assert.equal(loadTarget(null, 'more'), 10)
 })
@@ -2886,13 +2896,15 @@ await atest('브리지(가짜 window): 허용 목록에 없는 페이지에서�
   }
 })
 
-test('빌드된 웹 앱 소스: 자동 가져오기 연결과 알림이 App에 있고, 확장 → 웹 메시지에 체형 정보 필드가 없다', () => {
+test('빌드된 웹 앱 소스: 자동 가져오기 연결과 알림이 App에 있고, 확장 → 웹 메시지에 체형 정보 필드가 없다(체형은 웹 → 확장만)', () => {
   const app = readFileSync(new URL('../src/App.jsx', import.meta.url), 'utf8')
   assert.ok(app.includes('connectExtensionSync') && app.includes('applyDelivery') && app.includes('sync-notice'))
   const sync = readFileSync(new URL('../src/lib/wardrobeSync.js', import.meta.url), 'utf8')
   assert.ok(!/preferredFit|footLength|loadProfile|EXT_PROFILE_KEY/.test(sync))
   const bridge = readFileSync(new URL('../extension/bridge.js', import.meta.url), 'utf8')
-  assert.ok(!/EXT_PROFILE_KEY|fitcheckProfile|innerHTML|eval\(/.test(bridge))
+  // 체형은 웹 → 확장 한 방향만: 브리지는 체형을 읽지 않고(get 없음), buildProfile을 거친 값만 써요.
+  assert.ok(!/get\(\s*EXT_PROFILE_KEY|fitcheckProfile|innerHTML|eval\(/.test(bridge))
+  assert.ok(/buildProfile\(incoming\)/.test(bridge) && /set\(\{ \[EXT_PROFILE_KEY\]: profile \}\)/.test(bridge))
   assert.ok(!bridge.includes("'*'"), 'targetOrigin 결정은 postTargetOrigin 한 곳')
 })
 
@@ -3416,17 +3428,12 @@ test('확장 분석: 사이즈표가 있으면 sizeSummary가 ok, 없으면 none
   assert.equal(nochart.sizeSummary.status, 'none')
 })
 
-await atest('content.js(가짜 DOM, vm): 사이즈표 요약 블록과 자세히 보기가 나오고 누르면 비교 구역이 열린다', async () => {
+await atest('content.js(가짜 DOM, vm): 사이즈표 요약 대신 사이즈표 비교가 접히지 않고 바로 나온다', async () => {
   const { texts, created } = await runContentInFakeDom(VIEW_HTML(chartTable(OPTION_LIST_LABELS())))
   assert.ok(!texts.some((t) => t.includes('분석 중 문제가 생겼어요')))
-  assert.ok(texts.includes('사이즈표 요약'))
-  assert.ok(texts.some((t) => /실측 .*\d+cm/.test(t) && t.length < 80), '추천 사이즈 실측 한 줄')
-  const more = created.find((e) => e.className === 'lnk' && e.textContent === '자세히 보기')
-  assert.ok(more, '자세히 보기 링크')
-  const cp = created.find((e) => e.tagName === 'DETAILS' && e.children[0]?.textContent?.startsWith('사이즈표 비교'))
-  cp.open = false
-  more._l.click()
-  assert.equal(cp.open, true)
+  assert.ok(texts.includes('사이즈표 비교 (내 치수 vs 옷 실측)') && !texts.includes('사이즈표 요약'))
+  assert.ok(created.some((e) => e.className === 'cpnow'), '요약 자리에 비교표')
+  assert.ok(!created.some((e) => e.tagName === 'DETAILS' && e.children[0]?.textContent?.startsWith('사이즈표 비교')), '접는 구역으로 또 넣지 않아요')
 })
 
 await atest('content.js(가짜 DOM, vm): 표를 못 읽으면 안내와 사이즈표 직접 입력 링크가 나온다', async () => {
@@ -3516,10 +3523,10 @@ test('가짜 HTML(무신사 스크린샷 구조): 읽은 표로 추천·요약·
   assert.ok(!r.sizeSummary.sizes.some((x) => ['67', '69', '71'].includes(x)))
 })
 
-await atest('content.js(가짜 DOM, vm): 가짜 HTML(무신사 스크린샷 구조) 표는 못 읽었다는 안내 없이 요약이 나온다', async () => {
+await atest('content.js(가짜 DOM, vm): 가짜 HTML(무신사 스크린샷 구조) 표는 못 읽었다는 안내 없이 비교표가 나온다', async () => {
   const { texts } = await runContentInFakeDom(msHtml('span'))
   assert.ok(!texts.some((t) => t.includes('분석 중 문제가 생겼어요')))
-  assert.ok(texts.includes('사이즈표 요약'))
+  assert.ok(texts.includes('사이즈표 비교 (내 치수 vs 옷 실측)'))
   assert.ok(!texts.includes(NO_CHART_MESSAGE))
 })
 
@@ -3840,11 +3847,11 @@ const NO_FROM_TO = (texts) => !texts.some((t) => /건에서 .*건으로/.test(t)
 await atest('content.js(가짜 DOM, vm): 내 사이즈 찾기는 리뷰를 30건까지 자동으로 불러오고 진행 건수와 결과 한 줄을 보여준다', async () => {
   const { doc, clicks } = loadPage(11)
   const { texts, created } = await runContentInFakeDom(doc)
-  assert.equal(clicks.more, 2, '11 -> 21 -> 31건, 30건을 넘으면 멈춰요')
+  assert.equal(clicks.more, 9, '11 -> 31건(자동) -> 101건(더 모으기), 100건을 넘으면 멈춰요')
   assert.equal(clicks.buy, 0, '구매하기는 누르지 않아요')
-  assert.ok(texts.includes('불러온 리뷰 11건') && texts.includes('불러온 리뷰 31건'), '진행 건수')
+  assert.ok(texts.includes('불러온 리뷰 11건') && texts.includes('불러온 리뷰 31건') && texts.includes('불러온 리뷰 101건'), '진행 건수')
   assert.ok(created.some((e) => e.tagName === 'BUTTON' && e.textContent === '중단'), '자동 불러오기 중에도 중단 버튼')
-  assert.ok(texts.includes('리뷰 20건을 더 불러왔어요(총 31건)'), texts.filter((t) => t.includes('불러')).join('|'))
+  assert.ok(texts.includes('리뷰 90건을 더 불러왔어요(총 101건)'), texts.filter((t) => t.includes('불러')).join('|'))
   assert.ok(NO_FROM_TO(texts))
 })
 
@@ -3853,11 +3860,11 @@ await atest('content.js(가짜 DOM, vm): 리뷰 더 불러오기는 누를 때�
   const { texts, created } = await runContentInFakeDom(doc)
   const moreBtn = () => created.filter((e) => e.tagName === 'BUTTON' && e.textContent === '리뷰 더 불러오기').at(-1)
   await moreBtn()._l.click()
-  assert.equal(clicks.more, 3, '한 번 누르면 더보기 한 번(10건)')
-  assert.ok(texts.includes('리뷰 10건을 더 불러왔어요(총 41건)'), texts.filter((t) => t.includes('불러')).join('|'))
+  assert.equal(clicks.more, 10, '한 번 누르면 더보기 한 번(10건)')
+  assert.ok(texts.includes('리뷰 10건을 더 불러왔어요(총 111건)'), texts.filter((t) => t.includes('불러')).join('|'))
   await moreBtn()._l.click()
-  assert.equal(clicks.more, 4)
-  assert.ok(texts.includes('리뷰 10건을 더 불러왔어요(총 51건)'))
+  assert.equal(clicks.more, 11)
+  assert.ok(texts.includes('리뷰 10건을 더 불러왔어요(총 121건)'))
   assert.equal(clicks.buy, 0)
   assert.ok(NO_FROM_TO(texts))
 })
@@ -3875,11 +3882,12 @@ await atest('content.js(가짜 DOM, vm): 더보기가 없어 늘지 않으면 "N
   assert.ok(NO_FROM_TO(texts))
 })
 
-await atest('content.js(가짜 DOM, vm): 리뷰가 이미 30건 이상이면 자동으로 불러오지 않는다', async () => {
+await atest('content.js(가짜 DOM, vm): 리뷰가 30건 이상이면 30건 자동 단계는 건너뛰고 100건까지 더 모은다', async () => {
   const { doc, clicks } = loadPage(31)
   const { texts } = await runContentInFakeDom(doc)
-  assert.equal(clicks.more, 0)
-  assert.ok(!texts.some((t) => t.startsWith('불러온 리뷰')))
+  assert.equal(clicks.more, 7, '31 -> 101건')
+  assert.equal(clicks.buy, 0)
+  assert.ok(texts.includes('리뷰 70건을 더 불러왔어요(총 101건)'), texts.filter((t) => t.includes('불러')).join('|'))
 })
 
 // ---------- 신발 리뷰 수정 ----------
@@ -4246,20 +4254,6 @@ test('웹 렌더: CategoryPicker - 안내 한 줄과 신발로 되돌리는 버�
   assert.equal(render(WEB.CategoryPicker, { product: { category: 'top', categoryConfidence: 'high' }, onPick: noop }), '')
 })
 
-test('웹 렌더: SizeSummary - 사이즈 칩, 추천 표시, 실측, 표가 없을 때 안내', () => {
-  const clothing = { ...PRODUCTS['https://shop-a.example.com/goods/12345'] }
-  const result = generateFitComment(profile, clothing, {})
-  const compare = compareSizes({ chart: clothing.sizeChart, bodyValues: bodyValuesForProfile(profile).values, measured: result.measured, category: 'top', calibration: {} })
-  const html = render(WEB.SizeSummary, { compare, recommendedSize: result.recommendedSize, category: 'top' })
-  const txt = textOf(html)
-  assert.ok(txt.includes('사이즈표 요약'))
-  assert.equal((html.match(/class="ss-chip( on)?"/g) || []).length, 3)
-  assert.ok(html.includes('ss-chip on') && txt.includes(`${result.recommendedSize} 추천`))
-  assert.ok(txt.includes(`${result.recommendedSize} 실측`) && txt.includes('cm'))
-  const none = textOf(render(WEB.SizeSummary, { compare: { sizes: [] }, recommendedSize: null, category: 'top' }))
-  assert.ok(none.includes(NO_CHART_MESSAGE) && none.includes('아래 사이즈표를 확인해 주세요'))
-})
-
 test('웹 렌더: SimilarityCompare - 후기 체형이 있을 때만 카드를 그리고 접힌 상태 구조', () => {
   const reviews = [
     { id: 1, nick: '구매자A', height: 176, weight: 72, gender: 'male', size: 'L' },
@@ -4295,12 +4289,12 @@ test('웹 렌더: Wardrobe - 지원하지 않는 신발 사이즈는 이유를 �
   assert.ok(textOf(render(WEB.Wardrobe, { items: [], onDelete: noop, onBack: noop })).includes('아직 담은 옷이 없어요'))
 })
 
-test('웹 렌더: ResultView(옷) - 요약·체형 비교·사이즈표가 나오고 신발 비교는 없다', () => {
+test('웹 렌더: ResultView(옷) - 사이즈표 비교·체형 비교·사이즈표가 나오고 신발 비교는 없다', () => {
   const clothing = { ...PRODUCTS['https://shop-a.example.com/goods/12345'], source: 'demo' }
   const html = render(WEB.ResultView, { product: clothing, profile, calibration: {}, feedbackCount: 0, onFeedback: noop, onRestart: noop, wardrobe: [], onSaveWardrobe: noop })
   const txt = textOf(html)
   assert.ok(txt.includes(clothing.name) && txt.includes('A몰') && txt.includes('데모'))
-  assert.ok(txt.includes('사이즈표 요약'))
+  assert.ok(txt.includes('사이즈표 비교') && !txt.includes('사이즈표 요약'))
   assert.ok(txt.includes('체형 비교'), '옷은 체형 비교가 있다')
   assert.ok(!html.includes('shoe-compare') && !txt.includes('신발 사이즈 비교'))
   assert.ok(/옷장에 담기 \((S|M|L)\)/.test(txt) && txt.includes('다른 옷 찾기'))
@@ -5323,7 +5317,7 @@ test('학습 표시: 학습값이 있을 때만 상태 한 줄이 나온다', ()
   assert.ok(learningStatus(m, 'bottom').text.startsWith('학습값 모으는 중'))
 })
 
-await atest('학습 표시: 확장 카드(가짜 DOM, vm)에 학습값 사용 중 표시가 있고 초기화 버튼이 저장된 학습값을 지운다', async () => {
+await atest('학습 표시: 확장 카드(가짜 DOM, vm)는 학습값으로 분석하지만 관리 칸은 보이지 않는다', async () => {
   const html = VIEW_HTML(chartTable(OPTION_LIST_LABELS()))
   const first = analyzePage(fakeDocument(html), 'https://shop.example/products/1', buildProfile({ gender: 'male', height: '175', weight: '70', preferredFit: 'regular' }).profile, '0.1.0')
   assert.equal(first.status, 'ok')
@@ -5333,17 +5327,8 @@ await atest('학습 표시: 확장 카드(가짜 DOM, vm)에 학습값 사용 �
   const store = new Map([[LEARN_KEY, JSON.stringify({ schemaVersion: LEARN_SCHEMA_VERSION, samples, model: trainModel(samples, EASE_RULES) })]])
   const { texts, created } = await runContentInFakeDom(html, {}, {}, store)
   assert.ok(!texts.some((t) => t.includes('분석 중 문제가 생겼어요')))
-  assert.ok(texts.includes('학습값 사용 중(샘플 20건)'), '사용 중 표시')
-  assert.ok(texts.some((t) => t.includes('이 브라우저에만 저장돼요')))
-  const btn = created.find((e) => e.className === 'btn' && e.textContent === '학습값 초기화')
-  assert.ok(btn, '초기화 버튼')
-  btn.click()
-  for (let i = 0; i < 50 && !texts.some((t) => t.includes('학습값과 모은 샘플을 모두 지웠어요')); i++) await new Promise((r) => setTimeout(r, 10))
-  assert.equal(store.has(LEARN_KEY), false, '저장된 학습값이 지워졌다')
-  assert.ok(texts.some((t) => t.includes('학습값과 모은 샘플을 모두 지웠어요')))
-  // 학습값 없이 실행하면 표시도 버튼도 없다
-  const plain = await runContentInFakeDom(html)
-  assert.ok(!plain.texts.some((t) => t.includes('학습값 사용 중')) && !plain.created.some((e) => e.textContent === '학습값 초기화'))
+  // 학습값은 그대로 쓰지만 관리 칸(사용 중 표시·초기화 버튼)은 사용자에게 보이지 않아요.
+  assert.ok(!texts.some((t) => t.includes('학습값 사용 중')) && !created.some((e) => e.textContent === '학습값 초기화'))
 })
 
 test('학습 표시: 웹 결과 화면(서버 렌더)에 학습값 사용 중 표시와 초기화 버튼이 있고, 없으면 나오지 않는다', () => {
@@ -5505,7 +5490,7 @@ test('가짜 HTML: JSON-LD Product의 브랜드와 품번을 사이즈표 모음
   assert.deepEqual([none.chartBrand, none.chartCode], ['', ''])
 })
 
-await atest('사이즈표 DB: 확장(가짜 DOM, vm)이 사이즈표를 읽은 상품만 저장하고 후기 글은 저장하지 않으며 비우기 버튼이 지운다', async () => {
+await atest('사이즈표 DB: 확장(가짜 DOM, vm)이 사이즈표를 읽은 상품만 저장하고 후기 글은 저장하지 않는다', async () => {
   const html = VIEW_HTML(chartTable(OPTION_LIST_LABELS()))
   const store = new Map()
   const { texts, created } = await runContentInFakeDom(html, {}, {}, store)
@@ -5517,12 +5502,7 @@ await atest('사이즈표 DB: 확장(가짜 DOM, vm)이 사이즈표를 읽은 �
   assert.deepEqual(saved.entries[0].sizeChart.headers.slice(1), ['총장', '어깨', '가슴', '소매'])
   const raw = store.get(SIZE_CHART_DB_KEY)
   for (const piece of ['ZQOTHER', '소재가 부드럽고', 'onerror', '"height"', '"weight"']) assert.ok(!raw.includes(piece), piece)
-  assert.ok(texts.some((t) => t.includes('이 브라우저에만 저장돼요')))
-  const btn = created.find((e) => e.className === 'btn' && e.textContent === '사이즈표 모음 비우기')
-  assert.ok(btn, '비우기 버튼')
-  btn.click()
-  for (let i = 0; i < 50 && store.has(SIZE_CHART_DB_KEY); i++) await new Promise((r) => setTimeout(r, 10))
-  assert.equal(store.has(SIZE_CHART_DB_KEY), false)
+  assert.ok(!created.some((e) => e.textContent === '사이즈표 모음 비우기'), '관리 버튼은 카드에 보이지 않아요(웹 사이즈표 탭에서 관리)')
   // 사이즈표를 못 읽은 상품은 저장하지 않고 버튼도 없다
   const noChartStore = new Map()
   const nc = await runContentInFakeDom(wrapBody(NOCHART_HTML), {}, {}, noChartStore)
@@ -6620,6 +6600,57 @@ test('가격: 서버 파서는 JSON-LD 가격을 숫자로, 옷장 항목은 숫
   const html2 = textOf(render(WEB.PriceCompare, { wardrobe: [w('https://www.musinsa.com/products/1', '나이키 클럽 후디 BV2654-063', 79000), w('https://www.29cm.co.kr/products/2', '나이키 클럽 후디 BV2654-063', 69000)], onBack: () => {} }))
   assert.ok(html2.includes('가격 비교') && html2.includes('29CM') && html2.includes('최저') && html2.includes('69,000원'), html2.slice(0, 300))
 })
+
+// ---- 웹 체형 → 확장 ----
+{
+  const { makeProfileMessage, parseProfileMessage } = await import('../src/lib/wardrobeSync.js')
+  const { buildProfile } = await import('../src/lib/extProfile.js')
+  test('웹 체형 메시지: 모양이 맞으면 꺼내고, 확장은 buildProfile로 다시 검사해 저장', () => {
+    const p = { gender: 'male', height: 175, weight: 70, preferredFit: 'regular', measurements: { chest: '96', waist: '' } }
+    const got = parseProfileMessage(makeProfileMessage(p))
+    assert.deepEqual(buildProfile(got).profile.measurements, { chest: 96 })
+    assert.equal(parseProfileMessage({ source: 'fitcheck-ext', v: 1, type: 'profile', profile: p }), null, '확장이 보낸 척하는 메시지는 무시')
+    assert.ok(buildProfile({ ...p, height: 999 }).error, '이상한 값은 저장하지 않아요')
+  })
+}
+
+// ---- 모바일 입어 보기: 전신 사진은 앱 화면만 ----
+test('모바일 앱 소스: 쇼핑몰 화면은 전신 사진(fitcheckPhoto)을 읽거나 쓰지 못하고, 입어 보기는 https 옷 사진만 받는다', () => {
+  const app = readFileSync(new URL('../mobile/App.js', import.meta.url), 'utf8')
+  assert.ok(app.includes("const privateKey = (k, trusted) => BAD_KEY.has(k) || (!trusted && k === PHOTO_KEY)"))
+  assert.equal((app.match(/!privateKey\(k, trusted\)/g) || []).length, 3, 'get·set·remove 모두')
+  assert.ok(/msg\.op === 'tryon'[\s\S]{0,300}\^https/.test(app))
+  const content = readFileSync(new URL('../extension/content.js', import.meta.url), 'utf8')
+  assert.ok(/MOBILE && typeof chrome\.fitcheckTryOn === 'function'/.test(content), '확장(데스크톱)에서는 입어 보기 버튼이 없어요')
+})
+
+// ---- 카메라 자동 측정 자세 판정 (가짜 관절) ----
+{
+  const { checkPose, poseMotion, STILL_MOTION } = await import('../src/lib/poseCheck.js')
+  const pose = (over = {}) => {
+    const L = Array.from({ length: 33 }, () => ({ x: 0.5, y: 0.5, visibility: 1 }))
+    const set = { 2: [0.48, 0.12], 5: [0.52, 0.12], 11: [0.4, 0.25], 12: [0.6, 0.25], 15: [0.3, 0.5], 16: [0.7, 0.5], 23: [0.45, 0.52], 24: [0.55, 0.52], 27: [0.46, 0.9], 28: [0.54, 0.9], ...over }
+    for (const [k, v] of Object.entries(set)) L[k] = v === null ? { x: 0, y: 0, visibility: 0.1 } : { x: v[0], y: v[1], visibility: 1 }
+    return L
+  }
+  test('카메라 자세 판정: 전신·가운데·정면·팔 벌림이면 ok, 아니면 고칠 점 한 문장', () => {
+    assert.equal(checkPose(pose()).ok, true)
+    assert.equal(checkPose(null).code, 'none')
+    assert.equal(checkPose(pose({ 27: null })).code, 'feet')
+    assert.equal(checkPose(pose({ 2: [0.48, 0.01], 5: [0.52, 0.01] })).code, 'edge')
+    assert.equal(checkPose(pose({ 2: [0.48, 0.4], 5: [0.52, 0.4], 27: [0.46, 0.7], 28: [0.54, 0.7] })).code, 'far')
+    const shift = Object.fromEntries(Object.entries({ 11: [0.1, 0.25], 12: [0.3, 0.25], 23: [0.15, 0.52], 24: [0.25, 0.52], 15: [0.02, 0.5], 16: [0.38, 0.5] }))
+    assert.equal(checkPose(pose(shift)).code, 'side')
+    assert.equal(checkPose(pose({ 11: [0.47, 0.25], 12: [0.53, 0.25] })).code, 'turn', '옆으로 서면 어깨가 좁아 보여요')
+    assert.equal(checkPose(pose({ 15: [0.44, 0.5], 16: [0.56, 0.5] })).code, 'arms', '손이 몸에 붙음')
+    assert.ok(checkPose(pose({ 27: null })).say.length < 40, '소리로 읽을 짧은 문장')
+  })
+  test('카메라 자세 판정: 같은 자세면 움직임 0, 크게 움직이면 기준보다 커요', () => {
+    assert.equal(poseMotion(pose(), pose()), 0)
+    assert.ok(poseMotion(pose(), pose({ 11: [0.45, 0.3], 12: [0.65, 0.3], 23: [0.5, 0.57], 24: [0.6, 0.57] })) > STILL_MOTION)
+    assert.equal(poseMotion(null, pose()), Infinity)
+  })
+}
 
 // ---- 사이즈 추천 근거 (fitRationale) ----
 {

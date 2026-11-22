@@ -1,4 +1,5 @@
-// Hugging Face Space(IDM-VTON) 가상 피팅. Gradio HTTP API를 Node 내장 기능(fetch, FormData, Blob)만으로 호출해요.
+// Hugging Face Space(IDM-VTON) 가상 피팅. Gradio HTTP API를 fetch, FormData, Blob만으로 호출해요.
+// 서버(Node 18+)와 모바일 앱의 '입어 보기' 화면(WebView)에서 같은 코드를 써요(hf.space는 다른 출처 요청을 허용해요).
 //   1) GET  {base}/config                     → api_prefix 확인 (Gradio 5는 '/gradio_api', Gradio 4는 없음)
 //   2) POST {base}{prefix}/upload             → data URI 사진을 Space에 올리고 서버 경로를 받음
 //   3) POST {base}{prefix}/call/tryon         → { event_id }
@@ -6,7 +7,6 @@
 //   5) 결과 이미지를 내려받아 data URI로 돌려줌 (브라우저는 hf.space에 접속하지 않고, 링크 만료도 없음)
 //      결과 주소는 Space 자신의 주소(origin)일 때만 내려받아요. 토큰도 그 주소로만 보내요.
 // 토큰(HF_TOKEN)은 선택이에요. 없어도 무료 ZeroGPU 쿼터로 동작하고, 있으면 하루 쿼터가 늘어나요.
-import { createHash } from 'node:crypto'
 
 export const DEFAULT_SPACE = 'yisol/IDM-VTON'
 // 같은 IDM-VTON /tryon API를 쓰는 Space 목록 (기본 Space가 잠들었거나 붐빌 때 HF_SPACE로 바꿔 쓸 수 있어요)
@@ -100,7 +100,25 @@ function mapUpstreamError(status, text, hasToken) {
 function parseDataUri(uri) {
   const m = /^data:(image\/[\w.+-]+);base64,(.*)$/s.exec(uri)
   if (!m) return null
-  return { mime: m[1], buffer: Buffer.from(m[2], 'base64') }
+  try {
+    return { mime: m[1], buffer: Uint8Array.from(atob(m[2]), (c) => c.charCodeAt(0)) }
+  } catch {
+    return null
+  }
+}
+
+function toBase64(bytes) {
+  let bin = ''
+  for (let i = 0; i < bytes.length; i += 0x8000) bin += String.fromCharCode(...bytes.subarray(i, i + 0x8000))
+  return btoa(bin)
+}
+
+// 캐시 키. crypto.subtle이 없으면(보안 출처가 아닌 화면) 캐시를 쓰지 않아요.
+async function sha256Hex(text) {
+  const subtle = globalThis.crypto?.subtle
+  if (!subtle) return null
+  const d = await subtle.digest('SHA-256', new TextEncoder().encode(text))
+  return [...new Uint8Array(d)].map((b) => b.toString(16).padStart(2, '0')).join('')
 }
 
 const EXT = { 'image/png': 'png', 'image/jpeg': 'jpg', 'image/jpg': 'jpg', 'image/webp': 'webp' }
@@ -145,10 +163,8 @@ export async function runHfTryOn({
   }
   const garmentDesc = garmentDescription(category, garmentName)
   const model = `${TRYON_MODELS[which].label} (Hugging Face ${space})`
-  const key = createHash('sha256')
-    .update([which, space, category, garmentDesc, personImage, garmentImage].join('\n'))
-    .digest('hex')
-  const hit = cache.get(key)
+  const key = await sha256Hex([which, space, category, garmentDesc, personImage, garmentImage].join('\n'))
+  const hit = key && cache.get(key)
   if (hit) return { ...hit, cached: true }
 
   const base = spaceBaseUrl(space)
@@ -256,6 +272,15 @@ export async function runHfTryOn({
   let r = null
   for (let hop = 0; ; hop++) {
     r = await hf(resultUrl, { redirect: 'manual' })
+    // 브라우저는 리디렉션 주소를 보여 주지 않아요(opaqueredirect): 따라가게 두고 마지막 주소가 Space인지 봐요.
+    if (r.type === 'opaqueredirect') {
+      r = await hf(resultUrl)
+      if (r.url && originOf(r.url) !== base) {
+        logUpstream('결과 리디렉션 거절', r.url)
+        throw downloadFailed()
+      }
+      break
+    }
     if (r.status < 300 || r.status >= 400) break
     const next = r.headers.get('location')
     let nextUrl = null
@@ -276,17 +301,17 @@ export async function runHfTryOn({
   }
   let buf
   try {
-    buf = Buffer.from(await r.arrayBuffer())
+    buf = new Uint8Array(await r.arrayBuffer())
   } catch (e) {
     if (e?.name === 'AbortError') throw e
     logUpstream('결과 다운로드 끊김', e?.message)
     throw downloadFailed()
   }
   const type = (r.headers.get('content-type') || 'image/png').split(';')[0].trim()
-  const image = `data:${type.startsWith('image/') ? type : 'image/png'};base64,${buf.toString('base64')}`
+  const image = `data:${type.startsWith('image/') ? type : 'image/png'};base64,${toBase64(buf)}`
 
   const result = { image, model }
-  cache.set(key, result)
+  if (key) cache.set(key, result)
   if (cache.size > CACHE_MAX) cache.delete(cache.keys().next().value)
   return result
 }

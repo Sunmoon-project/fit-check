@@ -16,7 +16,6 @@ import { shoeViewFor, withShoeRecommendation } from '../lib/shoeFit.js'
 import MatchedReviews from './MatchedReviews.jsx'
 import SimilarityCompare from './SimilarityCompare.jsx'
 import SizeChart from './SizeChart.jsx'
-import SizeSummary from './SizeSummary.jsx'
 import FeedbackForm from './FeedbackForm.jsx'
 import TryOnPanel from './TryOnPanel.jsx'
 import { SimilarInWardrobe } from './Wardrobe.jsx'
@@ -116,10 +115,6 @@ export default function ResultView({ product: parsedProduct, profile, calibratio
         <ShoeCompare view={shoe} selectedSize={picked} onSelect={setPicked} />
       ) : (
         <>
-          <SizeSummary compare={compare} recommendedSize={result.recommendedSize} category={product.category} />
-
-          <FitDistBar reviews={result.matched} title="비슷한 체형 핏 평가" />
-
           <MeasureMatch
             perSize={result.perSize}
             selectedSize={selectedSize}
@@ -127,6 +122,8 @@ export default function ResultView({ product: parsedProduct, profile, calibratio
             compare={compare}
             onSelect={setPicked}
           />
+
+          <FitDistBar reviews={result.matched} title="비슷한 체형 핏 평가" />
         </>
       )}
 

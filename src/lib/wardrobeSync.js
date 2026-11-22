@@ -116,6 +116,10 @@ export function parseAckMessage(d) {
 }
 export const isReadyMessage = (d) => hasShape(d, SOURCE_WEB, 'ready')
 
+// 웹에서 저장한 체형을 확장에도 그대로 쓰게 보내는 메시지. 받는 쪽(브리지)은 buildProfile로 다시 검사해요.
+export const makeProfileMessage = (profile) => ({ source: SOURCE_WEB, v: MSG_VERSION, type: 'profile', profile })
+export const parseProfileMessage = (d) => (hasShape(d, SOURCE_WEB, 'profile') && isObj(d.profile) ? d.profile : null)
+
 // ---- 웹 앱: 전달된 항목을 옷장 목록에 반영 (순수 함수) ----
 // 항목 id 기준으로 한 번만 반영해요(seen에 있으면 다시 저장하지 않고 처리 완료로만 표시).
 // 반환: list(새 옷장 목록), savedIds(새로 담은 id), ignoredIds(중복·형식 오류로 건너뛴 id), names(담은 옷 이름), rejected(형식 오류 수), seen(갱신된 처리 완료 id)

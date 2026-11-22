@@ -5,7 +5,7 @@ import { analyzePage, manualChartRows } from '../src/lib/extAnalyze.js'
 import { buildExportEnvelope } from '../src/lib/wardrobeImport.js'
 import { SYNC_QUEUE_KEY, WEB_APP_OPEN_URL, enqueue } from '../src/lib/wardrobeSync.js'
 import { collectDiagnostics, formatReport } from '../src/lib/diagnose.js'
-import { shouldStop, isSafeMoreButton, isReviewTab, isInnerScroller, loadTarget, loadResultText, toReportStop, AUTO_TARGET, MORE_STEP, MAX_MS } from '../src/lib/reviewLoader.js'
+import { shouldStop, isSafeMoreButton, isReviewTab, isInnerScroller, loadTarget, loadResultText, toReportStop, AUTO_TARGET, MORE_STEP, MAX_MS, PAGE_TARGET, PAGE_MAX_STEPS, PAGE_MAX_MS, reviewPageLink } from '../src/lib/reviewLoader.js'
 import { compareBody, countUpValue, similarityTier, TIER_LABEL, diffText, buySizeText } from '../src/lib/similarityBreakdown.js'
 import { EXT_PROFILE_KEY, isUsableProfile } from '../src/lib/extProfile.js'
 import { chromeAdapter, loadLearning, addSamples, resetLearning } from '../src/lib/learnStore.js'
@@ -260,6 +260,8 @@ tr.rec .cv{color:#9fe0ba}
 .cbf{height:100%;background:#18181b;border-radius:3px;transition:width .9s var(--e)}
 .cg{display:inline-block;font-size:10px;border:1px solid #e4e4e7;border-radius:999px;padding:0 8px;color:#18181b}
 .cg.diff{border-style:dashed;color:#71717a}
+.cpnow{margin-top:10px;animation:rise .4s var(--e) .1s both}
+.cpnow .sst{margin-bottom:6px}
 .ss{margin-top:10px;border:1px solid #ececef;border-radius:12px;padding:10px 12px;background:#fafafa;animation:rise .4s var(--e) .1s both}
 .ss .sst{font-size:12px;font-weight:700;color:#3f4a56}
 .ssc{display:flex;flex-wrap:wrap;gap:4px;margin-top:6px}
@@ -307,7 +309,8 @@ tr.rec .cv{color:#9fe0ba}
 .wrap.m .card.min{transform:translateY(calc(100% - 46px - env(safe-area-inset-bottom) / 1.25));overflow:hidden}
 .wrap.m .card.min .fold{display:block}
 .wrap.m .card.min .hd{cursor:pointer}
-.wrap.m .ex{display:none}
+.ex{display:none}
+.wrap.m .btn.tryon{display:block;width:100%;margin:10px 0 2px;height:46px;border:0;border-radius:12px;background:#e8f3ff;color:#3182f6;font-size:15px;font-weight:700}
 @keyframes sheetIn{from{transform:translateY(40%);opacity:0}}
 @media (prefers-reduced-motion: reduce){*{transition:none!important;animation:none!important}}
 `
@@ -1257,10 +1260,15 @@ function exportBlock(r) {
   return box
 }
 
+// 리뷰를 불러오는 문서·창. 평소엔 이 페이지이고, 후기 전체보기 페이지를 보이지 않는 창(iframe)으로 열어 모을 때만 그 창으로 바꿔요.
+let D = document
+let Wn = window
+
 // 리뷰 요소 개수 (스크롤 대상을 찾는 데만 씁니다)
 function reviewElements() {
-  const cards = readReviewCardEls(document)
-  return cards.length > 0 ? cards : Array.from(document.querySelectorAll(REVIEW_SELECTOR))
+  const own = (e) => !harvestBox?.contains?.(e) // 숨긴 상자에 모아 둔 복사본은 빼요
+  const cards = readReviewCardEls(D).filter(own)
+  return cards.length > 0 ? cards : Array.from(D.querySelectorAll(REVIEW_SELECTOR)).filter(own)
 }
 
 // 리뷰 영역 안인지: 조상의 class·id·data-testid에 review가, 또는 aria-label에 리뷰·후기가 들어 있어요.
@@ -1277,18 +1285,25 @@ const PAGE_ACTIVE_RE = /(?:^|[\s_-])(?:active|on|current|selected|is-active)(?:$
 
 // 리뷰 영역의 쪽 번호 중 지금 쪽 (aria-current 또는 active·on 같은 클래스가 붙은 숫자). 모르면 null
 function currentReviewPage() {
-  for (const e of document.querySelectorAll('[aria-current], [aria-selected="true"], button, [role="button"], a, strong')) {
+  for (const e of D.querySelectorAll('[aria-current], [aria-selected="true"], button, [role="button"], a, strong')) {
     const t = String(e.textContent || '').trim()
     if (!/^\d{1,3}$/.test(t) || !inReviewBox(e)) continue
     const cur = e.getAttribute('aria-current')
     if ((cur && cur !== 'false') || e.getAttribute('aria-selected') === 'true' || PAGE_ACTIVE_RE.test(String(e.getAttribute('class') || ''))) return Number(t)
   }
-  return null
+  // 표시가 없으면(29CM처럼 지금 쪽만 굵게) 쪽 번호 중 혼자 더 굵은 숫자를 지금 쪽으로 봐요.
+  if (typeof Wn.getComputedStyle !== 'function') return null
+  const nums = [...D.querySelectorAll('button, [role="button"], a')].filter((e) => /^\d{1,3}$/.test(String(e.textContent || '').trim()) && inReviewBox(e))
+  if (nums.length < 2) return null
+  const w = nums.map((e) => Number(Wn.getComputedStyle(e).fontWeight) || 400)
+  const max = Math.max(...w)
+  const heavy = nums.filter((_, i) => w[i] === max)
+  return heavy.length === 1 && w.some((x) => x < max) ? Number(heavy[0].textContent.trim()) : null
 }
 
 // 리뷰 영역 안의 버튼 중 허용 목록에 맞는 것 하나만 찾습니다. '더보기' 종류를 먼저, 그다음 '다음', 마지막으로 바로 다음 쪽 번호예요.
 function findMoreButton() {
-  const cands = Array.from(document.querySelectorAll('button, [role="button"]')).filter(
+  const cands = Array.from(D.querySelectorAll('button, [role="button"]')).filter(
     (b) => !b.disabled && b.getAttribute('aria-disabled') !== 'true' && inReviewBox(b),
   )
   if (!cands.length) return null
@@ -1302,7 +1317,7 @@ function findMoreButton() {
 // 글 전체가 리뷰 탭 이름 모양이고, 아직 열리지 않았고, 다른 페이지로 가는 링크가 아닐 때만 찾아요(isReviewTab).
 // 탭은 같은 페이지 안에서 보이는 영역만 바꾸고 구매·저장 같은 상태를 바꾸지 않아서 이 경우에만 눌러요.
 function findReviewTab() {
-  for (const e of document.querySelectorAll('[role="tab"], [role="tablist"] button, [role="tablist"] a, [role="tablist"] li')) {
+  for (const e of D.querySelectorAll('[role="tab"], [role="tablist"] button, [role="tablist"] a, [role="tablist"] li')) {
     let inTablist = false
     for (let cur = e.parentElement, i = 0; cur && i < 6; cur = cur.parentElement, i++) if (cur.getAttribute?.('role') === 'tablist') inTablist = true
     const info = { role: e.getAttribute('role'), inTablist, selected: e.getAttribute('aria-selected') === 'true', href: e.getAttribute('href') }
@@ -1313,12 +1328,12 @@ function findReviewTab() {
 
 // 리뷰 목록이 페이지가 아니라 안쪽 상자(모달·패널)에서 스크롤되는 경우 그 상자를 찾아요. 없으면 null
 function innerScroller(e) {
-  if (typeof getComputedStyle !== 'function') return null
+  if (typeof Wn.getComputedStyle !== 'function') return null
   for (let cur = e?.parentElement, i = 0; cur && i < 20; cur = cur.parentElement, i++) {
-    if (cur === document.body || cur === document.documentElement) return null
+    if (cur === D.body || cur === D.documentElement) return null
     let overflowY = ''
     try {
-      overflowY = getComputedStyle(cur).overflowY
+      overflowY = Wn.getComputedStyle(cur).overflowY
     } catch {
       return null
     }
@@ -1335,7 +1350,7 @@ function quietWait(quietMs, maxMs, state) {
       clearTimeout(quiet)
       quiet = setTimeout(done, quietMs)
     })
-    mo.observe(document.body || document.documentElement, { childList: true, subtree: true })
+    mo.observe(D.body || D.documentElement, { childList: true, subtree: true })
     if (state) state.wake = done // 중단하면 기다리던 것을 바로 끝냅니다
     function done() {
       if (state) state.wake = null
@@ -1353,33 +1368,41 @@ function quietWait(quietMs, maxMs, state) {
 // 목표 건수·한도(횟수·시간·정체)·중단 버튼으로 멈추고, 끝나면 항상 원래 스크롤 위치로 돌아옵니다.
 // 가상 스크롤 리뷰 목록(무신사 후기 전체보기: 화면 근처 몇 건만 DOM에 있고 지나간 카드는 지워짐)은
 // 스크롤하며 본 카드를 복사해 숨긴 상자에 모아 두고, 분석은 모은 카드까지 함께 읽어요. 이 페이지 안에서만 쓰고 저장·전송하지 않아요.
-const VIRTUAL_REVIEWS = !!productUrlOfReviewPage(location.href)
-// 무신사는 상품 페이지에서도 화면 밖 리뷰를 지울 때가 있어, 무신사에서는 본 카드를 항상 모아 둬요.
-const HARVEST_REVIEWS = VIRTUAL_REVIEWS || /(?:^|\.)musinsa\.com$/.test(location.hostname)
+const isVirtual = () => !!productUrlOfReviewPage(Wn.location.href)
+const IS_MUSINSA = /(?:^|\.)musinsa\.com$/.test(location.hostname)
+// 화면 밖 리뷰를 지우는 사이트(무신사)나 쪽을 넘기면 이전 리뷰가 사라지는 사이트(29CM)가 있어, 본 카드는 항상 모아 둬요.
+const isHarvest = () => true
 let harvestBox = null
 const harvested = new Set()
 function harvestReviewCards() {
-  if (!HARVEST_REVIEWS || !document.body) return
-  if (!harvestBox || !harvestBox.isConnected) {
-    harvestBox = document.createElement('div')
-    harvestBox.hidden = true
-    harvestBox.setAttribute('data-fitcheck', 'reviews')
-    document.body.append(harvestBox)
-  }
-  const cards = VIRTUAL_REVIEWS ? document.querySelectorAll('[data-index]') : readReviewCardEls(document)
-  for (const c of cards) {
-    if (harvestBox.contains(c)) continue
-    const t = (c.textContent || '').trim()
-    // 리뷰 카드만(구매 옵션·체형 정보가 있는 칸), 안쪽 [data-index]는 바깥 카드에 포함돼요.
-    if (t.length < 20 || harvested.has(t) || !/구매\s?옵션|체형\s?정보/.test(t) || (VIRTUAL_REVIEWS && c.parentElement?.closest?.('[data-index]'))) continue
-    harvested.add(t)
-    // 가상 목록의 줄 감싸개(data-index, 자식 1개)는 벗기고 리뷰 카드 자체를 모아야 카드들이 형제로 반복돼 카드 단위로 읽혀요.
-    harvestBox.append((VIRTUAL_REVIEWS && c.children.length === 1 ? c.firstElementChild : c).cloneNode(true))
-  }
+  try {
+    if (!isHarvest() || !document.body) return
+    const VIRTUAL = isVirtual()
+    if (!harvestBox || !harvestBox.isConnected) {
+      harvestBox = document.createElement('div')
+      harvestBox.hidden = true
+      harvestBox.setAttribute('data-fitcheck', 'reviews')
+      document.body.append(harvestBox)
+    }
+    const cards = VIRTUAL ? D.querySelectorAll('[data-index]') : reviewElements()
+    for (const c of cards) {
+      if (harvestBox.contains?.(c)) continue
+      const t = (c.textContent || '').trim()
+      // 리뷰 카드만(무신사는 구매 옵션·체형 정보가 있는 칸), 안쪽 [data-index]는 바깥 카드에 포함돼요.
+      if (t.length < 20 || harvested.has(t) || (IS_MUSINSA && !/구매\s?옵션|체형\s?정보/.test(t)) || (VIRTUAL && c.parentElement?.closest?.('[data-index]'))) continue
+      harvested.add(t)
+      // 가상 목록의 줄 감싸개(data-index, 자식 1개)는 벗기고 리뷰 카드 자체를 모아야 카드들이 형제로 반복돼 카드 단위로 읽혀요.
+      const src = VIRTUAL && c.children.length === 1 ? c.firstElementChild : c
+      harvestBox.append(D === document ? src.cloneNode(true) : document.importNode(src, true)) // 다른 창(iframe)의 카드는 이 문서로 들여와요
+    }
+  } catch {} // 모으기는 덤이에요: 실패해도 지금 보이는 리뷰로 분석해요
 }
 
 async function loadMoreReviews(mode, onProgress) {
-  const { scrollX, scrollY } = window
+  const win = Wn
+  const { scrollX, scrollY } = win
+  const VIRTUAL_REVIEWS = isVirtual()
+  const page = mode === 'page'
   const state = { aborted: false, wake: null }
   loader = state
   const startedAt = Date.now()
@@ -1388,12 +1411,12 @@ async function loadMoreReviews(mode, onProgress) {
   let stalls = 0
   let clicked = false
   harvestReviewCards()
-  const countNow = () => (HARVEST_REVIEWS ? harvested.size : reviewElements().length)
+  const countNow = () => Math.max(harvested.size, IS_MUSINSA || VIRTUAL_REVIEWS ? 0 : reviewElements().length)
   let count = countNow()
   const startCount = count
   const target = loadTarget(count, mode)
   let reason = null
-  const total = readReviewTotal(document) // 못 찾으면 null
+  const total = readReviewTotal(D) // 못 찾으면 null
   onProgress(count)
   try {
     // 리뷰가 아직 하나도 안 그려졌으면(화면에 다가가야 그리는 페이지) 리뷰 탭을 눌러 리뷰 영역으로 먼저 가요.
@@ -1406,11 +1429,11 @@ async function loadMoreReviews(mode, onProgress) {
         onProgress(count)
       }
     }
-    while (!(reason = shouldStop({ steps, elapsedMs: Date.now() - startedAt, stalls, aborted: state.aborted, count, total, target }))) {
+    while (!(reason = shouldStop({ steps, elapsedMs: Date.now() - startedAt, stalls, aborted: state.aborted, count, total, target, ...(page ? { maxSteps: PAGE_MAX_STEPS, maxMs: PAGE_MAX_MS } : {}) }))) {
       const list = reviewElements()
       const last = VIRTUAL_REVIEWS ? null : list[list.length - 1]
       // 가상 목록이거나, 리뷰가 화면에 다가가야 그려지는 페이지(아직 리뷰 0건)는 화면을 조금씩 내려요.
-      if (!last) { if (typeof window.scrollBy === 'function') window.scrollBy({ top: Math.round((window.innerHeight || 800) * (VIRTUAL_REVIEWS ? 1.2 : 0.8)), behavior: 'instant' }) }
+      if (!last) { if (typeof Wn.scrollBy === 'function') Wn.scrollBy({ top: Math.round((Wn.innerHeight || 800) * (VIRTUAL_REVIEWS ? 1.2 : 0.8)), behavior: 'instant' }) }
       else if (typeof last.scrollIntoView === 'function') last.scrollIntoView({ block: 'center' })
       const box = last ? innerScroller(last) : null
       if (box) {
@@ -1428,7 +1451,7 @@ async function loadMoreReviews(mode, onProgress) {
       const next = countNow()
       // 리뷰가 아직 하나도 안 보이면 첫 카드가 나올 때까지(최대 8단계) 멈춘 것으로 세지 않아요.
       // 가상 목록은 새 카드가 늦게 그려질 때가 있어 멈춤을 절반씩만 세요.
-      stalls = next > count || (next === 0 && steps < 8) ? 0 : stalls + (VIRTUAL_REVIEWS ? 0.5 : 1)
+      stalls = next > count || (next === 0 && steps < 8) ? 0 : stalls + (VIRTUAL_REVIEWS || page ? 0.5 : 1)
       count = next
       onProgress(count)
     }
@@ -1442,7 +1465,55 @@ async function loadMoreReviews(mode, onProgress) {
   return { reason, clicked, grewOnPage: count > startCount, restore }
   function restore() {
     for (const [box, top] of scrollers) box.scrollTop = top
-    if (typeof window.scrollTo === 'function') window.scrollTo({ left: scrollX, top: scrollY, behavior: 'instant' }) // smooth 스크롤 설정을 무시
+    if (typeof win.scrollTo === 'function') win.scrollTo({ left: scrollX, top: scrollY, behavior: 'instant' }) // smooth 스크롤 설정을 무시
+  }
+}
+
+// 후기 전체보기 페이지 주소: 무신사는 주소 규칙으로, 다른 사이트는 '후기 전체보기'·'리뷰 더보기' 같은 같은 사이트 링크로 찾아요.
+function findReviewPageUrl() {
+  if (productUrlOfReviewPage(location.href)) return null // 이미 후기 전체보기 페이지예요
+  const ms = reviewPageOfProduct(location.href)
+  if (ms) return ms
+  for (const a of document.querySelectorAll('a[href]')) {
+    const u = reviewPageLink(a.textContent, a.getAttribute('href'), location.href)
+    if (u) return u
+  }
+  return null
+}
+
+// 후기 전체보기 페이지를 보이지 않는 창(같은 사이트 iframe)으로 열고, 그 안에서 스크롤·더보기를 반복해 리뷰를 모아요.
+// 모은 카드는 이 페이지의 숨긴 상자에 복사돼 분석에 함께 쓰여요(같은 리뷰는 글이 같아 한 번만 세요). 저장·전송하지 않아요.
+// 창은 화면 위에 투명하게 겹쳐 두고 누를 수 없게 해요(화면 밖에 두면 사이트가 리뷰를 그리지 않아요). 끝나면 지워요.
+async function loadFromReviewPage(onProgress) {
+  const url = findReviewPageUrl()
+  if (!url || !document.body) return null
+  const f = document.createElement('iframe')
+  f.setAttribute('aria-hidden', 'true')
+  f.tabIndex = -1
+  f.style.cssText = 'position:fixed;left:0;top:0;width:100vw;height:100vh;opacity:0;pointer-events:none;border:0;z-index:-2147483647'
+  f.src = url
+  document.body.append(f)
+  try {
+    await new Promise((r) => {
+      f.addEventListener('load', r, { once: true })
+      setTimeout(r, 15000)
+    })
+    let doc = null
+    try {
+      doc = f.contentDocument
+    } catch {
+      return null // 다른 출처로 넘어갔으면 읽지 않아요
+    }
+    if (!doc?.body) return null
+    await new Promise((r) => setTimeout(r, 1500)) // 리뷰 목록이 그려질 시간
+    harvestReviewCards() // 지금 페이지 리뷰를 먼저 모아 두면 같은 리뷰를 두 번 세지 않아요
+    D = doc
+    Wn = f.contentWindow
+    return await loadMoreReviews('page', onProgress)
+  } finally {
+    D = document
+    Wn = window
+    f.remove()
   }
 }
 
@@ -1570,52 +1641,6 @@ async function analyzeLearning(profile, opts) {
     }
   }
   return out
-}
-
-// 학습값 사용 표시와 초기화 버튼 (학습값이 있을 때만)
-function learningBlock(r) {
-  const l = r.learning
-  if (!l) return null
-  const box = el('div', 'tiny lrn')
-  const line = el('p', 'tiny', l.text)
-  line.setAttribute('role', 'status')
-  box.append(line, el('p', 'tiny ex', `${LEARNING_NOTE} ${LEARNING_STORAGE_NOTE}`))
-  const btn = el('button', 'btn', '학습값 초기화')
-  btn.type = 'button'
-  btn.addEventListener('click', async () => {
-    btn.disabled = true
-    try {
-      await resetLearning(chromeAdapter(chrome.storage.local, chrome.runtime))
-      line.textContent = '학습값과 모은 샘플을 모두 지웠어요. 다음 분석부터 기본 기준으로 판정해요.'
-    } catch {
-      line.textContent = '초기화하지 못했어요. 다시 눌러 주세요.'
-      btn.disabled = false
-    }
-  })
-  box.append(btn)
-  return box
-}
-
-// 사이즈표 모음 안내와 비우기 버튼 (사이즈표를 읽어 저장한 상품에서만)
-function chartDbBlock(r) {
-  if (!r.chartRecord) return null
-  const box = el('div', 'tiny lrn')
-  const line = el('p', 'tiny ex', `이 상품의 사이즈표를 사이즈표 모음에 저장했어요. ${SIZE_CHART_DB_STORAGE_NOTE}`)
-  line.setAttribute('role', 'status')
-  const btn = el('button', 'btn', '사이즈표 모음 비우기')
-  btn.type = 'button'
-  btn.addEventListener('click', async () => {
-    btn.disabled = true
-    try {
-      await createSizeChartDb(chromeAdapter(chrome.storage.local, chrome.runtime)).clear()
-      line.textContent = '저장된 사이즈표를 모두 지웠어요.'
-    } catch {
-      line.textContent = '비우지 못했어요. 다시 눌러 주세요.'
-      btn.disabled = false
-    }
-  })
-  box.append(line, btn)
-  return box
 }
 
 // 불러온 뒤 다시 분석하고 결과 한 줄과 진단 값을 붙여요. before는 불러오기 전 카드에 보이던 리뷰 수예요.
@@ -1796,12 +1821,12 @@ function loadMoreBlock(r) {
 }
 
 // '내 사이즈 찾기' 직후 리뷰를 AUTO_TARGET건까지 자동으로 불러오는 동안 보이는 카드 (진행 건수와 중단 버튼)
-function showAutoLoading() {
+function showAutoLoading(goal = AUTO_TARGET, text = `리뷰를 ${AUTO_TARGET}건까지 불러오는 중이에요. 끝나면 원래 위치로 돌아와요.`) {
   const prog = el('p', 'prog', '불러온 리뷰 0건')
   const fill = el('i')
   prog.setAttribute('role', 'status')
   showCard((card) => {
-    card.append(el('p', null, `리뷰를 ${AUTO_TARGET}건까지 불러오는 중이에요. 끝나면 원래 위치로 돌아와요.`))
+    card.append(el('p', null, text))
     const track = el('div', 'pbar')
     track.append(fill)
     const btns = el('div', 'btns')
@@ -1810,7 +1835,7 @@ function showAutoLoading() {
   })
   return (n) => {
     prog.textContent = `불러온 리뷰 ${n}건`
-    fill.style.width = `${Math.min(100, Math.round((n / AUTO_TARGET) * 100))}%`
+    fill.style.width = `${Math.min(100, Math.round((n / goal) * 100))}%`
   }
 }
 
@@ -1983,7 +2008,7 @@ function usedCard(card, r) {
   card.append(el('p', 'tiny', `근거: ${r.basisLabel}${r.approx ? ' (근사/추정)' : ''} · 후기 없이 판매글로 계산`))
   if (r.perSize?.length) card.append(el('p', 'tiny', `사이즈별: ${r.perSize.map((p) => `${p.size} ${p.label}`).join(' · ')}`))
   // 사진 역검색은 서버가 필요해서 확장에서는 호출하지 않아요(확장은 네트워크 호출 없음). 웹 앱의 '중고 상품 분석'으로 가는 링크만 둬요.
-  const photoLink = el('a', 'weblink', '사진으로 같은 상품 찾기 (웹 앱)')
+  const photoLink = el('a', 'weblink', '핏체크 사이트로 이동')
   photoLink.href = WEB_APP_OPEN_URL
   photoLink.target = '_blank'
   photoLink.rel = 'noopener noreferrer'
@@ -2055,6 +2080,13 @@ function renderResult(r) {
     if (noticeBox) card.append(noticeBox)
     if (r.recommendedSize) card.append(el('div', 'size', r.recommendedLabel || r.recommendedSize))
     card.append(el('p', 'sum', r.manual ? `${r.summary} · 직접 입력한 사이즈표` : r.summary))
+    // 모바일 앱만: 내 사진에 이 옷을 입혀 보는 앱 시트를 열어요(옷 사진 주소만 넘기고, 합성은 앱 화면이 해요). 확장은 네트워크를 쓰지 않아요.
+    if (MOBILE && typeof chrome.fitcheckTryOn === 'function' && /^https:\/\//i.test(r.image || '') && (r.category === 'top' || r.category === 'outer')) {
+      const t = el('button', 'btn tryon', '내 사진에 입혀 보기')
+      t.type = 'button'
+      t.addEventListener('click', () => chrome.fitcheckTryOn({ garment: r.image, category: r.category, name: r.name || '' }))
+      card.append(t)
+    }
     const fold = el('div', 'fold')
     if (!r.sizeFeelUsed) {
       fold.append(loadMoreBlock(r))
@@ -2094,33 +2126,20 @@ function renderResult(r) {
     }
     if (r.exportData) fold.append(exportBlock(r))
     const manual = manualForm(r)
-    let cpSec = null
-    if (r.compareView) {
-      const cp = section('사이즈표 비교 (내 치수 vs 옷 실측)', true)
-      cpSec = cp
-      cp.body.append(compareBlock(r.compareView))
-      fold.append(cp.det)
-    }
+    // 사이즈표 비교는 접지 않고 결과 바로 아래(요약 자리)에 보여줘요. 비교표가 없을 때만 사이즈표 요약을 보여요.
+    const cpBox = r.compareView ? el('div', 'cpnow') : null
+    if (cpBox) cpBox.append(el('div', 'sst', '사이즈표 비교 (내 치수 vs 옷 실측)'), compareBlock(r.compareView))
     const ch = section(r.chartView ? '읽은 사이즈표 (페이지 그대로)' : '사이즈표 (읽지 못함)', !r.chartView)
     if (r.chartView) ch.body.append(chartTable(r.chartView), el('p', 'tiny ex', '읽은 표가 다르면 직접 입력으로 고칠 수 있어요.'))
     ch.body.append(manual)
     fold.append(ch.det)
-    const summary = sizeSummaryBlock(r, { cp: cpSec?.det || null, ch: ch.det, manual })
+    const summary = cpBox || sizeSummaryBlock(r, { cp: null, ch: ch.det, manual })
     if (summary) summarySlot.append(summary)
     if (r.shoeView) summarySlot.append(shoeBlock(r.shoeView))
     const dist = fitDistBlock(r.reviewViews)
     if (dist) summarySlot.append(dist)
 
-    // 학습값·사이즈표 모음 안내는 길어서 접어 둬요 (내용과 버튼은 그대로).
-    const learnBox = learningBlock(r)
-    const chartDbBox = chartDbBlock(r)
-    // 모바일 앱에서는 저장 데이터 관리 칸을 보이지 않아요(값은 그대로 저장·사용해요).
-    if (!MOBILE && (learnBox || chartDbBox)) {
-      const data = section('이 브라우저에 저장된 데이터')
-      if (learnBox) data.body.append(learnBox)
-      if (chartDbBox) data.body.append(chartDbBox)
-      fold.append(data.det)
-    }
+    // 학습값·사이즈표 모음 관리 칸은 사용자에게 필요 없어서 보이지 않아요(값은 그대로 저장·사용해요).
     if (r.diagnostics) {
       const rep = section('문제가 있나요? 진단 리포트')
       rep.body.append(reportBlock(formatReport(r.diagnostics)))
@@ -2193,13 +2212,33 @@ async function run() {
       result = await analyzeLearning(profile, { categoryOverride: chosenCategory })
     }
     // 리뷰가 AUTO_TARGET건보다 적으면 자동으로 더 불러온 뒤 다시 분석해요 (상품 페이지로 읽힌 경우만).
+    const first = result.reviewsLoaded ?? 0
+    let autoRes = null // 안내 문구('N건 더 불러왔어요')는 처음 건수 기준
     if ((result.status === 'ok' || result.status === 'no-data') && !result.usedSite && !result.sizeFeelUsed && (result.reviewsLoaded ?? 0) < AUTO_TARGET) {
       stage = 'load'
       fab.textContent = '리뷰 불러오는 중…'
       const res = await loadMoreReviews('auto', showAutoLoading())
+      autoRes = res
       stage = 'analyze'
       const next = await reanalyzeAfterLoad(profile, result.reviewsLoaded ?? 0, res)
       if (next.status === 'ok' || result.status !== 'ok') result = next
+    }
+    // 그래도 리뷰가 적으면(전체 수보다 적거나 모르면) 후기 전체보기 페이지에서 더 모아요.
+    const total = readReviewTotal(document)
+    const have = result.reviewsLoaded ?? 0
+    if ((result.status === 'ok' || result.status === 'no-data') && !result.usedSite && !result.sizeFeelUsed && have < PAGE_TARGET && !(total && have >= total) && (findReviewPageUrl() || !autoRes || autoRes.grewOnPage)) {
+      // 후기 전체보기 페이지가 따로 있으면 보이지 않는 창에서, 없으면(29CM처럼 쪽 번호) 이 페이지에서 더 넘기며 모아요.
+      // 이 페이지에서 방금 하나도 못 늘렸으면 다시 해도 같아서 건너뛰어요.
+      const sep = !!findReviewPageUrl()
+      stage = 'load'
+      fab.textContent = '리뷰 더 모으는 중…'
+      const prog = showAutoLoading(PAGE_TARGET, sep ? '후기 전체보기 페이지에서 리뷰를 모으는 중이에요.' : `리뷰를 ${PAGE_TARGET}건까지 모으는 중이에요. 끝나면 원래 위치로 돌아와요.`)
+      const res = sep ? await loadFromReviewPage(prog) : await loadMoreReviews('page', prog)
+      stage = 'analyze'
+      if (res) {
+        const next = await reanalyzeAfterLoad(profile, first, sep ? { ...res, restore: null } : res)
+        if (next.status === 'ok' || result.status !== 'ok') result = next
+      }
     }
     stage = 'render'
     renderResult(result)
