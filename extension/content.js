@@ -260,6 +260,8 @@ tr.rec .cv{color:#9fe0ba}
 .cbf{height:100%;background:#18181b;border-radius:3px;transition:width .9s var(--e)}
 .cg{display:inline-block;font-size:10px;border:1px solid #e4e4e7;border-radius:999px;padding:0 8px;color:#18181b}
 .cg.diff{border-style:dashed;color:#71717a}
+.cpnow{margin-top:10px;animation:rise .4s var(--e) .1s both}
+.cpnow .sst{margin-bottom:6px}
 .ss{margin-top:10px;border:1px solid #ececef;border-radius:12px;padding:10px 12px;background:#fafafa;animation:rise .4s var(--e) .1s both}
 .ss .sst{font-size:12px;font-weight:700;color:#3f4a56}
 .ssc{display:flex;flex-wrap:wrap;gap:4px;margin-top:6px}
@@ -2094,18 +2096,14 @@ function renderResult(r) {
     }
     if (r.exportData) fold.append(exportBlock(r))
     const manual = manualForm(r)
-    let cpSec = null
-    if (r.compareView) {
-      const cp = section('사이즈표 비교 (내 치수 vs 옷 실측)', true)
-      cpSec = cp
-      cp.body.append(compareBlock(r.compareView))
-      fold.append(cp.det)
-    }
+    // 사이즈표 비교는 접지 않고 결과 바로 아래(요약 자리)에 보여줘요. 비교표가 없을 때만 사이즈표 요약을 보여요.
+    const cpBox = r.compareView ? el('div', 'cpnow') : null
+    if (cpBox) cpBox.append(el('div', 'sst', '사이즈표 비교 (내 치수 vs 옷 실측)'), compareBlock(r.compareView))
     const ch = section(r.chartView ? '읽은 사이즈표 (페이지 그대로)' : '사이즈표 (읽지 못함)', !r.chartView)
     if (r.chartView) ch.body.append(chartTable(r.chartView), el('p', 'tiny ex', '읽은 표가 다르면 직접 입력으로 고칠 수 있어요.'))
     ch.body.append(manual)
     fold.append(ch.det)
-    const summary = sizeSummaryBlock(r, { cp: cpSec?.det || null, ch: ch.det, manual })
+    const summary = cpBox || sizeSummaryBlock(r, { cp: null, ch: ch.det, manual })
     if (summary) summarySlot.append(summary)
     if (r.shoeView) summarySlot.append(shoeBlock(r.shoeView))
     const dist = fitDistBlock(r.reviewViews)

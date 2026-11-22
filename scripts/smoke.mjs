@@ -3416,17 +3416,12 @@ test('확장 분석: 사이즈표가 있으면 sizeSummary가 ok, 없으면 none
   assert.equal(nochart.sizeSummary.status, 'none')
 })
 
-await atest('content.js(가짜 DOM, vm): 사이즈표 요약 블록과 자세히 보기가 나오고 누르면 비교 구역이 열린다', async () => {
+await atest('content.js(가짜 DOM, vm): 사이즈표 요약 대신 사이즈표 비교가 접히지 않고 바로 나온다', async () => {
   const { texts, created } = await runContentInFakeDom(VIEW_HTML(chartTable(OPTION_LIST_LABELS())))
   assert.ok(!texts.some((t) => t.includes('분석 중 문제가 생겼어요')))
-  assert.ok(texts.includes('사이즈표 요약'))
-  assert.ok(texts.some((t) => /실측 .*\d+cm/.test(t) && t.length < 80), '추천 사이즈 실측 한 줄')
-  const more = created.find((e) => e.className === 'lnk' && e.textContent === '자세히 보기')
-  assert.ok(more, '자세히 보기 링크')
-  const cp = created.find((e) => e.tagName === 'DETAILS' && e.children[0]?.textContent?.startsWith('사이즈표 비교'))
-  cp.open = false
-  more._l.click()
-  assert.equal(cp.open, true)
+  assert.ok(texts.includes('사이즈표 비교 (내 치수 vs 옷 실측)') && !texts.includes('사이즈표 요약'))
+  assert.ok(created.some((e) => e.className === 'cpnow'), '요약 자리에 비교표')
+  assert.ok(!created.some((e) => e.tagName === 'DETAILS' && e.children[0]?.textContent?.startsWith('사이즈표 비교')), '접는 구역으로 또 넣지 않아요')
 })
 
 await atest('content.js(가짜 DOM, vm): 표를 못 읽으면 안내와 사이즈표 직접 입력 링크가 나온다', async () => {
@@ -3516,10 +3511,10 @@ test('가짜 HTML(무신사 스크린샷 구조): 읽은 표로 추천·요약·
   assert.ok(!r.sizeSummary.sizes.some((x) => ['67', '69', '71'].includes(x)))
 })
 
-await atest('content.js(가짜 DOM, vm): 가짜 HTML(무신사 스크린샷 구조) 표는 못 읽었다는 안내 없이 요약이 나온다', async () => {
+await atest('content.js(가짜 DOM, vm): 가짜 HTML(무신사 스크린샷 구조) 표는 못 읽었다는 안내 없이 비교표가 나온다', async () => {
   const { texts } = await runContentInFakeDom(msHtml('span'))
   assert.ok(!texts.some((t) => t.includes('분석 중 문제가 생겼어요')))
-  assert.ok(texts.includes('사이즈표 요약'))
+  assert.ok(texts.includes('사이즈표 비교 (내 치수 vs 옷 실측)'))
   assert.ok(!texts.includes(NO_CHART_MESSAGE))
 })
 
@@ -4246,20 +4241,6 @@ test('웹 렌더: CategoryPicker - 안내 한 줄과 신발로 되돌리는 버�
   assert.equal(render(WEB.CategoryPicker, { product: { category: 'top', categoryConfidence: 'high' }, onPick: noop }), '')
 })
 
-test('웹 렌더: SizeSummary - 사이즈 칩, 추천 표시, 실측, 표가 없을 때 안내', () => {
-  const clothing = { ...PRODUCTS['https://shop-a.example.com/goods/12345'] }
-  const result = generateFitComment(profile, clothing, {})
-  const compare = compareSizes({ chart: clothing.sizeChart, bodyValues: bodyValuesForProfile(profile).values, measured: result.measured, category: 'top', calibration: {} })
-  const html = render(WEB.SizeSummary, { compare, recommendedSize: result.recommendedSize, category: 'top' })
-  const txt = textOf(html)
-  assert.ok(txt.includes('사이즈표 요약'))
-  assert.equal((html.match(/class="ss-chip( on)?"/g) || []).length, 3)
-  assert.ok(html.includes('ss-chip on') && txt.includes(`${result.recommendedSize} 추천`))
-  assert.ok(txt.includes(`${result.recommendedSize} 실측`) && txt.includes('cm'))
-  const none = textOf(render(WEB.SizeSummary, { compare: { sizes: [] }, recommendedSize: null, category: 'top' }))
-  assert.ok(none.includes(NO_CHART_MESSAGE) && none.includes('아래 사이즈표를 확인해 주세요'))
-})
-
 test('웹 렌더: SimilarityCompare - 후기 체형이 있을 때만 카드를 그리고 접힌 상태 구조', () => {
   const reviews = [
     { id: 1, nick: '구매자A', height: 176, weight: 72, gender: 'male', size: 'L' },
@@ -4295,12 +4276,12 @@ test('웹 렌더: Wardrobe - 지원하지 않는 신발 사이즈는 이유를 �
   assert.ok(textOf(render(WEB.Wardrobe, { items: [], onDelete: noop, onBack: noop })).includes('아직 담은 옷이 없어요'))
 })
 
-test('웹 렌더: ResultView(옷) - 요약·체형 비교·사이즈표가 나오고 신발 비교는 없다', () => {
+test('웹 렌더: ResultView(옷) - 사이즈표 비교·체형 비교·사이즈표가 나오고 신발 비교는 없다', () => {
   const clothing = { ...PRODUCTS['https://shop-a.example.com/goods/12345'], source: 'demo' }
   const html = render(WEB.ResultView, { product: clothing, profile, calibration: {}, feedbackCount: 0, onFeedback: noop, onRestart: noop, wardrobe: [], onSaveWardrobe: noop })
   const txt = textOf(html)
   assert.ok(txt.includes(clothing.name) && txt.includes('A몰') && txt.includes('데모'))
-  assert.ok(txt.includes('사이즈표 요약'))
+  assert.ok(txt.includes('사이즈표 비교') && !txt.includes('사이즈표 요약'))
   assert.ok(txt.includes('체형 비교'), '옷은 체형 비교가 있다')
   assert.ok(!html.includes('shoe-compare') && !txt.includes('신발 사이즈 비교'))
   assert.ok(/옷장에 담기 \((S|M|L)\)/.test(txt) && txt.includes('다른 옷 찾기'))

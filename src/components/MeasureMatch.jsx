@@ -17,7 +17,7 @@ export default function MeasureMatch({ perSize, compare, selectedSize, recommend
     return (
       <div className="card tone-measure">
         <div className="section-head">
-          <h3>부위별 핏</h3>
+          <h3>사이즈표 비교</h3>
         </div>
         <p className="muted small">사이즈표 실측이 없어 부위별 판정을 할 수 없어요.</p>
       </div>
@@ -29,7 +29,7 @@ export default function MeasureMatch({ perSize, compare, selectedSize, recommend
   return (
     <div className="card tone-measure">
       <div className="section-head">
-        <h3>부위별 핏</h3>
+        <h3>사이즈표 비교</h3>
         {score != null && <span className="count-badge">적합도 {score}점</span>}
       </div>
 
