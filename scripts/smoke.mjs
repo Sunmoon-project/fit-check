@@ -6746,4 +6746,16 @@ await atest('가격 검색: 키가 없으면 꺼져 있고, 네이버 쇼핑 결
   await assert.rejects(on.search('a'), (e) => e.code === 'BAD_QUERY')
 })
 
+test('후기와 사이즈표 섞기: 사이즈표만 보면 L·XL이어도, 아주 비슷한 체형 한 명이 M을 정사이즈로 샀으면 그쪽으로 당겨진다', () => {
+  const m = { S: { shoulder: 42, chest: 92, topLength: 66 }, M: { shoulder: 44, chest: 98, topLength: 68 }, L: { shoulder: 46.5, chest: 104, topLength: 70 }, XL: { shoulder: 49, chest: 110, topLength: 72 } }
+  const chart = { category: 'top', rows: [['S'], ['M'], ['L'], ['XL']], measures: m }
+  const prof = (pf) => ({ gender: 'male', height: 175, weight: 70, preferredFit: pf, shape: { shoulder: 'normal', belly: 'none', lower: 'normal' }, measurements: {}, usual: {} })
+  const rv = { id: 1, nick: 'a', text: '키 176 몸무게 70 M 정사이즈', height: 176, weight: 70, size: 'M', fit: 'true', gender: 'male' }
+  const g = (pf, reviews) => generateFitComment(prof(pf), { name: 't', category: 'top', sizeChart: chart, reviews, optionLabels: [] })
+  assert.equal(g('regular', []).recommendedSize, 'L')
+  assert.equal(g('regular', [rv]).recommendedSize, 'M')
+  assert.equal(g('relaxed', []).recommendedSize, 'XL')
+  assert.equal(g('relaxed', [rv]).recommendedSize, 'L')
+})
+
 console.log(`\n${passed}개 통과`)

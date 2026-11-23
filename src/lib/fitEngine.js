@@ -419,6 +419,29 @@ function pickFromReviews(matched, sizeList, preferredFit = 'regular') {
   return { size, baseSize, tendency, pct, adjust, votes }
 }
 
+// 사이즈표 점수와 비슷한 체형 후기를 섞어 사이즈를 골라요.
+// 후기 비중 r = W / (W + 0.6) (최대 0.75), W = Σ(유사도²) — 아주 비슷한 사람(95%) 한 명이면 r≈0.6, 비슷한 후기가 많을수록 커져요.
+// 직접 잰 치수가 있으면 추정보다 믿을 만해서 후기 비중을 0.6배로 줄여요.
+// 후기 점수는 후기가 가리키는 사이즈(선호 핏으로 옮긴 것)에서 한 치수 멀어질 때마다 35점씩 깎아요.
+// 후기의 '정사이즈'는 보통(레귤러) 핏 기준이라, 슬림이면 후기가 가리키는 자리를 반 치수 작게 봐요(두 사이즈 사이는 사이즈표가 정해요).
+export function blendSizePick(perSize, sizeList, reviewSize, matched, detailed = false, preferredFit = 'regular') {
+  const at = sizeList.indexOf(reviewSize)
+  if (at < 0 || !perSize?.length) return null
+  const ri = at - (preferredFit === 'slim' ? 0.5 : 0)
+  const W = matched.filter((m) => m.size && m.fit).reduce((n, m) => n + ((m.similarity ?? 50) / 100) ** 2 * (m.labelWeight ?? 1), 0)
+  const r = Math.min(0.75, W / (W + 0.6)) * (detailed ? 0.6 : 1)
+  let best = null
+  for (const p of perSize) {
+    const i = sizeList.indexOf(p.size)
+    if (i < 0) continue
+    // 실측상 '작을 수 있음'(둘레·너비)인 사이즈는 후기가 가리켜도 고르지 않아요.
+    const tooSmall = p.verdicts.some((v) => v.level === 0 && !v.isLength)
+    const score = (1 - r) * (p.raw ?? p.score) + r * Math.max(0, 100 - 35 * Math.abs(i - ri)) - (tooSmall ? 100 : 0)
+    if (!best || score > best.score) best = { size: p.size, score, r }
+  }
+  return best
+}
+
 const TENDENCY_TEXT = { small: '작게 나온다고', large: '크게 나온다고', true: '정사이즈라고' }
 
 function usualSizeFor(profile, category) {
@@ -522,27 +545,22 @@ export function generateFitComment(profile, product, calibration = {}, model = n
     : ''
   const fitName = preferredFit === 'relaxed' ? '오버핏' : `${FIT_PREF_LABEL[preferredFit] || '레귤러'} 핏`
 
-  // 후기가 고른 사이즈가 실측상 "작을 수 있음"인 부위가 있으면 후기만 믿지 않습니다.
-  const reviewSizeTooSmall = measureResult?.perSize
-    .find((p) => p.size === reviewPick?.size)
-    ?.verdicts.some((v) => v.level === 0 && !v.isLength)
-
-  // 슬림 선호인데 사이즈표가 후기 사이즈보다 작은 사이즈를 고르면 사이즈표를 따라요(후기 '정사이즈'는 보통 핏 기준이라).
-  const slimWantsSmaller = preferredFit === 'slim' && measureSize && reviewPick && sizeList.indexOf(measureSize) >= 0 && sizeList.indexOf(measureSize) < sizeList.indexOf(reviewPick.size)
   if (measureSize && reviewPick) {
-    if (reviewPick.size === measureSize || reviewPick.baseSize === measureSize) {
-      recommendedSize = measureSize
+    const blend = blendSizePick(measureResult.perSize, sizeList, reviewPick.size, matched, detailed, preferredFit)
+    const pick = blend?.size ?? measureSize
+    recommendedSize = pick
+    if (pick === measureSize && (reviewPick.size === measureSize || reviewPick.baseSize === measureSize)) {
       confidence = reviewPick.votes >= 2 && reviewPick.size === measureSize ? 'high' : 'medium'
       body.push(reviewSentence, `사이즈표 실측으로 보면 ${fitName} 기준 ${disp(measureSize)}가 가장 잘 맞아요.`)
-    } else if (((reviewPick.votes >= 3 && topSim >= 75) || (!detailed && reviewPick.votes >= 2)) && !reviewSizeTooSmall && !slimWantsSmaller) {
-      // 키·몸무게만 입력했으면 추정 치수보다 비슷한 체형의 실제 선택을 우선해요 (후기 2건 이상, 실측상 작을 수 있는 사이즈가 아닐 때).
-      recommendedSize = reviewPick.size
-      confidence = 'medium'
-      body.push(reviewSentence, `다만 사이즈표 실측만 보면 ${disp(measureSize)}가 ${fitName}에 더 가까워요.`)
-    } else {
-      recommendedSize = measureSize
+    } else if (pick === measureSize) {
       confidence = measureResult.best.score >= 70 ? 'medium' : 'low'
       body.push(`사이즈표 실측으로 보면 ${fitName} 기준 ${disp(measureSize)}가 가장 잘 맞아요.`, reviewSentence)
+    } else if (pick === reviewPick.size) {
+      confidence = 'medium'
+      body.push(reviewSentence, `사이즈표 실측만 보면 ${disp(measureSize)}가 ${fitName}에 더 가깝지만, 비슷한 체형의 실제 선택을 더 믿었어요.`)
+    } else {
+      confidence = 'medium'
+      body.push(reviewSentence, `사이즈표 실측은 ${disp(measureSize)}, 비슷한 체형은 ${disp(reviewPick.size)}를 가리켜서 둘을 함께 보고 ${disp(pick)}를 추천해요.`)
     }
   } else if (measureSize) {
     recommendedSize = measureSize

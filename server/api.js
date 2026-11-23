@@ -2,7 +2,7 @@
 //   POST /api/product  { url }                          → 상품 페이지를 가져와 상품·사이즈표·리뷰 추출
 //   POST /api/tryon    { personImage, garmentImage, category, garmentName? } → Hugging Face IDM-VTON 가상 피팅 (무료)
 //   POST /api/image-search { imageUrl }                 → 사진 역검색(외부 서비스, 설정이 있을 때만). 미검증: server/imageSearch.js
-//   GET  /api/price-search?q=브랜드 상품명               → 네이버 쇼핑 검색 API로 쇼핑몰별 최저가(키가 있을 때만). server/priceSearch.js
+//   POST /api/price-search { q: '브랜드 상품명' }        → 네이버 쇼핑 검색 API로 쇼핑몰별 최저가(키가 있을 때만). server/priceSearch.js
 //   GET  /api/status                                    → 서버 기능 사용 가능 여부와 사용하는 Space, imageSearch 켜짐 여부
 // 키 없이도 동작해요. 선택 토큰(HF_TOKEN)과 사진 역검색 키(IMAGE_SEARCH_API_KEY)는 서버에만 있고 브라우저로 보내지 않습니다.
 import { safeFetchHtml, FetchError } from './safeFetch.js'
@@ -141,7 +141,7 @@ async function handleImageSearch(req, res, imageSearch) {
 }
 
 async function handlePriceSearch(req, res, priceSearch) {
-  const q = new URL(req.url, 'http://x').searchParams.get('q')
+  const { q } = await readJson(req)
   try {
     return send(res, 200, await priceSearch.search(q))
   } catch (e) {
@@ -179,13 +179,13 @@ export function createApiMiddleware(env = {}, opts = {}) {
     }
     try {
       if (path === '/api/status' && req.method === 'GET') return send(res, 200, { tryon: true, provider: 'huggingface', space, token: Boolean(hf.token), ...imageSearch.status(), ...priceSearch.status() })
-      if (path === '/api/price-search' && req.method === 'GET') return await handlePriceSearch(req, res, priceSearch)
       if (req.method === 'POST') {
         const bad = checkPostRequest(req.headers, allowedOrigins)
         if (bad) return send(res, bad.status, { error: bad.error, message: bad.message })
       }
       if (path === '/api/product' && req.method === 'POST') return await handleProduct(req, res)
       if (path === '/api/tryon' && req.method === 'POST') return await handleTryOn(req, res, hf)
+      if (path === '/api/price-search' && req.method === 'POST') return await handlePriceSearch(req, res, priceSearch)
       if (path === '/api/image-search' && req.method === 'POST') return await handleImageSearch(req, res, imageSearch)
       return send(res, 404, { error: 'NOT_FOUND' })
     } catch (e) {

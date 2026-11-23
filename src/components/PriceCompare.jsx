@@ -96,7 +96,7 @@ export default function PriceCompare({ wardrobe = [], onBack }) {
     setError('')
     setRows([])
     try {
-      const res = await fetch(apiUrl(`/api/price-search?q=${encodeURIComponent(q)}`))
+      const res = await fetch(apiUrl('/api/price-search'), { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ q }) })
       const data = await res.json().catch(() => null)
       if (!res.ok) setError(data?.message || '가격을 찾지 못했어요.')
       else {
