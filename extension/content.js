@@ -27,6 +27,7 @@ const MOBILE = typeof chrome !== 'undefined' && chrome.fitcheckMobile === true
 const FAB_POS_KEY = 'fitcheckFabPos' // 모바일 앱에서 옮긴 '핏' 버튼 자리(화면 비율)
 const UNSUPPORTED_MESSAGE = '이 페이지에서는 분석할 수 없어요. 사이즈표, 후기, 옷 사진이 있는 상품 페이지에서 다시 눌러 주세요.'
 const QUIET_MS = 500 // 이 시간 동안 화면 변화가 없으면 다 그려졌다고 봅니다
+const AUTO_RUN_KEY = 'fitcheckAutoRun' // '리뷰 더 불러오기'로 후기 전체보기 페이지에 갈 때 도착 후 자동 분석 표시
 const STEP_QUIET_MS = 600 // 리뷰 더 불러오기 한 단계 뒤 화면이 잠잠해질 때까지 기다리는 시간
 const STEP_WAIT_MS = 2500 // 한 단계에서 기다리는 최대 시간
 
@@ -1787,7 +1788,15 @@ function loadMoreBlock(r) {
     stop.hidden = false
     fab.disabled = true
     try {
-      // 후기 전체보기 페이지가 따로 있으면 보이지 않는 창에서 바로 모으고, 없으면 이 페이지에서 PAGE_TARGET건까지 이어서 불러와요.
+      // 무신사처럼 후기 전체보기 페이지가 정해진 사이트는 그 페이지로 바로 이동하고, 도착하면 분석과 리뷰 모으기를 자동으로 시작해요.
+      const reviewUrl = reviewPageOfProduct(location.href)
+      if (reviewUrl) {
+        prog.textContent = '후기 전체보기 페이지로 이동하는 중이에요…'
+        await new Promise((resolve) => chrome.storage.local.set({ [AUTO_RUN_KEY]: { url: reviewUrl, at: Date.now() } }, resolve))
+        location.href = reviewUrl
+        return
+      }
+      // 다른 사이트: 후기 전체보기 링크가 있으면 보이지 않는 창에서 바로 모으고, 없으면 이 페이지에서 PAGE_TARGET건까지 이어서 불러와요.
       const show = (n) => {
         prog.textContent = `불러온 리뷰 ${n}건`
       }
@@ -2272,4 +2281,14 @@ if (!window.__fitcheckLoaded) {
     else if (++tries < 4) setTimeout(maybeShow, 1500)
   }
   maybeShow()
+  // '리뷰 더 불러오기'로 후기 전체보기 페이지에 막 도착했으면 바로 분석해요(2분 안에 표시한 같은 주소만, 한 번만).
+  chrome.storage.local.get(AUTO_RUN_KEY, (d) => {
+    const job = d?.[AUTO_RUN_KEY]
+    if (!job) return
+    chrome.storage.local.remove(AUTO_RUN_KEY)
+    const here = location.href.split(/[?#]/)[0].replace(/\/$/, '')
+    if (job.url.split(/[?#]/)[0].replace(/\/$/, '') !== here || Date.now() - job.at > 120000) return
+    ensureUi()
+    run()
+  })
 }
