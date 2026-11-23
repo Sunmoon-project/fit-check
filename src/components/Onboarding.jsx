@@ -3,6 +3,9 @@ import { BODY_FIELDS, TOP_SIZES, BOTTOM_SIZES } from '../data/measurements.js'
 import { estimateBody } from '../lib/bodyEstimate.js'
 import { FIT_PREF_LABEL } from '../lib/fitEngine.js'
 import MeasureGuide from './MeasureGuide.jsx'
+import LiveCam from './LiveCam.jsx'
+import { detectPose, loadImage } from '../lib/poseRuntime.js'
+import { measureFromPose } from '../lib/photoBody.js'
 
 // 체형 정보를 한 화면에 한 가지씩 순서대로 묻는 온보딩
 const STEPS = ['gender', 'height', 'weight', 'shape', 'usual', 'guide', 'detail', 'summary']
@@ -82,7 +85,24 @@ export default function Onboarding({ initial, onComplete, onCancel }) {
   const [profile, setProfile] = useState(() => ({ ...DEFAULT_PROFILE, ...(initial || {}) }))
   const [idx, setIdx] = useState(0)
   const [error, setError] = useState('')
+  const [cam, setCam] = useState(false)
+  const [camMsg, setCamMsg] = useState('')
   const step = STEPS[idx]
+
+  // 카메라로 찍은 사진에서 어깨·가슴·허리·엉덩이를 재 칸에 채워요. 못 재면 이유 문장을 돌려줘 다시 찍게 해요.
+  async function measureShot(url) {
+    const formula = estimateBody({ ...normalize(profile), measurements: {} }).values
+    const r = measureFromPose({ ...(await detectPose(await loadImage(url))), heightCm: Number(profile.height), formula })
+    if (!r.ok) return r.reason
+    setProfile((p) => {
+      const m = { ...p.measurements }
+      for (const k of ['shoulder', 'chest', 'waist', 'hip']) if (Number.isFinite(r.values[k])) m[k] = String(r.values[k])
+      return { ...p, measurements: m }
+    })
+    setCamMsg(`카메라로 잰 값을 채웠어요. 옷 두께·자세에 따라 ±3~6cm 오차가 날 수 있어요.${r.warnings.length ? ` ${r.warnings.join(' ')}` : ''}`)
+    setTimeout(() => setCam(false), 1500)
+    return null
+  }
 
   const set = (patch) => setProfile((p) => ({ ...p, ...patch }))
   const setNested = (key, k, v) => setProfile((p) => ({ ...p, [key]: { ...p[key], [k]: v } }))
@@ -205,6 +225,9 @@ export default function Onboarding({ initial, onComplete, onCancel }) {
         <>
           <h2 className="q-title">직접 잰 치수가 있나요?</h2>
           <p className="muted">선택 사항이에요. 비워두면 키·몸무게·체형으로 추정해요. 재는 법은 '이전'을 누르면 다시 볼 수 있어요.</p>
+          <button type="button" className="btn block" onClick={() => { setCamMsg(''); setCam(true) }}>카메라로 자동 측정 (어깨·가슴·허리·엉덩이)</button>
+          {camMsg && <p className="small muted" role="status">{camMsg}</p>}
+          {cam && <LiveCam onShot={measureShot} onClose={() => setCam(false)} />}
           <div className="measure-grid">
             {BODY_FIELDS.map((f) => (
               <label key={f.key} className="measure-field">

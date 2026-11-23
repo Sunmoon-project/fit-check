@@ -2211,14 +2211,12 @@ async function run() {
       await new Promise((r) => setTimeout(r, delay))
       result = await analyzeLearning(profile, { categoryOverride: chosenCategory })
     }
-    // 리뷰가 AUTO_TARGET건보다 적으면 자동으로 더 불러온 뒤 다시 분석해요 (상품 페이지로 읽힌 경우만).
+    // 리뷰가 PAGE_TARGET건보다 적으면 이 페이지에서 PAGE_TARGET건까지 자동으로 불러온 뒤 다시 분석해요 (상품 페이지로 읽힌 경우만).
     const first = result.reviewsLoaded ?? 0
-    let autoRes = null // 안내 문구('N건 더 불러왔어요')는 처음 건수 기준
-    if ((result.status === 'ok' || result.status === 'no-data') && !result.usedSite && !result.sizeFeelUsed && (result.reviewsLoaded ?? 0) < AUTO_TARGET) {
+    if ((result.status === 'ok' || result.status === 'no-data') && !result.usedSite && !result.sizeFeelUsed && (result.reviewsLoaded ?? 0) < PAGE_TARGET) {
       stage = 'load'
       fab.textContent = '리뷰 불러오는 중…'
-      const res = await loadMoreReviews('auto', showAutoLoading())
-      autoRes = res
+      const res = await loadMoreReviews('page', showAutoLoading(PAGE_TARGET, `리뷰를 ${PAGE_TARGET}건까지 불러오는 중이에요. 끝나면 원래 위치로 돌아와요.`))
       stage = 'analyze'
       const next = await reanalyzeAfterLoad(profile, result.reviewsLoaded ?? 0, res)
       if (next.status === 'ok' || result.status !== 'ok') result = next
@@ -2226,17 +2224,14 @@ async function run() {
     // 그래도 리뷰가 적으면(전체 수보다 적거나 모르면) 후기 전체보기 페이지에서 더 모아요.
     const total = readReviewTotal(document)
     const have = result.reviewsLoaded ?? 0
-    if ((result.status === 'ok' || result.status === 'no-data') && !result.usedSite && !result.sizeFeelUsed && have < PAGE_TARGET && !(total && have >= total) && (findReviewPageUrl() || !autoRes || autoRes.grewOnPage)) {
-      // 후기 전체보기 페이지가 따로 있으면 보이지 않는 창에서, 없으면(29CM처럼 쪽 번호) 이 페이지에서 더 넘기며 모아요.
-      // 이 페이지에서 방금 하나도 못 늘렸으면 다시 해도 같아서 건너뛰어요.
-      const sep = !!findReviewPageUrl()
+    // 이 페이지에서 다 못 모았고 후기 전체보기 페이지가 따로 있으면, 보이지 않는 창에서 거기서 더 모아요.
+    if ((result.status === 'ok' || result.status === 'no-data') && !result.usedSite && !result.sizeFeelUsed && have < PAGE_TARGET && !(total && have >= total) && findReviewPageUrl()) {
       stage = 'load'
       fab.textContent = '리뷰 더 모으는 중…'
-      const prog = showAutoLoading(PAGE_TARGET, sep ? '후기 전체보기 페이지에서 리뷰를 모으는 중이에요.' : `리뷰를 ${PAGE_TARGET}건까지 모으는 중이에요. 끝나면 원래 위치로 돌아와요.`)
-      const res = sep ? await loadFromReviewPage(prog) : await loadMoreReviews('page', prog)
+      const res = await loadFromReviewPage(showAutoLoading(PAGE_TARGET, '후기 전체보기 페이지에서 리뷰를 모으는 중이에요.'))
       stage = 'analyze'
       if (res) {
-        const next = await reanalyzeAfterLoad(profile, first, sep ? { ...res, restore: null } : res)
+        const next = await reanalyzeAfterLoad(profile, first, { ...res, restore: null })
         if (next.status === 'ok' || result.status !== 'ok') result = next
       }
     }

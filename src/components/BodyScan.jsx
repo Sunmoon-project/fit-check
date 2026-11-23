@@ -1,70 +1,14 @@
 // 사진·웹캠으로 체형 추정: 브라우저 안에서 MediaPipe Pose로 관절·윤곽을 찾고(사진은 보내지 않음), 내 키로 cm를 계산해요.
 // 결과는 확인 후 '내 정보에 반영'을 눌러야 profile.photoBody로 저장되고, 그때부터 사이즈 추천과 합성 미리보기에 쓰여요.
-import { useEffect, useRef, useState } from 'react'
+import { useEffect, useState } from 'react'
 import { estimateBody } from '../lib/bodyEstimate.js'
 import { measureFromPose } from '../lib/photoBody.js'
 import { detectPose, loadImage } from '../lib/poseRuntime.js'
 import { PART_LABEL } from '../data/measurements.js'
+import LiveCam from './LiveCam.jsx'
 
 const PARTS = ['shoulder', 'chest', 'waist', 'hip']
 const BONES = [[11, 12], [11, 13], [13, 15], [12, 14], [14, 16], [11, 23], [12, 24], [23, 24], [23, 25], [25, 27], [24, 26], [26, 28]]
-const COUNTDOWN = 5
-
-// 웹캠: 5초 뒤 자동으로 찍어요 (뒤로 물러나 전신이 나오게). 끄면 카메라를 바로 놓아줘요.
-function Webcam({ onShot, onClose }) {
-  const videoRef = useRef(null)
-  const [err, setErr] = useState('')
-  const [left, setLeft] = useState(null)
-  useEffect(() => {
-    let stream = null
-    let alive = true
-    navigator.mediaDevices?.getUserMedia({ video: { facingMode: 'user', width: { ideal: 1280 }, height: { ideal: 1280 } }, audio: false })
-      .then((s) => {
-        if (!alive) return s.getTracks().forEach((t) => t.stop())
-        stream = s
-        if (videoRef.current) videoRef.current.srcObject = s
-      })
-      .catch(() => setErr('카메라를 쓸 수 없어요. 브라우저의 카메라 권한을 확인해 주세요.'))
-    if (!navigator.mediaDevices) setErr('이 브라우저는 카메라를 지원하지 않아요.')
-    return () => {
-      alive = false
-      stream?.getTracks().forEach((t) => t.stop())
-    }
-  }, [])
-  useEffect(() => {
-    if (left == null) return
-    if (left === 0) {
-      const v = videoRef.current
-      const c = document.createElement('canvas')
-      const scale = Math.min(1, 1024 / Math.max(v.videoWidth, v.videoHeight))
-      c.width = Math.round(v.videoWidth * scale)
-      c.height = Math.round(v.videoHeight * scale)
-      const g = c.getContext('2d')
-      g.translate(c.width, 0) // 화면처럼 좌우 반전된 모습으로 저장
-      g.scale(-1, 1)
-      g.drawImage(v, 0, 0, c.width, c.height)
-      onShot(c.toDataURL('image/jpeg', 0.9))
-      return
-    }
-    const t = setTimeout(() => setLeft((n) => n - 1), 1000)
-    return () => clearTimeout(t)
-  }, [left, onShot])
-  return (
-    <div className="bs-cam" role="dialog" aria-modal="true" aria-label="웹캠으로 찍기">
-      <div className="bs-cam-stage">
-        <video ref={videoRef} autoPlay playsInline muted />
-        <span className="bs-guide" aria-hidden />
-        {left != null && left > 0 && <span key={left} className="bs-count">{left}</span>}
-      </div>
-      {err ? <p className="error">{err}</p> : <p className="small bs-cam-tip">발끝까지 보이게 2~3m 물러나서, 몸에 붙는 옷을 입고 팔을 살짝 벌린 채 정면으로 서 주세요.</p>}
-      <div className="bs-cam-actions">
-        <button type="button" className="btn ghost" onClick={onClose}>취소</button>
-        <button type="button" className="btn primary" disabled={!!err || left != null} onClick={() => setLeft(COUNTDOWN)}>{COUNTDOWN}초 뒤 찍기</button>
-      </div>
-    </div>
-  )
-}
-
 export default function BodyScan({ profile, photo, onPhoto, onProfile, onAnchors }) {
   const [state, setState] = useState({ status: 'idle', msg: '' }) // idle | loading | done | error
   const [scan, setScan] = useState(null) // { result, landmarks, photo }
@@ -162,12 +106,13 @@ export default function BodyScan({ profile, photo, onPhoto, onProfile, onAnchors
       )}
 
       {cam && (
-        <Webcam
+        <LiveCam
           onClose={() => setCam(false)}
-          onShot={(url) => {
+          onShot={async (url) => {
             setCam(false)
             onPhoto?.(url)
             run(url)
+            return null
           }}
         />
       )}
