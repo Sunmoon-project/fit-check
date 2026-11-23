@@ -132,6 +132,25 @@ export function partVerdicts(bodyValues, measuresForSize, category, calibration 
   return out
 }
 
+// 선호 핏 허용 범위: 단면(어깨는 너비) 기준 몸보다 큰 cm. 슬림 -1~+1, 레귤러 +2~+3, 오버핏 +5 이상.
+// 가슴·허리·엉덩이·허벅지는 둘레로 비교하니 2배(슬림 -2~+2, 레귤러 +4~+6, 오버핏 +10 이상)로 써요.
+export const FIT_BANDS = { slim: [-1, 1], regular: [2, 3], relaxed: [5, Infinity] }
+const BAND_SCALE = { shoulder: 1, chest: 2, waist: 2, hip: 2, thigh: 2 }
+const BAND_PARTS = new Set(Object.keys(BAND_SCALE))
+
+// 부위별 허용 범위 [lo, hi] (보정 오프셋 포함). 너비·둘레가 아니면 null. 허리는 오버핏이어도 레귤러 범위예요.
+export function partBand(part, preferredFit = 'regular', calibration = {}, learned = null) {
+  if (!BAND_PARTS.has(part)) return null
+  const pref = part === 'waist' && preferredFit === 'relaxed' ? 'regular' : preferredFit
+  const [lo, hi] = FIT_BANDS[pref] || FIT_BANDS.regular
+  const off = offsetOf(part, calibration, learned)
+  const k = BAND_SCALE[part]
+  return [round1(lo * k + off), hi === Infinity ? Infinity : round1(hi * k + off)]
+}
+
+// 범위 밖으로 벗어난 만큼(cm). 범위 안이면 0, 작으면 음수.
+const bandGap = (ease, [lo, hi]) => (ease < lo ? round1(ease - lo) : ease > hi ? round1(ease - hi) : 0)
+
 // 선호 핏에 따른 목표 여유분
 function targetEase(rule, preferredFit) {
   if (preferredFit === 'slim') return rule.snug
@@ -152,6 +171,8 @@ export function eunNeun(word) {
 
 // 부위별 목표 여유분(cm, 신발은 mm). 허리는 오버핏이어도 흘러내리지 않게 레귤러 기준으로 맞춰요 (바지 오버핏은 통이 넓은 것).
 export function partTarget(part, preferredFit = 'regular', calibration = {}, learned = null) {
+  const band = partBand(part, preferredFit, calibration, learned)
+  if (band) return band[1] === Infinity ? band[0] : round1((band[0] + band[1]) / 2)
   const rule = ruleOf(part, learned)
   const pref = part === 'waist' && preferredFit === 'relaxed' ? 'regular' : preferredFit
   return round1(targetEase(rule, pref) + offsetOf(part, calibration, learned))
@@ -167,12 +188,19 @@ export function fitRationale({ perSize = [], size, preferredFit = 'regular', cal
     entry.verdicts.map((v) => {
       const rule = ruleOf(v.part, learned)
       const target = partTarget(v.part, preferredFit, calibration, learned)
+      const range = partBand(v.part, preferredFit, calibration, learned)
+      if (range) {
+        const gap = bandGap(v.ease, range)
+        return { ...v, target, range, diff: round1(v.ease - target), status: gap === 0 ? 'good' : gap < 0 ? 'tighter' : 'looser' }
+      }
       const band = Math.max(1, (rule.regular - rule.snug) / 2) // 목표에서 이만큼까지는 '원하는 핏'으로 봐요
       const diff = round1(v.ease - target)
       return { ...v, target, diff, status: Math.abs(diff) <= band ? 'good' : diff < 0 ? 'tighter' : 'looser' }
     })
   const parts = partsOf(perSize[i])
   const sign = (n) => `${n > 0 ? '+' : ''}${n}`
+  const rangeText = (p) =>
+    !p.range ? `${sign(p.target)}${p.unit}` : p.range[1] === Infinity ? `${sign(p.range[0])}${p.unit} 이상` : `${sign(p.range[0])}~${sign(p.range[1])}${p.unit}`
   const ease = (v) => `${sign(v.ease)}${v.unit}`
   const good = parts.filter((p) => p.status === 'good')
   const main = parts.filter((p) => !p.isLength)
@@ -193,7 +221,7 @@ export function fitRationale({ perSize = [], size, preferredFit = 'regular', cal
   const looser = main.filter((p) => p.status === 'looser').length
   const name = label(size)
   const lines = [
-    `${fitName}을 원하셔서 부위마다 몸보다 이만큼 여유가 있는 사이즈를 찾았어요: ${main.map((p) => `${p.label} ${sign(p.target)}${p.unit}`).join(', ')}.`,
+    `${fitName}을 원하셔서 부위마다 몸보다 이만큼 여유가 있는 사이즈를 찾았어요: ${main.map((p) => `${p.label} ${rangeText(p)}`).join(', ')}.`,
     good.length === 0
       ? `${name}${eunNeun(name)} 원하는 핏보다 전체적으로 ${tighter >= looser ? '몸에 붙어요' : '여유가 남아요'}.`
       : `${name}${eunNeun(name)} ${parts.length}개 부위 중 ${good.length}개가 원하는 핏 범위 안이에요.` +
@@ -264,7 +292,11 @@ export function recommendSize(bodyValues, sizeChart, category, preferredFit = 'r
     for (const v of verdicts) {
       const rule = ruleOf(v.part, learned)
       const span = rule.relaxed - rule.tight
-      let p = (Math.abs(v.ease - partTarget(v.part, preferredFit, calibration, learned)) / span) * 100
+      // 너비·둘레는 선호 핏 범위 안이면 감점 없이, 벗어난 만큼만 감점해요(범위가 좁아 1cm 벗어남도 크게 봐요).
+      const range = partBand(v.part, preferredFit, calibration, learned)
+      let p = range
+        ? (Math.abs(bandGap(v.ease, range)) / 10) * 100
+        : (Math.abs(v.ease - partTarget(v.part, preferredFit, calibration, learned)) / span) * 100
       if (v.level === 0) p += 40
       // 허리는 크면 흘러내려요: 넉넉 이상이면 감점하고, 하의에서는 다른 부위보다 무겁게 봐요.
       if (v.part === 'waist' && v.level >= 3) p += v.level === 4 ? 40 : 15

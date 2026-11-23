@@ -6505,7 +6505,8 @@ test('평균 체형: 키·몸무게가 크면 둘레가 커지고, 추정값은 
 })
 
 test('선호 핏: 같은 후기·사이즈표라도 슬림 S, 레귤러 M, 오버핏 L로 추천이 달라진다', () => {
-  const chart = { category: 'top', headers: ['사이즈', '어깨', '가슴', '총장'], rows: [['S', '44', '104', '68'], ['M', '46', '110', '70'], ['L', '48', '116', '72'], ['XL', '50', '122', '74']], measures: { S: { shoulder: 44, chest: 104, topLength: 68 }, M: { shoulder: 46, chest: 110, topLength: 70 }, L: { shoulder: 48, chest: 116, topLength: 72 }, XL: { shoulder: 50, chest: 122, topLength: 74 } } }
+  // 175/70 남성(어깨 44.5, 가슴 96): S는 단면 ±1(슬림), M은 +2~3(레귤러), L은 +5 이상(오버핏)
+  const chart = { category: 'top', headers: ['사이즈', '어깨', '가슴', '총장'], rows: [['S', '45', '97', '68'], ['M', '47', '101', '70'], ['L', '50', '107', '72'], ['XL', '52', '112', '78']], measures: { S: { shoulder: 45, chest: 97, topLength: 68 }, M: { shoulder: 47, chest: 101, topLength: 70 }, L: { shoulder: 50, chest: 107, topLength: 72 }, XL: { shoulder: 52, chest: 112, topLength: 78 } } }
   const rv = (i) => ({ id: i, nick: 'a', text: `키 175 몸무게 70 M 샀어요 ${i}`, height: 175, weight: 70, size: 'M', fit: 'true', gender: 'male' })
   const pick = (pf, reviews) => generateFitComment({ gender: 'male', height: 175, weight: 70, preferredFit: pf, measurements: {}, usual: {} }, { name: '옥스포드 셔츠', category: 'top', sizeChart: chart, reviews, optionLabels: [] }, {}, null)
   for (const reviews of [[rv(1), rv(2), rv(3)], []]) {
@@ -6655,7 +6656,8 @@ test('모바일 앱 소스: 쇼핑몰 화면은 전신 사진(fitcheckPhoto)을 
 // ---- 사이즈 추천 근거 (fitRationale) ----
 {
   const { generateFitComment: gen, fitRationale, eunNeun } = await import('../src/lib/fitEngine.js')
-  const TEE = { unit: 'cm', rows: [['S'], ['M'], ['L'], ['XL']], measures: { S: { shoulder: 44, chest: 104, topLength: 68 }, M: { shoulder: 46, chest: 110, topLength: 70 }, L: { shoulder: 48, chest: 116, topLength: 72 }, XL: { shoulder: 50, chest: 122, topLength: 74 } } }
+  // 178/75 남성(어깨 45.5, 가슴 98.5): M이 레귤러 범위(어깨 +2~3, 가슴 둘레 +4~6)
+  const TEE = { unit: 'cm', rows: [['S'], ['M'], ['L'], ['XL']], measures: { S: { shoulder: 45, chest: 98, topLength: 68 }, M: { shoulder: 48, chest: 103.5, topLength: 70 }, L: { shoulder: 51, chest: 110, topLength: 72 }, XL: { shoulder: 53, chest: 116, topLength: 74 } } }
   const prof = (f) => ({ gender: 'male', height: 178, weight: 75, preferredFit: f, shape: { shoulder: 'normal', belly: 'none', lower: 'normal' }, usual: {}, measurements: {} })
   test('추천 근거: 선호 핏 목표 여유분과 실제 여유분을 부위별로 비교하고, 옆 사이즈를 함께 알려준다', () => {
     const r = gen(prof('regular'), { name: 't', category: 'top', sizeChart: TEE, reviews: [], url: 'x' })
@@ -6663,7 +6665,9 @@ test('모바일 앱 소스: 쇼핑몰 화면은 전신 사진(fitcheckPhoto)을 
     assert.equal(why.size, 'M')
     assert.ok(why.lines[0].includes('레귤러 핏') && why.lines[1].startsWith('M은'))
     const chest = why.parts.find((p) => p.part === 'chest')
-    assert.equal(chest.ease, Math.round((110 - chest.body) * 10) / 10)
+    assert.equal(chest.ease, Math.round((103.5 - chest.body) * 10) / 10)
+    assert.equal(chest.status, 'good')
+    assert.ok(why.lines[0].includes('가슴 +4~+6cm'), why.lines[0])
     assert.ok(['good', 'tighter', 'looser'].includes(chest.status))
     assert.deepEqual(why.neighbors.map((n) => [n.size, n.dir]), [['S', 'smaller'], ['L', 'larger']])
     const slim = fitRationale({ perSize: r.perSize, size: 'M', preferredFit: 'slim' }).parts.find((p) => p.part === 'chest')
