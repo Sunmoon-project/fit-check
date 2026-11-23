@@ -2,6 +2,7 @@
 // 확장은 사용자가 누를 때만 JSON을 클립보드에 복사하고, 웹 옷장은 붙여넣거나 고른 파일을 여기서 검사해요.
 // 가져오는 데이터는 믿지 않습니다: 모양·길이·범위를 검사하고, 모르는 키는 버리고, http/https 주소만 남겨요.
 import { CATEGORY_LABEL } from '../data/measurements.js'
+import { cleanChart } from './sizeChartDb.js'
 import { SHOE_STATUSES, SHOE_UNSUPPORTED_NOTE, SHOE_NO_FOOT_NOTE, resolveShoeSizeMm, shoeGender } from './shoeFit.js'
 
 export const ENVELOPE_APP = 'fitcheck'
@@ -170,6 +171,7 @@ export function sanitizeItem(raw, { now = Date.now() } = {}) {
     image: null,
     imageKind: null,
     source: 'extension',
+    ...(cleanChart(raw.sizeChart) ? { sizeChart: cleanChart(raw.sizeChart) } : {}),
     reviews,
     ...(status ? { verdictStatus: status, verdictNote: note } : {}),
     ...(cleanPrices(raw.prices) ? { prices: cleanPrices(raw.prices), priceSeenAt: now } : {}),
@@ -194,6 +196,7 @@ export function buildExportEnvelope(result, { now = Date.now() } = {}) {
       product: { name: result.name, mall: ex.mall, category: ex.category, image: ex.image, url: ex.url },
       size: ex.size,
       measures: ex.measures,
+      sizeChart: ex.sizeChart,
       verdicts: ex.verdicts,
       prices: result.prices || null,
       reviews: views.map((v) => ({

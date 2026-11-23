@@ -1,4 +1,5 @@
 import { useEffect, useRef, useState } from 'react'
+import { filterWorn } from '../lib/wornPhoto.js'
 
 const TABS = [
   { id: 'text', label: '리뷰 원문' },
@@ -72,10 +73,22 @@ export default function ReviewTab({ reviews, onClear }) {
   const [tab, setTab] = useState('text')
   const [zoom, setZoom] = useState(null)
   const openerRef = useRef(null)
+  // 사진 모아보기는 실제로 입은 사진만 보여줘요(상품만 찍은 사진은 '상품 사진도 보기'로).
+  const [keep, setKeep] = useState(null)
+  const [showAll, setShowAll] = useState(false)
+  const photoKey = (reviews || []).flatMap((r) => (r.photos || []).filter(isHttps).slice(0, 5)).join('\n')
+  useEffect(() => {
+    let on = true
+    setKeep(null)
+    filterWorn(photoKey ? photoKey.split('\n') : []).then((k) => on && setKeep(k))
+    return () => { on = false }
+  }, [photoKey])
   if (!reviews?.length) return null
   const withPhotos = reviews.filter((r) => r.photos?.length)
   // 사진 모아보기: https 사진만 한 줄로 모아 격자로 보여주고, 확대하면 전체를 넘겨 봐요 (리뷰당 5장까지).
-  const allPhotos = withPhotos.flatMap((r) => r.photos.filter(isHttps).slice(0, 5).map((url) => ({ url, cap: capOf(r) })))
+  const everyPhoto = withPhotos.flatMap((r) => r.photos.filter(isHttps).slice(0, 5).map((url) => ({ url, cap: capOf(r) })))
+  const allPhotos = showAll || !keep ? everyPhoto : everyPhoto.filter((_, i) => keep[i])
+  const hiddenCount = keep ? everyPhoto.length - everyPhoto.filter((_, i) => keep[i]).length : 0
 
   function closeZoom() {
     setZoom(null)
@@ -150,9 +163,13 @@ export default function ReviewTab({ reviews, onClear }) {
               </li>
             ))}
           </ul>
-        ) : allPhotos.length === 0 ? (
+        ) : everyPhoto.length === 0 ? (
           <p className="muted small">저장된 리뷰에 사진이 없어요.</p>
+        ) : !keep ? (
+          <p className="muted small">실제로 입은 사진을 고르는 중이에요…</p>
         ) : (
+          <>
+          {allPhotos.length === 0 && <p className="muted small">실제로 입은 사진이 없어요.</p>}
           <div className="rt-gallery">
             {allPhotos.map((p, k) => (
               <figure key={`${k}-${p.url}`} className="rt-fig" style={{ animationDelay: `${Math.min(k, 12) * 30}ms` }}>
@@ -168,6 +185,8 @@ export default function ReviewTab({ reviews, onClear }) {
               </figure>
             ))}
           </div>
+          {!showAll && hiddenCount > 0 && <button type="button" className="btn text" onClick={() => setShowAll(true)}>상품 사진 {hiddenCount}장도 보기</button>}
+          </>
         )}
       </div>
       {zoom && <Zoom urls={zoom.urls} caps={zoom.caps} start={zoom.start} onClose={closeZoom} />}

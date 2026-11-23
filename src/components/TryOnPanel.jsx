@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState } from 'react'
 import { loadPhoto, savePhoto } from '../lib/storage.js'
-import { fileToDataUrl } from '../lib/imageTools.js'
+import { fileToDataUrl, matchAspect } from '../lib/imageTools.js'
 import { CATEGORY_LABEL } from '../data/measurements.js'
 import { NO_SERVER, apiUrl } from '../lib/runtime.js'
 import { shoeWardrobeFields, SHOE_UNSUPPORTED_NOTE } from '../lib/shoeFit.js'
@@ -116,8 +116,9 @@ export default function TryOnPanel({ product, profile, verdicts, selectedSize, c
       })
       const data = await r.json().catch(() => ({}))
       if (!r.ok) return setAi({ loading: false, image: null, error: data.message || '가상 피팅에 실패했어요. 잠시 후 다시 시도해 주세요.' })
-      setAi({ loading: false, image: data.image, error: '' })
-      onResult?.({ image: data.image, kind: 'ai' })
+      const image = await matchAspect(data.image, photo).catch(() => data.image)
+      setAi({ loading: false, image, error: '' })
+      onResult?.({ image, kind: 'ai' })
     } catch {
       setAi({ loading: false, image: null, error: '연결하지 못했어요. 인터넷 연결을 확인해 주세요.' })
     }

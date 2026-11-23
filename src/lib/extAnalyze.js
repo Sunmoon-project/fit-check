@@ -93,6 +93,7 @@ function exportData(product, pageUrl, result) {
     size: size == null ? null : String(result.recommendedLabel || size),
     measures: key == null ? null : product.sizeChart.measures[key],
     verdicts: (result.verdicts || []).map((v) => ({ part: v.part, label: v.label, verdict: v.verdict, key: v.key, ease: v.ease })),
+    sizeChart: product.sizeChart || null, // 웹에서 다시 열 때 서버가 사이즈표를 못 읽어도 이걸 써요
   }
 }
 

@@ -67,7 +67,7 @@ details[open] > summary::after { transform: translateY(1px) rotate(-135deg); }
 .fv-legend b { color: var(--ink); }
 
 .fv-gauge { list-style: none; margin: 4px 0 0; padding: 0; display: flex; flex-direction: column; gap: 6px; }
-.fv-gauge li { display: grid; grid-template-columns: 52px auto 1fr auto; align-items: center; gap: 10px; font-size: 13px; animation: fc-rise .35s var(--e) both; }
+.fv-gauge li { display: grid; grid-template-columns: 44px auto minmax(0, 1fr) auto; align-items: center; gap: 10px; font-size: 13px; animation: fc-rise .35s var(--e) both; }
 .fv-gauge li:nth-child(2) { animation-delay: .05s; }
 .fv-gauge li:nth-child(n + 3) { animation-delay: .1s; }
 .fv-part { color: var(--ink-2); }
@@ -79,8 +79,8 @@ details[open] > summary::after { transform: translateY(1px) rotate(-135deg); }
 .fv-seg i.on.l2 { background: var(--v-regular); }
 .fv-seg i.on.l3 { background: var(--v-relaxed); }
 .fv-seg i.on.l4 { background: var(--v-oversize); }
-.fv-verdict { font-weight: 700; }
-.fv-ease { color: var(--muted); font-size: 12px; font-variant-numeric: tabular-nums; }
+.fv-verdict { font-weight: 700; white-space: nowrap; }
+.fv-ease { white-space: nowrap; color: var(--muted); font-size: 12px; font-variant-numeric: tabular-nums; }
 
 /* ---------- 옷장: 항목 등장, 자세히 보기 ---------- */
 .wd-item { animation: fc-rise .4s var(--e) both; transition: border-color .2s, box-shadow .2s; }
@@ -160,7 +160,7 @@ details[open] > summary::after { transform: translateY(1px) rotate(-135deg); }
 /* AI 결과: 원래 사진과 손잡이로 비교 */
 .ba { position: relative; overflow: hidden; border-radius: var(--radius-sm); animation: fc-zin .45s var(--e); }
 .ba img { display: block; width: 100%; height: auto; }
-.ba .ba-before { position: absolute; inset: 0; height: 100%; object-fit: cover; clip-path: inset(0 calc(100% - var(--pos)) 0 0); }
+.ba .ba-before { position: absolute; inset: 0; height: 100%; object-fit: fill; clip-path: inset(0 calc(100% - var(--pos)) 0 0); }
 .ba-line { position: absolute; top: 0; bottom: 0; left: var(--pos); width: 2px; margin-left: -1px; background: #fff; box-shadow: 0 0 0 1px rgba(0, 0, 0, .15); pointer-events: none; }
 .ba input { position: absolute; inset: 0; width: 100%; height: 100%; margin: 0; opacity: 0; cursor: ew-resize; }
 .ba:focus-within .ba-line { box-shadow: 0 0 0 3px rgba(17, 17, 17, .35); }

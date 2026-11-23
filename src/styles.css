@@ -581,7 +581,7 @@ p.muted { max-width: 60ch; }
   .q-title { font-size: 30px; }
   .onboarding { padding: 36px 36px 40px; }
   .card { padding: 26px; }
-  .wd-grid { grid-template-columns: repeat(2, 1fr); }
+  .wd-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); align-items: start; }
   .compare-grid { grid-template-columns: repeat(4, minmax(0, 1fr)); }
   .product-thumb, .product-emoji { width: 120px; height: 150px; }
   .cta-bar .btn.ghost { flex: 0 0 140px; }

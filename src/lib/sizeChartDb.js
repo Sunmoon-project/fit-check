@@ -171,7 +171,7 @@ export function cleanUrl(u) {
 
 const cell = (v) => (typeof v === 'number' ? (Number.isFinite(v) ? v : null) : typeof v === 'string' ? v.slice(0, 20) : null)
 
-function cleanChart(c) {
+export function cleanChart(c) {
   if (!c || typeof c !== 'object' || !Array.isArray(c.rows) || c.rows.length === 0) return null
   const headers = Array.isArray(c.headers) ? c.headers.slice(0, SIZE_CHART_DB.maxCols).map((h) => String(h ?? '').slice(0, 30)) : []
   const rows = c.rows

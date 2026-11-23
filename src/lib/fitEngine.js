@@ -83,6 +83,7 @@ export function bodyValuesForProfile(profile, product = null) {
   for (const [k, r] of Object.entries(LENGTH_RATIO)) out[k] = round1(profile.height * r)
   const outer = product ? outerKindOf(product.name, product.category) : null
   if (outer) out.outerLength = round1(profile.height * outer.ratio)
+  if (product?.category === 'outer') out.layer = LAYER_ALLOWANCE[LAYER_GROUP[outer?.kind]] || LAYER_ALLOWANCE.jacket
   // 다리길이를 직접 쟀으면 바지 총장 기준을 키 대신 다리길이 비율로 잡아요 (평균 다리길이 = 키 × LEG_RATIO).
   if (measured.has('leg')) out.inseam = round1(values.leg * (LENGTH_RATIO.inseam / LEG_RATIO))
   return { values: out, measured, photo }
@@ -106,17 +107,34 @@ export function classifyEase(part, ease, offset = 0, rule = null) {
 // 학습값(resolveLearned 결과)이 있으면 부위별 기준과 브랜드 오프셋(cm)을 더해 써요. 신발(mm)에는 브랜드 오프셋을 쓰지 않아요.
 const ruleOf = (part, learned) => learned?.rules?.[part] || EASE_RULES[part]
 const offsetOf = (part, calibration, learned) => (calibration[part]?.offset || 0) + (part === 'footLength' ? 0 : learned?.offset || 0)
+// 아우터는 안에 옷(니트·후드 등)을 입고 걸쳐요: 그 두께만큼 기준을 올려요(가슴은 둘레 cm, 단면으로는 절반).
+// 패딩은 충전재가 안쪽 공간을 차지해서 더 올려요. 설계상 값이고 실측으로 검증하지 않았어요.
+export const LAYER_ALLOWANCE = {
+  padding: { chest: 12, shoulder: 2 },
+  coat: { chest: 8, shoulder: 1 },
+  jacket: { chest: 6, shoulder: 1 },
+  vest: { chest: 6 },
+  cardigan: { chest: 2 },
+}
+const LAYER_GROUP = { longPadding: 'padding', padding: 'padding', longCoat: 'coat', halfCoat: 'coat', coat: 'coat', jacket: 'jacket', vest: 'vest', cardigan: 'cardigan' }
+// bodyValues.layer(bodyValuesForProfile이 상품 이름으로 정한 값)가 있으면 그걸, 없으면 아우터 기본(자켓)값을 써요.
+const layerOf = (bodyValues, category, part) => (category === 'outer' ? (bodyValues?.layer || LAYER_ALLOWANCE.jacket)[part] || 0 : 0)
+
+// 종류에 맞지 않는 부위는 판정하지 않아요(아우터·상의의 허리·엉덩이 실측은 옷 모양일 뿐, 몸과 비교하지 않아요).
+const SKIP_PARTS = { top: ['waist', 'hip', 'thigh'], outer: ['waist', 'hip', 'thigh'], bottom: ['shoulder', 'chest', 'arm'] }
 
 export function partVerdicts(bodyValues, measuresForSize, category, calibration = {}, learned = null) {
   if (!measuresForSize) return []
-  const order = [...new Set([...(CATEGORY_PARTS[category] || []), ...Object.keys(measuresForSize)])]
+  const skip = SKIP_PARTS[category] || []
+  const order = [...new Set([...(CATEGORY_PARTS[category] || []), ...Object.keys(measuresForSize)])].filter((p) => !skip.includes(p))
   const out = []
   for (const part of order) {
     const garment = measuresForSize[part]
     const body = bodyValues[part]
     if (!EASE_RULES[part] || !isNum(garment) || !isNum(body)) continue
     const ease = round1(garment - body)
-    const v = classifyEase(part, ease, offsetOf(part, calibration, learned), learned?.rules?.[part] || null)
+    const shift = layerOf(bodyValues, category, part)
+    const v = classifyEase(part, ease, offsetOf(part, calibration, learned) + shift, learned?.rules?.[part] || null)
     const isLength = LENGTH_PARTS.includes(part)
     out.push({
       part,
@@ -129,6 +147,7 @@ export function partVerdicts(bodyValues, measuresForSize, category, calibration 
       key: v.key,
       unit: part === 'footLength' ? 'mm' : 'cm',
       isLength,
+      ...(shift ? { shift } : {}),
     })
   }
   return out
@@ -141,11 +160,11 @@ const BAND_SCALE = { shoulder: 1, chest: 2, waist: 2, hip: 2, thigh: 2 }
 const BAND_PARTS = new Set(Object.keys(BAND_SCALE))
 
 // 부위별 허용 범위 [lo, hi] (보정 오프셋 포함). 너비·둘레가 아니면 null. 허리는 오버핏이어도 레귤러 범위예요.
-export function partBand(part, preferredFit = 'regular', calibration = {}, learned = null) {
+export function partBand(part, preferredFit = 'regular', calibration = {}, learned = null, shift = 0) {
   if (!BAND_PARTS.has(part)) return null
   const pref = part === 'waist' && preferredFit === 'relaxed' ? 'regular' : preferredFit
   const [lo, hi] = FIT_BANDS[pref] || FIT_BANDS.regular
-  const off = offsetOf(part, calibration, learned)
+  const off = offsetOf(part, calibration, learned) + shift
   const k = BAND_SCALE[part]
   return [round1(lo * k + off), hi === Infinity ? Infinity : round1(hi * k + off)]
 }
@@ -172,12 +191,12 @@ export function eunNeun(word) {
 }
 
 // 부위별 목표 여유분(cm, 신발은 mm). 허리는 오버핏이어도 흘러내리지 않게 레귤러 기준으로 맞춰요 (바지 오버핏은 통이 넓은 것).
-export function partTarget(part, preferredFit = 'regular', calibration = {}, learned = null) {
-  const band = partBand(part, preferredFit, calibration, learned)
+export function partTarget(part, preferredFit = 'regular', calibration = {}, learned = null, shift = 0) {
+  const band = partBand(part, preferredFit, calibration, learned, shift)
   if (band) return band[1] === Infinity ? band[0] : round1((band[0] + band[1]) / 2)
   const rule = ruleOf(part, learned)
   const pref = part === 'waist' && preferredFit === 'relaxed' ? 'regular' : preferredFit
-  return round1(targetEase(rule, pref) + offsetOf(part, calibration, learned))
+  return round1(targetEase(rule, pref) + offsetOf(part, calibration, learned) + shift)
 }
 
 // 사이즈 추천 근거: 선호 핏 목표 여유분과 추천 사이즈의 실제 여유분을 부위별로 비교하고, 바로 옆 사이즈와도 비교해요.
@@ -199,8 +218,8 @@ export function fitRationale({ perSize = [], size, preferredFit = 'regular', cal
   const partsOf = (entry) =>
     entry.verdicts.map((v) => {
       const rule = ruleOf(v.part, learned)
-      const target = partTarget(v.part, preferredFit, calibration, learned)
-      const range = partBand(v.part, preferredFit, calibration, learned)
+      const target = partTarget(v.part, preferredFit, calibration, learned, v.shift)
+      const range = partBand(v.part, preferredFit, calibration, learned, v.shift)
       if (range) {
         const gap = bandGap(v.ease, range)
         return shown({ ...v, target, range, diff: round1(v.ease - target), status: gap === 0 ? 'good' : gap < 0 ? 'tighter' : 'looser' })
@@ -301,14 +320,19 @@ export function recommendSize(bodyValues, sizeChart, category, preferredFit = 'r
     if (verdicts.length === 0) continue
     let sum = 0
     let wsum = 0
+    // 드롭숄더: 어깨가 가슴보다 3cm(단면) 넘게 더 남으면 어깨선이 원래 내려온 디자인이에요. 어깨가 큰 건 감점하지 않아요.
+    // (이걸 안 하면 어깨 감점 때문에 늘 가장 작은 사이즈가 뽑혀요.)
+    const chestV = verdicts.find((v) => v.part === 'chest')
+    const drop = chestV && verdicts.some((v) => v.part === 'shoulder' && v.ease - chestV.ease / 2 >= 3)
     for (const v of verdicts) {
       const rule = ruleOf(v.part, learned)
       const span = rule.relaxed - rule.tight
       // 너비·둘레는 선호 핏 범위 안이면 감점 없이, 벗어난 만큼만 감점해요(범위가 좁아 1cm 벗어남도 크게 봐요).
-      const range = partBand(v.part, preferredFit, calibration, learned)
+      const range = partBand(v.part, preferredFit, calibration, learned, v.shift)
+      const gap = range ? bandGap(v.ease, range) : 0
       let p = range
-        ? (Math.abs(bandGap(v.ease, range)) / 10) * 100
-        : (Math.abs(v.ease - partTarget(v.part, preferredFit, calibration, learned)) / span) * 100
+        ? drop && v.part === 'shoulder' && gap > 0 ? 0 : (Math.abs(gap) / 10) * 100
+        : (Math.abs(v.ease - partTarget(v.part, preferredFit, calibration, learned, v.shift)) / span) * 100
       if (v.level === 0) p += 40
       // 허리는 크면 흘러내려요: 넉넉 이상이면 감점하고, 하의에서는 다른 부위보다 무겁게 봐요.
       if (v.part === 'waist' && v.level >= 3) p += v.level === 4 ? 40 : 15

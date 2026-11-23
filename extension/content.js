@@ -3,10 +3,10 @@
 import { isProductPage, REVIEW_SELECTOR, readReviewTotal, readReviewCardEls, setRectProvider, parsePage } from '../src/lib/pageParser.js'
 import { analyzePage, manualChartRows } from '../src/lib/extAnalyze.js'
 import { buildExportEnvelope } from '../src/lib/wardrobeImport.js'
+import { filterWorn } from '../src/lib/wornPhoto.js'
 import { SYNC_QUEUE_KEY, WEB_APP_OPEN_URL, enqueue } from '../src/lib/wardrobeSync.js'
 import { collectDiagnostics, formatReport } from '../src/lib/diagnose.js'
 import { shouldStop, isSafeMoreButton, isReviewTab, isInnerScroller, loadTarget, loadResultText, toReportStop, AUTO_TARGET, MORE_STEP, MAX_MS, PAGE_TARGET, PAGE_MAX_STEPS, PAGE_MAX_MS, reviewPageLink } from '../src/lib/reviewLoader.js'
-import { compareBody, countUpValue, similarityTier, TIER_LABEL, diffText, buySizeText } from '../src/lib/similarityBreakdown.js'
 import { EXT_PROFILE_KEY, isUsableProfile } from '../src/lib/extProfile.js'
 import { chromeAdapter, loadLearning, addSamples, resetLearning } from '../src/lib/learnStore.js'
 import { createSizeChartDb, SIZE_CHART_DB_STORAGE_NOTE, cleanUrl, chartRecordFromProduct } from '../src/lib/sizeChartDb.js'
@@ -952,37 +952,58 @@ function reviewList(list) {
   return ul
 }
 
-// 사진 모아보기: 리뷰 사진을 격자로 모아 보고, 누르면 모든 사진을 한 화면에서 넘겨 봐요 (https 주소만, 리뷰당 5장까지).
+// 사진 모아보기: 실제로 입은 사진만 격자로 모아 보고, 누르면 그 사진들을 한 화면에서 넘겨 봐요 (https 주소만, 리뷰당 5장까지).
+// 상품만 찍은 사진은 숨기고, 원하면 '상품 사진도 보기'로 펼쳐요.
 function photoGallery(list) {
   const box = el('div', 'gal')
-  const urls = []
-  const caps = []
+  const all = []
   for (const rv of list) {
     const cap = photoCaption(rv)
-    for (const url of (rv.photos || []).filter((u) => /^https:\/\//i.test(u)).slice(0, 5)) {
-      urls.push(url)
-      caps.push(cap)
-    }
+    for (const url of (rv.photos || []).filter((u) => /^https:\/\//i.test(u)).slice(0, 5)) all.push({ url, cap })
   }
-  urls.forEach((url, k) => {
-    const fig = el('figure', 'pf')
-    if (k < 12) fig.style.animationDelay = `${k * 30}ms`
-    const img = document.createElement('img')
-    img.className = 'ph big'
-    img.src = url
-    img.alt = '리뷰 사진'
-    img.loading = 'lazy'
-    img.referrerPolicy = 'no-referrer'
-    img.decoding = 'async'
-    makeZoomable(img, urls, k, caps)
-    fig.append(img, el('figcaption', 'pfc', caps[k]))
-    box.append(fig)
+  if (!all.length) {
+    box.append(el('p', 'note', '불러온 리뷰에 사진이 없어요.'))
+    return box
+  }
+  const wait = el('p', 'note', '실제로 입은 사진을 고르는 중이에요…')
+  box.append(wait)
+  const draw = (items) => {
+    const urls = items.map((x) => x.url)
+    const caps = items.map((x) => x.cap)
+    return items.map((x, k) => {
+      const fig = el('figure', 'pf')
+      if (k < 12) fig.style.animationDelay = `${k * 30}ms`
+      const img = document.createElement('img')
+      img.className = 'ph big'
+      img.src = x.url
+      img.alt = '리뷰 사진'
+      img.loading = 'lazy'
+      img.referrerPolicy = 'no-referrer'
+      img.decoding = 'async'
+      makeZoomable(img, urls, k, caps)
+      fig.append(img, el('figcaption', 'pfc', x.cap))
+      return fig
+    })
+  }
+  filterWorn(all.map((x) => x.url)).then((keep) => {
+    const worn = all.filter((_, i) => keep[i])
+    const rest = all.filter((_, i) => !keep[i])
+    wait.remove()
+    if (worn.length) box.append(...draw(worn))
+    else box.append(el('p', 'note', '실제로 입은 사진이 없어요.'))
+    if (rest.length) {
+      const more = el('button', 'btn', `상품 사진 ${rest.length}장도 보기`)
+      more.type = 'button'
+      more.addEventListener('click', () => {
+        more.replaceWith(...draw(rest))
+      })
+      box.append(more)
+    }
   })
-  if (!urls.length) box.append(el('p', 'note', '불러온 리뷰에 사진이 없어요.'))
   return box
 }
 
-// 추천 근거가 된 리뷰를 페이지에서 읽은 그대로, 탭 네 개(비슷한 체형 / 전체 리뷰 / 사진 모아보기 / 체형 비교)로 보여줘요.
+// 추천 근거가 된 리뷰를 페이지에서 읽은 그대로, 탭(비슷한 체형 / 전체 리뷰 / 사진 모아보기, 신발은 발 정보 비교)로 보여줘요.
 // 각 탭은 처음 열 때 그리고, 세로로 스크롤돼요. 저장·전송하지 않아요.
 function reviewsBlock(rvs) {
   const box = el('div')
@@ -1013,7 +1034,7 @@ function reviewsBlock(rvs) {
       },
     },
     { label: '사진 모아보기', build: () => photoGallery(all) },
-    rvs.isShoes ? { label: '발 정보 비교', build: () => footCompare(all) } : { label: '체형 비교', compare: true },
+    ...(rvs.isShoes ? [{ label: '발 정보 비교', build: () => footCompare(all) }] : []),
   ]
   const list = el('div', 'rtabs')
   list.setAttribute('role', 'tablist')
@@ -1034,7 +1055,7 @@ function reviewsBlock(rvs) {
     })
     cancelAnim()
     panel.setAttribute('aria-labelledby', `fc-tab-${i}`)
-    if (!built[i]) built[i] = tabs[i].compare ? compareTab(rvs, all) : { node: tabs[i].build() }
+    if (!built[i]) built[i] = { node: tabs[i].build() }
     panel.replaceChildren(built[i].node)
     if (built[i].play) built[i].play()
     if (focus && btns[i].focus) btns[i].focus()
@@ -1082,11 +1103,8 @@ function footCompare(all) {
   return box
 }
 
-// 체형 비교 탭: 후기마다 성별·키·몸무게를 내 값과 나란히 보여주고, 유사도 숫자가 0에서 올라가요.
-// 애니메이션은 탭을 처음 열 때 한 번만 돌고, 움직임 줄이기 설정이면 바로 최종 값을 보여줘요.
-const COUNT_MS = 900
+// 애니메이션 정리·움직임 줄이기 확인 (탭 전환 때 써요).
 const COMPARE_MAX = 20
-const GENDER_TEXT = { male: '남성', female: '여성' }
 let stopAnim = null
 
 function cancelAnim() {
@@ -1101,101 +1119,6 @@ function reducedMotion() {
   } catch {
     return true
   }
-}
-
-function compareTab(rvs, all) {
-  const box = el('div')
-  const me = rvs.me
-  const rows = me ? all.filter((r) => r.height != null && r.weight != null).slice(0, COMPARE_MAX) : []
-  if (!rows.length) {
-    box.append(el('p', 'note', '키·몸무게를 읽은 리뷰가 없어서 비교할 수 없어요.'))
-    return { node: box, play() {} }
-  }
-  const card = el('div', 'mecard')
-  const vals = el('div', 'mev')
-  for (const [n, u] of [[me.height, 'cm'], [me.weight, 'kg']]) {
-    const v = el('span', 'mevi')
-    v.append(el('span', 'men', String(n)), el('span', 'meu', u))
-    vals.append(v)
-  }
-  card.append(el('span', 'mel', '내 체형'), vals)
-  if (me.gender && GENDER_TEXT[me.gender]) card.append(el('span', 'meg', GENDER_TEXT[me.gender]))
-  box.append(card)
-  const ul = el('ul', 'cmp')
-  const fills = [] // { node, pct }
-  const counters = [] // { node, target }
-  for (const rv of rows) {
-    const c = compareBody(me, rv)
-    const li = el('li', 'cr')
-    const head = el('div', 'crh')
-    head.append(el('span', 'rvn', rv.nick || '구매자'))
-    const pct = el('span', 'cpct', `${c.similarity ?? 0}%`)
-    pct.setAttribute('aria-hidden', 'true')
-    head.append(el('span', 'sr', `체형 유사도 ${c.similarity ?? 0}%`))
-    counters.push({ node: pct, target: c.similarity ?? 0 })
-    li.append(head)
-    const genderText = c.gender.state === 'same' ? '성별 같음' : c.gender.state === 'diff' ? '성별 다름' : '성별 확인 불가'
-    const chip = el('span', c.gender.state === 'diff' ? 'cg diff' : 'cg', rv.gender ? `${genderText} (${GENDER_TEXT[rv.gender]})` : genderText)
-    li.append(chip)
-    if (c.gender.state === 'diff') li.append(el('p', 'tiny', '성별이 달라 유사도는 0%예요. 키·몸무게는 참고용이에요.'))
-    // 후기 작성자의 키·몸무게만 보여주고(내 체형은 탭 맨 위에 있어요), 그 아래에 비슷한 체형인지 보여주는 퍼센트 막대 하나
-    const grp = el('div', 'cgrp')
-    const col = el('div', 'ccol')
-    col.append(el('span', 'ccl', '후기 체형'), el('span', 'ccv', `${c.height.review}cm · ${c.weight.review}kg`), el('span', 'cbuy', buySizeText(rv.size)))
-    grp.append(col)
-    li.append(grp)
-    const dt = diffText(c)
-    if (dt) li.append(el('p', 'cdiff', dt))
-    const sim = c.similarity ?? 0
-    const tier = similarityTier(sim)
-    const b = el('div', `cb ${tier}`)
-    const lab = el('div', 'cbl')
-    lab.append(el('span', 'ctier', TIER_LABEL[tier]))
-    lab.append(pct)
-    const track = el('div', 'cbt')
-    track.setAttribute('role', 'img')
-    track.setAttribute('aria-label', `체형 유사도 ${sim}%: ${TIER_LABEL[tier]}`)
-    const fill = el('div', 'cbf')
-    const w = `${Math.max(0, Math.min(100, Math.round(sim)))}%`
-    fill.style.width = w
-    track.append(fill)
-    fills.push({ node: fill, w })
-    b.append(lab, track)
-    li.append(b)
-    ul.append(li)
-  }
-  box.append(ul)
-  let played = false
-  const finish = () => {
-    for (const f of fills) f.node.style.width = f.w
-    for (const c of counters) c.node.textContent = `${c.target}%`
-  }
-  const play = () => {
-    if (played) return
-    played = true
-    if (reducedMotion() || typeof requestAnimationFrame !== 'function') return // 이미 최종 값이 들어 있어요
-    for (const f of fills) f.node.style.width = '0%'
-    for (const c of counters) c.node.textContent = '0%'
-    let frame = null
-    let start = null
-    const tick = (now) => {
-      if (start == null) {
-        start = now
-        for (const f of fills) f.node.style.width = f.w
-      }
-      const elapsed = now - start
-      for (const c of counters) c.node.textContent = `${countUpValue(elapsed, COUNT_MS, c.target)}%`
-      if (elapsed < COUNT_MS) frame = requestAnimationFrame(tick)
-      else frame = null
-    }
-    frame = requestAnimationFrame(tick)
-    stopAnim = () => {
-      if (frame != null && typeof cancelAnimationFrame === 'function') cancelAnimationFrame(frame)
-      frame = null
-      finish()
-    }
-  }
-  return { node: box, play }
 }
 
 // 내 옷장으로 보내기: 누를 때만 변환된 항목을 이 브라우저의 확장 저장소(대기열)에 넣어요. 핏체크 웹이 열려 있으면 바로, 아니면 열 때 자동으로 옷장에 들어가요.

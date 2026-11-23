@@ -2329,15 +2329,16 @@ await atest('content.js(가짜 DOM, vm): 리뷰 탭 4개와 사진 모아보기,
   const { texts, created } = await runContentInFakeDom(RB_FULL)
   assert.ok(!texts.some((t) => t.includes('분석 중 문제가 생겼어요')))
   const tabs = created.filter((e) => e.className.split(' ').includes('rtab'))
-  assert.deepEqual(tabs.map((t) => t.textContent), ['비슷한 체형', '전체 리뷰', '사진 모아보기', '체형 비교'])
+  assert.deepEqual(tabs.map((t) => t.textContent), ['비슷한 체형', '전체 리뷰', '사진 모아보기'])
   assert.equal(created.find((e) => e.children.includes(tabs[0]))?.className, 'rtabs', '리뷰 탭 목록은 사이즈 알약 탭(tabs)과 다른 클래스')
   assert.ok(tabs.every((t) => !t.className.split(' ').includes('tab')), '리뷰 탭은 사이즈 알약 탭(tab) 클래스를 같이 쓰지 않아요')
   const panel = created.find((e) => e.className === 'tp')
   assert.ok(panel, '스크롤 패널')
   tabs[1]._l.click()
-  assert.deepEqual(tabs.map((t) => t.className), ['rtab', 'rtab on', 'rtab', 'rtab'], '누른 리뷰 탭만 rtab on')
+  assert.deepEqual(tabs.map((t) => t.className), ['rtab', 'rtab on', 'rtab'], '누른 리뷰 탭만 rtab on')
   assert.ok(panel.children.length > 0, '리뷰 탭을 누른 뒤 패널이 비어 있지 않아요')
   tabs[2]._l.click()
+  for (let i = 0; i < 5; i++) await new Promise((r) => setTimeout(r, 0)) // 착용 사진 고르기(비동기)를 기다려요
   const imgs = created.filter((e) => e.tagName === 'IMG' && e.className === 'ph big')
   assert.ok(imgs.length >= 1 && imgs.every((i) => i.src.startsWith('https://') && i.referrerPolicy === 'no-referrer' && i.loading === 'lazy'))
   assert.ok(!created.some((e) => e.tagName === 'IMG' && /^(javascript|data):/i.test(e.src || '')))
@@ -2494,102 +2495,6 @@ test('가짜 데이터: 체형 차이가 커질수록 유사도는 줄어들기�
     prev = sim
   }
   assert.equal(prev, 0)
-})
-
-
-// ---- 체형 비교 (직접 만든 가짜 데이터와 가짜 DOM이에요. 실제 무신사·크롬에서 확인한 것이 아니에요) ----
-import { compareBody, countUpValue, similarityTier, TIER_LABEL, diffText, buySizeText } from '../src/lib/similarityBreakdown.js'
-
-test('가짜 데이터: compareBody는 성별 같음/다름/모름과 키 없는 후기를 구분한다', () => {
-  const me = { gender: 'male', height: 175, weight: 70 }
-  assert.equal(compareBody(me, { gender: 'male', height: 175, weight: 70 }).gender.state, 'same')
-  assert.equal(compareBody(me, { gender: 'female', height: 175, weight: 70 }).gender.state, 'diff')
-  assert.equal(compareBody(me, { gender: null, height: 175, weight: 70 }).gender.state, 'unknown')
-  assert.equal(compareBody({ ...me, gender: null }, { gender: 'male', height: 175, weight: 70 }).gender.state, 'unknown')
-  const none = compareBody(me, { gender: 'male', height: null, weight: 70 })
-  assert.equal(none.similarity, null)
-  assert.equal(none.height.fill, 0)
-  const near = compareBody(me, { gender: 'male', height: 177, weight: 72 })
-  assert.deepEqual([near.height.diff, near.weight.diff], [2, 2])
-  assert.ok(near.height.fill > near.weight.fill && near.weight.fill < 1)
-})
-
-test('가짜 데이터: compareBody의 유사도는 bodySimilarity와 같은 숫자다', () => {
-  const me = { gender: 'female', height: 165, weight: 55 }
-  for (const r of [{ height: 165, weight: 55, gender: 'female' }, { height: 170, weight: 62, gender: null }, { height: 160, weight: 50, gender: 'male' }]) {
-    assert.equal(compareBody(me, r).similarity, bodySimilarity(me, r))
-  }
-})
-
-test('countUpValue: 0에서 시작해 목표에서 끝나고 줄어들지 않으며 범위를 벗어나지 않는다', () => {
-  assert.equal(countUpValue(0, 900, 87), 0)
-  assert.equal(countUpValue(900, 900, 87), 87)
-  assert.equal(countUpValue(5000, 900, 87), 87)
-  assert.equal(countUpValue(-10, 900, 87), 0)
-  assert.equal(countUpValue(100, 0, 87), 87)
-  assert.equal(countUpValue(100, 900, -5), 0)
-  let prev = -1
-  for (let t = 0; t <= 1000; t += 10) {
-    const v = countUpValue(t, 900, 87)
-    assert.ok(Number.isInteger(v) && v >= prev && v <= 87)
-    prev = v
-  }
-})
-
-const CMP_HTML = () => VIEW_HTML(chartTable(OPTION_LIST_LABELS()))
-const findCompareTab = (created) => created.find((e) => e.tagName === 'BUTTON' && e.textContent === '체형 비교')
-const fillWidths = (created) => created.filter((e) => e.className === 'cbf').map((e) => e.style.width)
-
-function fakeRaf() {
-  const calls = { raf: 0, cancel: 0 }
-  let t = 0
-  return {
-    calls,
-    requestAnimationFrame: (f) => { calls.raf += 1; t += 450; return setTimeout(() => f(t), 0) },
-    cancelAnimationFrame: () => { calls.cancel += 1 },
-  }
-}
-
-await atest('content.js(가짜 DOM, vm): 체형 비교 탭이 그려지고 숫자가 올라가며 끝난다 (움직임 허용)', async () => {
-  const raf = fakeRaf()
-  const { created, texts } = await runContentInFakeDom(CMP_HTML(), { matchMedia: () => ({ matches: false }), requestAnimationFrame: raf.requestAnimationFrame, cancelAnimationFrame: raf.cancelAnimationFrame })
-  const tab = findCompareTab(created)
-  assert.ok(tab, '체형 비교 탭이 있어야 해요')
-  tab._l.click()
-  await new Promise((r) => setTimeout(r, 100))
-  assert.ok(raf.calls.raf > 0, 'requestAnimationFrame을 써요')
-  assert.ok(created.some((e) => e.className === 'cpct' && /^\d+%$/.test(e.textContent) && e.textContent !== '0%'), '끝나면 최종 값이어야 해요')
-  assert.ok(fillWidths(created).length >= 2 && fillWidths(created).every((w) => /%$/.test(w)))
-  assert.ok(!texts.some((t) => t.includes('분석 중 문제가 생겼어요')))
-})
-
-await atest('content.js(가짜 DOM, vm): 움직임 줄이기이면 requestAnimationFrame 없이 최종 값을 바로 보여준다', async () => {
-  const raf = fakeRaf()
-  const { created } = await runContentInFakeDom(CMP_HTML(), { matchMedia: () => ({ matches: true }), requestAnimationFrame: raf.requestAnimationFrame, cancelAnimationFrame: raf.cancelAnimationFrame })
-  findCompareTab(created)._l.click()
-  await new Promise((r) => setTimeout(r, 50))
-  assert.equal(raf.calls.raf, 0)
-  const pct = created.filter((e) => e.className === 'cpct')
-  assert.ok(pct.length > 0 && pct.some((e) => e.textContent !== '0%'))
-  assert.ok(fillWidths(created).some((w) => w !== '0%'))
-})
-
-await atest('content.js(가짜 DOM, vm): matchMedia가 없어도 오류 없이 최종 값을 보여준다', async () => {
-  const { created, texts } = await runContentInFakeDom(CMP_HTML())
-  findCompareTab(created)._l.click()
-  await new Promise((r) => setTimeout(r, 50))
-  assert.ok(created.some((e) => e.className === 'cpct'))
-  assert.ok(!texts.some((t) => t.includes('분석 중 문제가 생겼어요')))
-})
-
-test('content.js: 체형 비교는 innerHTML을 쓰지 않고 aria-live가 없으며 전역 검사를 통과한다', () => {
-  const src = readFileSync(new URL('../extension/content.js', import.meta.url), 'utf8')
-  assert.ok(!/innerHTML|outerHTML|insertAdjacentHTML/.test(src.replace(/\/\/.*$/gm, '').replace(/set innerHTML/g, '')))
-  assert.ok(!src.includes('aria-live'))
-  assert.ok(src.includes('prefers-reduced-motion: reduce'))
-  assert.deepEqual(findUndeclared(src), [])
-  const web = readFileSync(new URL('../src/components/SimilarityCompare.jsx', import.meta.url), 'utf8')
-  assert.ok(!web.includes('aria-live') && web.includes('prefers-reduced-motion'))
 })
 
 
@@ -2988,57 +2893,6 @@ test('리뷰 신발 사이즈: 265mm 구매, 270 신어요, 구매옵션 화이�
   assert.equal(parseReviewText('300 신어요', labels).size, null, '표에 없는 사이즈')
 })
 
-await atest('content.js(가짜 DOM, vm): 체형 비교는 키·몸무게를 한 묶음으로 보이고 유사도 막대는 후기마다 하나뿐이다', async () => {
-  const { created } = await runContentInFakeDom(CMP_HTML())
-  findCompareTab(created)._l.click()
-  await new Promise((r) => setTimeout(r, 50))
-  const rows = created.filter((e) => e.className === 'cr')
-  assert.ok(rows.length >= 2)
-  const mecard = created.filter((e) => e.className === 'mecard')
-  assert.equal(mecard.length, 1, '탭 맨 위 큰 내 체형 카드 하나')
-  assert.ok(created.filter((e) => e.className === 'men').every((e) => /^\d+$/.test(e.textContent)) && created.filter((e) => e.className === 'men').length === 2, '키·몸무게 큰 숫자')
-  assert.ok(!created.some((e) => e.className === 'tiny' && /^내 체형:/.test(e.textContent)), '작은 한 줄 제거')
-  const groups = created.filter((e) => e.className === 'cgrp')
-  assert.equal(groups.length, rows.length, '후기마다 키·몸무게 묶음 하나')
-  assert.ok(groups.every((g) => g.children.length === 1), '후기 체형 한 칸만')
-  const labels = created.filter((e) => e.className === 'ccl').map((e) => e.textContent)
-  assert.equal(labels.length, rows.length)
-  assert.ok(labels.every((t) => t === '후기 체형'), '내 값 칸(나) 없이 후기 체형만')
-  assert.ok(created.filter((e) => e.className === 'ccv').every((e) => /^\d+cm · \d+kg$/.test(e.textContent)), '후기 키·몸무게 값')
-  const buys = created.filter((e) => e.className === 'cbuy')
-  assert.equal(buys.length, rows.length, '후기마다 구매 사이즈 한 줄')
-  assert.ok(buys.every((e) => /^(구매 .+|사이즈 못 읽음)$/.test(e.textContent)), '구매 사이즈 문구')
-  assert.equal(created.filter((e) => e.className === 'cbf').length, rows.length, '퍼센트 막대는 후기마다 하나')
-  assert.equal(created.filter((e) => /^cb (high|mid|low)$/.test(e.className)).length, rows.length, '구간 색 클래스')
-  assert.ok(created.every((e) => e.className !== 'cbl' || e.children.length === 2))
-})
-
-test('가짜 데이터: buySizeText는 원문 라벨을 그대로 쓰고 못 읽으면 안내한다', () => {
-  assert.equal(buySizeText('2 (L)'), '구매 2 (L)')
-  assert.equal(buySizeText('L'), '구매 L')
-  assert.equal(buySizeText('  2   (L) '), '구매 2 (L)')
-  for (const v of [null, undefined, '', '   ', 5]) assert.equal(buySizeText(v), '사이즈 못 읽음')
-  assert.equal(buySizeText('가'.repeat(100)), `구매 ${'가'.repeat(40)}`)
-  const web = readFileSync(new URL('../src/components/SimilarityCompare.jsx', import.meta.url), 'utf8')
-  assert.ok(web.includes('buySizeText(size)') && web.includes('size={r.size}'), '웹도 구매 사이즈 표시')
-})
-
-test('체형 비교: 유사도 구간과 차이 문구 (순수 함수, 가짜 값)', () => {
-  assert.equal(similarityTier(BODY_SIM.threshold), 'high')
-  assert.equal(similarityTier(BODY_SIM.threshold - 1), 'mid')
-  assert.equal(similarityTier(BODY_SIM.threshold / 2), 'mid')
-  assert.equal(similarityTier(BODY_SIM.threshold / 2 - 1), 'low')
-  assert.equal(similarityTier(null), 'low')
-  const c = compareBody({ gender: 'male', height: 175, weight: 70 }, { gender: 'male', height: 172, weight: 68 })
-  assert.equal(diffText(c), '키 3cm · 몸무게 2kg 차이')
-  assert.equal(diffText({ height: { diff: null }, weight: { diff: 1 } }), null)
-  assert.ok(Object.keys(TIER_LABEL).length === 3)
-  const web = readFileSync(new URL('../src/components/SimilarityCompare.jsx', import.meta.url), 'utf8')
-  assert.ok(web.includes('<BodyPair') && web.includes('<SimBar') && !web.includes('<Bar '), '웹도 묶음 + 막대 하나')
-  assert.ok(!web.includes('c.height.me') && !web.includes('c.weight.me'), '웹도 내 값 칸 없음')
-  assert.ok(web.includes('me-card') && web.includes('me-num') && !web.includes('내 체형: {'), '웹도 큰 내 체형 카드')
-})
-
 test('사이즈표 회귀 방지: 95/100·S/M 같은 묶음 옵션은 표 줄 이름을 바꾸지 않고, 옵션만으로 의류를 신발로 만들지 않는다 (가짜 표)', () => {
   const num = [[['사이즈', '어깨', '가슴'], ['95', '45', '55'], ['100', '47', '58'], ['105', '49', '61']]]
   const alpha = [[['사이즈', '어깨', '가슴'], ['S', '45', '55'], ['M', '47', '58'], ['L', '49', '61']]]
@@ -3341,7 +3195,7 @@ await atest('가짜 HTML + vm: 확장 카드에 사이즈 탭과 내 치수/옷 
   const tabs = allTabs.slice(-4)
   assert.ok(tabs.some((t) => t.className.includes('on')))
   assert.ok(texts.includes('실측만 표시(비교 기준 없음)'), '밑위·밑단은 비교 기준이 없다고 표시')
-  assert.ok(texts.includes('밑위') && texts.includes('밑단') && texts.includes('허리'))
+  assert.ok(texts.includes('밑위') && texts.includes('밑단 단면') && texts.includes('허리 단면'))
   // 탭을 누르면 그 사이즈의 표가 보여요
   const panels = created.filter((e) => e.tagName === 'DIV' && e.className === 'tw' && e.children[0]?.tagName === 'TABLE' && e.children[0].children[0]?.children[1]?._text === '내 치수')
   assert.ok(panels.length >= 4)
@@ -4255,19 +4109,6 @@ test('웹 렌더: CategoryPicker - 안내 한 줄과 신발로 되돌리는 버�
   assert.equal(render(WEB.CategoryPicker, { product: { category: 'top', categoryConfidence: 'high' }, onPick: noop }), '')
 })
 
-test('웹 렌더: SimilarityCompare - 후기 체형이 있을 때만 카드를 그리고 접힌 상태 구조', () => {
-  const reviews = [
-    { id: 1, nick: '구매자A', height: 176, weight: 72, gender: 'male', size: 'L' },
-    { id: 2, nick: '구매자B', height: null, weight: null, size: 'M' },
-  ]
-  const html = render(WEB.SimilarityCompare, { profile, reviews })
-  const txt = textOf(html)
-  assert.ok(html.includes('card tone-compare') && txt.includes('체형 비교') && txt.includes('내 체형과 비교하기'))
-  assert.ok(html.includes('aria-expanded="false"') && html.includes('aria-controls="sim-compare-panel"'))
-  assert.ok(!html.includes('sim-compare-panel"') || !html.includes('id="sim-compare-panel"'), '접힌 상태에서는 본문이 없다')
-  assert.equal(render(WEB.SimilarityCompare, { profile, reviews: [reviews[1]] }), '', '체형 후기가 없으면 그리지 않는다')
-})
-
 test('웹 렌더: Wardrobe - 지원하지 않는 신발 사이즈는 이유를 보여주고, mm 신발과 옷은 판정을 보여준다', () => {
   const mk = (size, extra = {}) => makeWardrobeItem({
     product: { name: '러닝화', mall: 'shop', category: 'shoes', url: `https://shop.example/s-${size}`, sizeChart: { measures: { [size]: { length: 1 } } } },
@@ -4290,13 +4131,13 @@ test('웹 렌더: Wardrobe - 지원하지 않는 신발 사이즈는 이유를 �
   assert.ok(textOf(render(WEB.Wardrobe, { items: [], onDelete: noop, onBack: noop })).includes('아직 담은 옷이 없어요'))
 })
 
-test('웹 렌더: ResultView(옷) - 사이즈표 비교·체형 비교·사이즈표가 나오고 신발 비교는 없다', () => {
+test('웹 렌더: ResultView(옷) - 사이즈표 비교·사이즈표가 나오고 신발 비교는 없다', () => {
   const clothing = { ...PRODUCTS['https://shop-a.example.com/goods/12345'], source: 'demo' }
   const html = render(WEB.ResultView, { product: clothing, profile, calibration: {}, feedbackCount: 0, onFeedback: noop, onRestart: noop, wardrobe: [], onSaveWardrobe: noop })
   const txt = textOf(html)
   assert.ok(txt.includes(clothing.name) && txt.includes('A몰') && txt.includes('데모'))
   assert.ok(txt.includes('사이즈표 비교') && !txt.includes('사이즈표 요약'))
-  assert.ok(txt.includes('체형 비교'), '옷은 체형 비교가 있다')
+  assert.ok(!txt.includes('체형 비교'), '체형 비교 카드는 없앴어요')
   assert.ok(!html.includes('shoe-compare') && !txt.includes('신발 사이즈 비교'))
   assert.ok(/옷장에 담기 \((S|M|L)\)/.test(txt) && txt.includes('다른 옷 찾기'))
 })
@@ -6697,7 +6538,7 @@ await atest('사이즈표 비교의 옷 실측은 사이즈표에 적힌 값(단
   assert.equal(cmp.sizes[0].rows.find((r) => r.part === 'shoulder').raw, null, '같으면 원래 값을 따로 두지 않아요')
   const used = analyzeUsedListing({ title: '나이키 후드티 M', text: '나이키 후드티 M 사이즈\n어깨 50 가슴 단면 58 총장 70\n가격 30,000원' }, buildProfile({ gender: 'male', height: '175', weight: '70', preferredFit: 'regular' }).profile)
   assert.equal(used.compareView.recommended, 'M')
-  assert.equal(used.compareView.sizes[0].rows.find((r) => r.label === '가슴').garment, 58)
+  assert.equal(used.compareView.sizes[0].rows.find((r) => r.label.startsWith('가슴')).garment, 58)
   assert.deepEqual(used.chartView.headers, ['어깨', '가슴', '총장'])
   assert.equal(searchQueryOf('스탠다드 후드 [블랙]', '무신사 스탠다드'), '무신사 스탠다드 스탠다드 후드')
   assert.equal(searchQueryOf('나이키 클럽 후디', '나이키'), '나이키 클럽 후디', '이미 들어 있으면 한 번만')
@@ -6774,6 +6615,55 @@ test('단면 표시: 가슴·허리·엉덩이·허벅지·소매통·밑단·�
   assert.deepEqual([fromSection('chest', 50.5), fromSection('shoulder', 45), toSection('chest', ''), toSection('chest', null)], [101, 45, '', null])
   assert.equal(F.find((f) => f.key === 'chest').label, '가슴단면')
   assert.ok(!F.some((f) => f.label.includes('둘레')), '입력 칸에 둘레가 없어요')
+})
+
+
+// ---- 2026-11-23: 단면/둘레 열 단위 판단, 아우터 부위·껴입기, 드롭숄더, 옷장 사이즈표 전달, 착용 사진 ----
+import { recommendSize as recLayer, partVerdicts as pvLayer, bodyValuesForProfile as bvLayer } from '../src/lib/fitEngine.js'
+import { wornFromPixels } from '../src/lib/wornPhoto.js'
+test('사이즈표: 가슴 단면/둘레는 열 전체로 정해요 (큰 사이즈 76이 둘레로 바뀌지 않음)', () => {
+  const { chart } = analyzeSizeCharts([[['사이즈', '어깨', '가슴'], ['M', '50', '64'], ['L', '52', '70'], ['XL', '54', '76']]], 'outer')
+  assert.deepEqual(Object.values(chart.measures).map((m) => m.chest), [128, 140, 152])
+  assert.deepEqual(chart.view.circParts, [])
+  const circ = analyzeSizeCharts([[['사이즈', '어깨', '가슴둘레'], ['M', '45', '100'], ['L', '47', '106']]], 'top').chart
+  assert.deepEqual(circ.view.circParts, ['chest'])
+  const cmp = compareSizes({ chart: circ, bodyValues: { shoulder: 45, chest: 96 }, category: 'top' })
+  const row = cmp.sizes[0].rows.find((r) => r.part === 'chest')
+  assert.equal(row.label, '가슴 둘레')
+  assert.equal(row.garment, 100, '둘레 표는 둘레로 보여요')
+  assert.equal(row.body, 96)
+  const sec = compareSizes({ chart, bodyValues: { shoulder: 45, chest: 100 }, category: 'outer' }).sizes[0].rows.find((r) => r.part === 'chest')
+  assert.equal(sec.label, '가슴 단면')
+  assert.equal(sec.garment, 64)
+})
+test('아우터·상의는 허리·엉덩이를 판정하지 않아요', () => {
+  const v = pvLayer({ shoulder: 46, chest: 100, waist: 84, hip: 96 }, { shoulder: 50, chest: 116, waist: 110, hip: 112 }, 'outer')
+  assert.deepEqual(v.map((x) => x.part), ['shoulder', 'chest'])
+  assert.deepEqual(pvLayer({ chest: 100, waist: 84 }, { chest: 110, waist: 90 }, 'top').map((x) => x.part), ['chest'])
+})
+test('패딩은 껴입기·충전재만큼 크게, 드롭숄더 어깨는 감점하지 않아요 (가짜 표)', () => {
+  const profile = { gender: 'male', height: 178, weight: 75 }
+  const pad = bvLayer(profile, { name: '미드웨이트 패딩', category: 'outer' }).values
+  assert.deepEqual(pad.layer, { chest: 12, shoulder: 2 })
+  assert.equal(bvLayer(profile, { name: '반팔 티', category: 'top' }).values.layer, undefined)
+  const body = { shoulder: 46, chest: 101.6, arm: 62 }
+  const measures = { S: { shoulder: 53, chest: 112, arm: 60 }, M: { shoulder: 54, chest: 116, arm: 61 }, L: { shoulder: 55, chest: 120, arm: 62 }, XL: { shoulder: 56, chest: 124, arm: 63 } }
+  assert.equal(recLayer({ ...body, layer: pad.layer }, { measures }, 'outer', 'regular').bestSize, 'L')
+  // 티셔츠(껴입기 없음)라면 같은 표에서 더 작은 사이즈
+  assert.notEqual(recLayer(body, { measures }, 'top', 'regular').bestSize, 'L')
+})
+test('옷장 항목은 사이즈표를 함께 담아 웹에서 다시 쓸 수 있어요', () => {
+  const sizeChart = { unit: 'cm', headers: ['사이즈', '가슴'], rows: [['M', 55]], measures: { M: { chest: 110 } } }
+  const item = sanitizeItem({ product: { name: '티', category: 'top', url: 'https://example.com/p/1' }, size: 'M', measures: { chest: 110 }, verdicts: [], reviews: [], sizeChart })
+  assert.deepEqual(item.sizeChart.measures, { M: { chest: 110 } })
+  const bad = sanitizeItem({ product: { name: '티', category: 'top' }, verdicts: [], reviews: [], sizeChart: { rows: 'x' } })
+  assert.equal(bad.sizeChart, undefined)
+})
+test('착용 사진: 피부가 조금 보이면 착용, 없거나 화면 대부분이면 아님 (가짜 픽셀)', () => {
+  const px = (n, skinN) => { const a = new Uint8ClampedArray(n * 4); for (let i = 0; i < n; i++) { const sk = i < skinN; a.set(sk ? [220, 170, 140, 255] : [30, 40, 90, 255], i * 4) } return a }
+  assert.equal(wornFromPixels(px(100, 10)), true)
+  assert.equal(wornFromPixels(px(100, 0)), false)
+  assert.equal(wornFromPixels(px(100, 80)), false)
 })
 
 console.log(`\n${passed}개 통과`)
