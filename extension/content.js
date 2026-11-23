@@ -1787,12 +1787,15 @@ function loadMoreBlock(r) {
     stop.hidden = false
     fab.disabled = true
     try {
-      const res = await loadMoreReviews('more', (n) => {
+      // 후기 전체보기 페이지가 따로 있으면 보이지 않는 창에서 바로 모으고, 없으면 이 페이지에서 PAGE_TARGET건까지 이어서 불러와요.
+      const show = (n) => {
         prog.textContent = `불러온 리뷰 ${n}건`
-      })
+      }
+      const sep = !!findReviewPageUrl()
+      const res = sep ? await loadFromReviewPage(show) : await loadMoreReviews('page', show)
       const profile = await readProfile()
       if (!isUsableProfile(profile)) throw new Error('no-profile')
-      const next = await reanalyzeAfterLoad(profile, r.reviewsLoaded ?? 0, res)
+      const next = await reanalyzeAfterLoad(profile, r.reviewsLoaded ?? 0, sep && res ? { ...res, restore: null } : res)
       busy = false
       renderResult(next)
     } catch {
@@ -1805,17 +1808,10 @@ function loadMoreBlock(r) {
       fab.disabled = false
     }
   })
-  btn.setAttribute('title', `누를 때마다 리뷰를 ${MORE_STEP}건씩 더 불러와요. 리뷰 영역을 스크롤하며 리뷰의 더보기·다음 버튼만 누르고, 최대 약 ${Math.round(MAX_MS / 1000)}초 뒤 멈춰요. 끝나면 원래 위치로 돌아와요.`)
+  btn.setAttribute('title', `후기 전체보기 페이지가 있으면 보이지 않는 창에서, 없으면 이 페이지에서 리뷰를 ${PAGE_TARGET}건까지 바로 모아요. 리뷰의 더보기·다음 버튼만 누르고, 최대 약 ${Math.round(PAGE_MAX_MS / 1000)}초 뒤 멈춰요.`)
   const btns = el('div', 'btns')
   btns.append(btn, stop)
   box.append(btns, prog)
-  // 무신사 상품 페이지에는 후기가 몇 건만 보여요. 후기 전체보기 페이지에서 다시 누르면 저장한 사이즈표로 더 많은 후기를 분석해요.
-  const allReviews = reviewPageOfProduct(location.href)
-  if (allReviews) {
-    const a = el('a', 'weblink', '후기 전체보기 페이지에서 더 많은 후기로 분석하기')
-    a.href = allReviews
-    box.append(a)
-  }
   if (r.reviewPage) box.append(el('p', 'tiny', r.reviewPage.chartFound ? '상품 페이지의 사이즈표로 분석했어요.' : '상품 페이지에서 사이즈표를 읽지 못했어요. 상품 페이지를 열어 한 번 분석해 주세요.'))
   return box
 }
