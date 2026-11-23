@@ -119,19 +119,19 @@ test('estimateBody: BODY_FIELDS 전부 반환, 직접 입력 우선', () => {
   assert.ok(!measured.has('waist'))
 })
 
-test('partVerdicts: 가슴 여유 10 → 적당, -2 → 작을 수 있음', () => {
-  const ok = partVerdicts({ chest: 100 }, { chest: 110 }, 'top')
-  assert.equal(ok.length, 1)
-  assert.equal(ok[0].ease, 10)
-  assert.equal(ok[0].verdict, '적당')
-  const small = partVerdicts({ chest: 100 }, { chest: 98 }, 'top')
-  assert.equal(small[0].verdict, '작을 수 있음')
-  assert.equal(small[0].level, 0)
+test('partVerdicts: 단면 기준 판정 — -1 미만 작을 수 있음, -1~2 타이트, 2~5 적당, 5~8 넉넉, 8 이상 매우 넉넉 (둘레 부위는 2배로 계산)', () => {
+  const chest = (g) => partVerdicts({ chest: 100 }, { chest: g }, 'top')[0]
+  assert.equal(chest(106).ease, 6) // 둘레 +6 = 단면 +3
+  assert.deepEqual([97, 98, 102, 104, 106, 109.8, 110, 115, 116].map((g) => chest(g).verdict), ['작을 수 있음', '타이트', '타이트', '적당', '적당', '적당', '넉넉', '넉넉', '매우 넉넉'])
+  assert.equal(chest(97).level, 0)
+  const sh = (g) => partVerdicts({ shoulder: 45 }, { shoulder: g }, 'top')[0].verdict
+  assert.deepEqual([43.9, 44, 46, 47, 48, 50, 53].map(sh), ['작을 수 있음', '타이트', '타이트', '적당', '적당', '넉넉', '매우 넉넉'])
 })
 
 test('partVerdicts: 보정 오프셋이 기준을 옮김', () => {
-  // 가슴 여유 7은 기본 '적당'(6~14), 오프셋 +2면 기준 8~16이라 '타이트'
-  const v = partVerdicts({ chest: 100 }, { chest: 107 }, 'top', { chest: { offset: 2 } })
+  // 가슴 둘레 여유 5는 기본 '적당'(4~10), 오프셋 +2면 기준 6~12라 '타이트'
+  assert.equal(partVerdicts({ chest: 100 }, { chest: 105 }, 'top')[0].verdict, '적당')
+  const v = partVerdicts({ chest: 100 }, { chest: 105 }, 'top', { chest: { offset: 2 } })
   assert.equal(v[0].verdict, '타이트')
 })
 
@@ -5180,7 +5180,7 @@ test('학습: 표본 0건이면 prior 그대로, 라벨당 3건 미만이면 유
   assert.ok(s100 <= EASE_RULES.chest.snug + LEARN.maxShift, '이동 한계')
   const rule = trainModel([...synth('top', null, 'small', 10, 8), ...synth('top', null, 'true', 10, 14)], EASE_RULES).categories.top.rules.chest
   assert.ok(rule.tight < rule.snug && rule.snug < rule.regular && rule.regular < rule.relaxed, '경계 순서 유지')
-  assert.equal(EASE_RULES.chest.snug, 6, 'EASE_RULES 원본은 바뀌지 않는다')
+  assert.equal(EASE_RULES.chest.snug, 4, 'EASE_RULES 원본은 바뀌지 않는다')
 })
 
 test('학습: 견고 통계 - 라벨 묶음의 극단값 한 건이 경계를 크게 흔들지 않는다', () => {
@@ -5201,7 +5201,7 @@ test('학습: 브랜드 오프셋은 표본 수로 축소되고, 표본이 모�
   assert.equal(resolveLearned(m, 'top', 'tiny').offset, 0)
   assert.equal(resolveLearned(m, 'top', 'many').offset, b.many.offset)
   // 같은 여유분에서 '작아요'가 몰리면(오프셋 +) 같은 여유분이 더 타이트하게 판정된다
-  assert.ok(classifyEase('chest', 9, b.many.offset).level < classifyEase('chest', 9, 0).level)
+  assert.ok(classifyEase('chest', 10, b.many.offset).level < classifyEase('chest', 10, 0).level) // 둘레 +10 = 적당·넉넉 경계
 })
 
 test('학습: 스키마 버전이 다른 학습값 묶음은 쓰이지 않고, 저장된 다른 버전은 폐기된다', async () => {
@@ -5584,7 +5584,7 @@ test('사이즈 체계 변환표: 모든 값에 근사/출처 확인 필요 플�
 })
 
 test('지역 오프셋: 같은 지역 표본이 충분하면 모델에 쌓이고, 부족하면 0, 브랜드 오프셋이 있으면 브랜드가 우선', () => {
-  const reg = (region, n, tag, label = 'small') => Array.from({ length: n }, (_, i) => ({ id: `r-${region}-${tag}${i}`, cat: 'top', brand: `${tag}${i % 10}`, region, label, w: 1, e: { chest: 14 }, d: 20000 }))
+  const reg = (region, n, tag, label = 'small') => Array.from({ length: n }, (_, i) => ({ id: `r-${region}-${tag}${i}`, cat: 'top', brand: `${tag}${i % 10}`, region, label, w: 1, e: { chest: 10 }, d: 20000 }))
   const few = trainModel(reg('us', LEARN.regionMin - 1, 'f'), EASE_RULES)
   assert.equal(few.regions, undefined, '표본이 모자라면 지역 오프셋을 만들지 않는다')
   assert.equal(resolveLearned(few, 'top', null, 'us').offset, 0)
@@ -5675,12 +5675,12 @@ test('지역·근거 표시: 웹 결과 화면(서버 렌더)에 브랜드 지�
 import { reviewBodyEstimate } from '../src/lib/reviewBodyEstimate.js'
 
 test('후기 보정 추정: 비슷한 체형이 산 사이즈·핏 평가로 직접 재지 않은 둘레만 옮기고, 후기가 1건이거나 직접 잰 부위는 그대로 둔다 (가짜 데이터)', () => {
-  const chart = { L: { shoulder: 48, chest: 112 } }
+  const chart = { L: { shoulder: 48, chest: 108 } }
   const reviews = [{ size: 'L', fit: 'true', similarity: 100 }, { size: 'L', fit: 'true', similarity: 100 }]
   const base = { shoulder: 45.5, chest: 97.5, topLength: 68 }
   const r = reviewBodyEstimate({ values: base, measured: new Set(), reviews, measuresOf: (s) => chart[s], rules: EASE_RULES })
-  // 정사이즈 가슴 여유 (6+14)/2=10 → 역산 102. 공식 97.5(가중 2)와 후기 2건(가중 2) 평균 = 99.75 → 0.5 단위 100
-  assert.equal(r.values.chest, 100)
+  // 정사이즈 가슴 둘레 여유 (4+10)/2=7 → 역산 101. 공식 97.5(가중 2)와 후기 2건(가중 2) 평균 = 99.25 → 0.5 단위 99.5
+  assert.equal(r.values.chest, 99.5)
   assert.equal(r.reviewParts.chest.n, 2)
   assert.equal(r.values.topLength, 68, '기장은 건드리지 않아요')
   const measured = reviewBodyEstimate({ values: base, measured: new Set(['chest']), reviews, measuresOf: (s) => chart[s], rules: EASE_RULES })
@@ -5695,7 +5695,7 @@ test('후기 보정 추정: 비슷한 체형이 산 사이즈·핏 평가로 직
   const far = reviewBodyEstimate({ values: base, measured: new Set(), reviews: Array.from({ length: 20 }, () => ({ size: 'L', fit: 'small', similarity: 100 })), measuresOf: (s) => ({ L: { chest: 140 } })[s], rules: EASE_RULES })
   assert.equal(far.values.chest, 101.5)
   // 어깨는 후기로 옮기지 않아요 (래글런·드롭숄더는 어깨 실측이 몸 어깨와 달라서)
-  const raglan = reviewBodyEstimate({ values: base, measured: new Set(), reviews, measuresOf: () => ({ shoulder: 38, chest: 112 }), rules: EASE_RULES })
+  const raglan = reviewBodyEstimate({ values: base, measured: new Set(), reviews, measuresOf: () => ({ shoulder: 38, chest: 108 }), rules: EASE_RULES })
   assert.equal(raglan.values.shoulder, 45.5)
   assert.ok(!raglan.reviewParts.shoulder)
 })
@@ -6053,17 +6053,18 @@ test('평가 지표: 확신 높음 적중률과 적용 범위, 기준선(항상 
 })
 
 test('평가 지표: 확신 높음 판정 기준(경계에서 떨어진 정도, 부위 수)과 라벨 예측', () => {
-  assert.equal(predictFromEase({ chest: 2, shoulder: -1 }).label, 'small')
-  assert.equal(predictFromEase({ chest: 12, shoulder: 3 }).label, 'true')
-  assert.equal(predictFromEase({ chest: 30, shoulder: 9 }).label, 'large')
-  assert.equal(predictFromEase({ chest: 12, shoulder: 3 }).high, true)
-  assert.equal(predictFromEase({ chest: 7, shoulder: 3 }).high, false, '경계(snug 6)에서 1cm라 확신 낮음')
-  assert.equal(predictFromEase({ chest: 12 }).high, false, '비교 부위가 1개면 확신 높음이 아님')
-  assert.equal(predictFromEase({ chest: 30, shoulder: 3 }).label, 'true', '한 부위만 크면 large가 아님')
+  // 경계(단면 기준, 둘레 부위는 2배): 가슴 둘레 -2/4/10/16, 어깨 -1/2/5/8
+  assert.equal(predictFromEase({ chest: 0, shoulder: 0 }).label, 'small')
+  assert.equal(predictFromEase({ chest: 7, hip: 7 }).label, 'true')
+  assert.equal(predictFromEase({ chest: 30, hip: 30 }).label, 'large')
+  assert.equal(predictFromEase({ chest: 7, hip: 7 }).high, true)
+  assert.equal(predictFromEase({ chest: 5, hip: 7 }).high, false, '경계(snug 4)에서 1cm라 확신 낮음')
+  assert.equal(predictFromEase({ chest: 7 }).high, false, '비교 부위가 1개면 확신 높음이 아님')
+  assert.equal(predictFromEase({ chest: 30, hip: 7 }).label, 'true', '한 부위만 크면 large가 아님')
   assert.equal(predictFromEase({}).label, null)
   // 학습값(rules·offset)이 판정 경계를 옮긴다
-  assert.equal(predictFromEase({ chest: 9, shoulder: 3 }).label, 'true')
-  assert.equal(predictFromEase({ chest: 9, shoulder: 3 }, { rules: {}, offset: 5 }).label, 'small')
+  assert.equal(predictFromEase({ chest: 9, hip: 7 }).label, 'true')
+  assert.equal(predictFromEase({ chest: 9, hip: 7 }, { rules: {}, offset: 5 }).label, 'small')
 })
 
 test('평가 지표: ±1 사이즈 판정 (이름 표기 차이, 순서에 없는 사이즈, 경계)', () => {
@@ -6152,7 +6153,7 @@ test('평가 판정: 달성·미달·보류 (표본 부족이면 판정 보류)'
 
 test('평가 샘플 모드(여유분 기반): 경계가 뚜렷한 샘플은 확신 높음이 모두 적중하고 ±1은 평가하지 않는다', () => {
   const mk = (label, e, n) => Array.from({ length: n }, () => ({ cat: 'top', brand: null, label, w: 1, e }))
-  const samples = [...mk('small', { chest: 2, shoulder: -1 }, 20), ...mk('true', { chest: 12, shoulder: 3 }, 20), ...mk('large', { chest: 30, shoulder: 9 }, 20)]
+  const samples = [...mk('small', { chest: 0, hip: 0 }, 20), ...mk('true', { chest: 7, hip: 7 }, 20), ...mk('large', { chest: 30, hip: 30 }, 20)]
   const r = evaluateSamples(samples, { folds: 5 })
   assert.equal(r.label.n, 60)
   assert.equal(r.label.high.rate, 1)
@@ -6514,6 +6515,11 @@ test('선호 핏: 같은 후기·사이즈표라도 슬림 S, 레귤러 M, 오�
     assert.deepEqual(['slim', 'regular', 'relaxed'].map((pf) => pick(pf, reviews).recommendedSize), ['S', 'M', 'L'], `후기 ${reviews.length}건`)
   }
   assert.ok(pick('relaxed', [rv(1), rv(2), rv(3)]).body.includes('오버핏'))
+  // 레귤러로 고른 사이즈는 판정도 '적당', 슬림은 '타이트', 오버핏은 '넉넉' 이상이에요(판정 경계가 선호 핏 범위와 같아요).
+  const verdictOf = (pf, part) => { const r = pick(pf, []); return r.perSize.find((x) => x.size === r.recommendedSize).verdicts.find((v) => v.part === part).verdict }
+  assert.deepEqual(['shoulder', 'chest'].map((p) => verdictOf('regular', p)), ['적당', '적당'])
+  assert.deepEqual(['shoulder', 'chest'].map((p) => verdictOf('slim', p)), ['타이트', '타이트'])
+  assert.ok(['shoulder', 'chest'].every((p) => ['넉넉', '매우 넉넉'].includes(verdictOf('relaxed', p))))
 })
 
 test('아우터 세부 종류: 코트·롱패딩은 긴 표준 총장, 자켓·숏패딩은 짧은 총장으로 비교한다', () => {
