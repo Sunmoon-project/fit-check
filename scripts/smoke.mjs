@@ -6721,4 +6721,29 @@ await atest('KREAM: 요약 칩·후기 카드·거래 내역에서 사이즈 감
   assert.equal(generateFitComment(p('regular'), { ...product, sizeFeel: { small: 1, true: 1, large: 1, total: 2 } }).recommendedSize, null, '후기 3건 미만이면 쓰지 않아요')
 })
 
+await atest('가격 검색: 키가 없으면 꺼져 있고, 네이버 쇼핑 결과는 쇼핑몰별 최저가로 싼 순서, 중고·http 링크는 빼고 키는 응답에 없다', async () => {
+  const { createPriceSearch, toPriceRows } = await import('../server/priceSearch.js')
+  const off = createPriceSearch({})
+  assert.deepEqual(off.status(), { priceSearch: false })
+  await assert.rejects(off.search('나이키 에어포스'), (e) => e.code === 'DISABLED')
+  const items = [
+    { title: '<b>나이키</b> 에어포스', link: 'https://a.com/1', lprice: '119000', mallName: 'A몰', productType: '1' },
+    { title: '나이키 에어포스', link: 'https://a.com/2', lprice: '109000', mallName: 'A몰', productType: '2' },
+    { title: '나이키 에어포스 중고', link: 'https://b.com/1', lprice: '50000', mallName: 'B몰', productType: '4' },
+    { title: '나이키 에어포스', link: 'http://c.com/1', lprice: '90000', mallName: 'C몰', productType: '1' },
+    { title: '나이키 에어포스', link: 'https://d.com/1', lprice: '99000', mallName: 'D몰', productType: '1' },
+  ]
+  assert.deepEqual(toPriceRows(items).map((r) => [r.mall, r.price]), [['D몰', 99000], ['A몰', 109000]])
+  let seen = null
+  const on = createPriceSearch({ NAVER_CLIENT_ID: 'id', NAVER_CLIENT_SECRET: 'secret-xyz' }, async (url, opt) => {
+    seen = { url, opt }
+    return { ok: true, status: 200, json: async () => ({ items }) }
+  })
+  const r = await on.search('  나이키   에어포스 ')
+  assert.equal(r.query, '나이키 에어포스')
+  assert.ok(seen.url.startsWith('https://openapi.naver.com/v1/search/shop.json?') && seen.opt.headers['X-Naver-Client-Secret'] === 'secret-xyz')
+  assert.ok(!JSON.stringify(r).includes('secret-xyz'))
+  await assert.rejects(on.search('a'), (e) => e.code === 'BAD_QUERY')
+})
+
 console.log(`\n${passed}개 통과`)
