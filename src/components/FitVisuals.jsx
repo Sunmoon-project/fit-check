@@ -1,6 +1,7 @@
 // 확장 카드와 같은 그래프: 후기 핏 평가 분포 막대, 부위별 여유 게이지.
 // 확장에서 온 옷장 항목(verdicts, reviews.fitLabel)과 웹 분석 결과(verdicts, reviews.fit)를 같은 모양으로 그려요.
 import { FIT_LABEL } from '../lib/fitEngine.js'
+import { toSection } from '../data/measurements.js'
 
 const FIT_DIST = [['small', '작아요'], ['true', '정사이즈'], ['large', '커요']]
 const LABEL_TO_FIT = Object.fromEntries(Object.entries(FIT_LABEL).map(([k, v]) => [v, k]))
@@ -37,7 +38,7 @@ export function FitDistBar({ reviews, title = '후기 핏 평가' }) {
   )
 }
 
-/** 부위별 여유 게이지: 판정 글자 + 5칸 막대 + 여유 cm. */
+/** 부위별 여유 게이지: 판정 글자 + 5칸 막대 + 여유 cm(가슴·허리·엉덩이·허벅지는 단면). */
 export function EaseGauge({ verdicts }) {
   const rows = (verdicts || []).filter((v) => v && v.label && v.verdict)
   if (!rows.length) return null
@@ -53,7 +54,7 @@ export function EaseGauge({ verdicts }) {
               {[0, 1, 2, 3, 4].map((i) => <i key={i} className={i === level ? `on l${i}` : ''} />)}
             </span>
             <span className={`fv-verdict v-${v.key}`}>{v.verdict}</span>
-            {typeof v.ease === 'number' && <span className="fv-ease">{v.ease > 0 ? '+' : ''}{v.ease}{unit}</span>}
+            {typeof v.ease === 'number' && <span className="fv-ease">{v.ease > 0 ? '+' : ''}{toSection(v.part, v.ease)}{unit}</span>}
           </li>
         )
       })}

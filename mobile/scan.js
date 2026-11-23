@@ -4,6 +4,7 @@
 import { detectPose, loadImage, loadPose } from '../src/lib/poseRuntime.js'
 import { makeSpeaker, runLiveScan, grabFrame } from '../src/lib/liveScan.js'
 import { measureFromPose, BAND } from '../src/lib/photoBody.js'
+import { toSection } from '../src/data/measurements.js'
 import { estimateBody } from '../src/lib/bodyEstimate.js'
 
 // 엉덩이는 사진(옷·자세)로는 오차가 커서 재지 않아요.
@@ -55,10 +56,10 @@ function showResult(img, pose, r, formula) {
     const tr = node('tr')
     const th = node('th')
     th.append(node('i', { style: `background:${COLOR[k]}` }), document.createTextNode(name))
-    tr.append(th, node('td', {}, cm(r.raw[k])), node('td', {}, cm(formula[k])), node('td', { class: 'v' }, cm(r.values[k])))
+    tr.append(th, node('td', {}, cm(toSection(k, r.raw[k]))), node('td', {}, cm(toSection(k, formula[k]))), node('td', { class: 'v' }, cm(toSection(k, r.values[k]))))
     table.append(tr)
   }
-  const unit = node('p', { class: 'scan-unit' }, '단위 cm · 사진 값과 키·몸무게 공식을 섞어 채웠어요.')
+  const unit = node('p', { class: 'scan-unit' }, '단위 cm · 가슴·허리는 단면(둘레의 절반) · 사진 값과 키·몸무게 공식을 섞어 채웠어요.')
   result.replaceChildren(fig, table, unit)
   result.hidden = false
 }
@@ -109,7 +110,7 @@ async function measureImage(img) {
   const formula = profile.weight ? estimateBody(profile).values : {}
   const r = measureFromPose({ ...pose, heightCm: profile.height, formula })
   if (!r.ok) return r.reason
-  for (const [k] of PARTS) if (Number.isFinite(r.values[k])) f[`m-${k}`].value = r.values[k]
+  for (const [k] of PARTS) if (Number.isFinite(r.values[k])) f[`m-${k}`].value = toSection(k, r.values[k]) // 칸은 단면
   showResult(img, pose, r, formula)
   // 잰 사진은 '입어 보기'에도 쓰게 기기에만 저장해요(쇼핑몰 화면은 이 사진을 읽을 수 없어요).
   if (/^data:image\//.test(img.src || '')) window.chrome.storage.local.set({ fitcheckPhoto: img.src })
