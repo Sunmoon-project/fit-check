@@ -40,7 +40,7 @@ export default function FitWhy({ result, profile, calibration, labelOf = (s) => 
                 <td>{p.body}{p.isLength ? <small> 표준</small> : ''}</td>
                 <td>{p.garment}</td>
                 <td className={`v-${p.key}`}>{sign(p.ease)}</td>
-                <td>{sign(p.target)}</td>
+                <td>{!p.range ? sign(p.target) : p.range[1] === Infinity ? `${sign(p.range[0])} 이상` : `${sign(p.range[0])}~${sign(p.range[1])}`}</td>
                 <td><span className={`fw-status ${p.status}`}>{STATUS_TEXT[p.status]}</span></td>
               </tr>
             ))}

@@ -2,7 +2,7 @@
 // 웹의 BodyScan과 같은 계산(MediaPipe Pose + 내 키)을 써요. 사진은 휴대폰 안에서만 분석하고 어디로도 보내지 않아요.
 // 처음 한 번 MediaPipe(JS·WASM·모델 약 9MB)를 jsDelivr·Google 저장소에서 내려받아요(웹 앱과 같은 버전).
 import { detectPose, loadImage, loadPose } from '../src/lib/poseRuntime.js'
-import { checkPose, poseMotion, STILL_MOTION } from '../src/lib/poseCheck.js'
+import { makeSpeaker, runLiveScan, grabFrame } from '../src/lib/liveScan.js'
 import { measureFromPose, BAND } from '../src/lib/photoBody.js'
 import { estimateBody } from '../src/lib/bodyEstimate.js'
 
@@ -145,23 +145,8 @@ input.addEventListener('change', async () => {
   }
 })
 
-// ---- 카메라 자동 측정: 화면을 계속 보며 자세를 소리로 안내하고, 조건이 맞고 잠깐 멈추면 3초 뒤 자동으로 찍어요. ----
-// 사용자는 멀리 서 있어 화면을 못 보니 같은 말을 반복하지 않게 바뀔 때만(또는 5초마다) 읽어요.
-let lastSpoken = ''
-let lastSpokenAt = 0
-function speak(t, force = false) {
-  const now = Date.now()
-  if (!force && t === lastSpoken && now - lastSpokenAt < 5000) return
-  lastSpoken = t
-  lastSpokenAt = now
-  try {
-    speechSynthesis.cancel()
-    const u = new SpeechSynthesisUtterance(t)
-    u.lang = 'ko-KR'
-    u.rate = 1.05
-    speechSynthesis.speak(u)
-  } catch {}
-}
+// ---- 카메라 자동 측정: 화면을 계속 보며 자세를 소리로 안내하고, 조건이 맞고 잠깐 멈추면 3초 뒤 자동으로 찍어요(src/lib/liveScan.js). ----
+const speak = makeSpeaker()
 
 btn.addEventListener('click', async () => {
   if (!heightOk()) return
@@ -181,16 +166,16 @@ btn.addEventListener('click', async () => {
   let facing = 'user'
   let stream = null
   let alive = true
-  let timer = null
+  let stopScan = null
   const show = (t) => {
     text.textContent = t
     speak(t)
   }
   const close = () => {
     alive = false
-    clearTimeout(timer)
+    stopScan?.()
     stream?.getTracks().forEach((t) => t.stop())
-    try { speechSynthesis.cancel() } catch {}
+    speak.stop()
     cam.remove()
   }
   stop.addEventListener('click', close)
@@ -220,78 +205,23 @@ btn.addEventListener('click', async () => {
     return say('체형 분석 모델을 불러오지 못했어요. 인터넷 연결을 확인하고 다시 눌러 주세요.', true)
   }
 
-  let prev = null
-  let stillSince = 0
-  let countdown = 0 // 0이면 세는 중이 아님
-  let countAt = 0
-  async function capture() {
-    const c = document.createElement('canvas')
-    const k = Math.min(1, 1024 / Math.max(video.videoWidth, video.videoHeight))
-    c.width = Math.round(video.videoWidth * k)
-    c.height = Math.round(video.videoHeight * k)
-    c.getContext('2d').drawImage(video, 0, 0, c.width, c.height)
-    show('찍었어요. 재는 중이에요.')
-    const img = await loadImage(c.toDataURL('image/jpeg', 0.9))
-    const fail = await measureImage(img)
-    if (!fail) {
-      speak('측정이 끝났어요. 휴대폰으로 돌아와 확인해 주세요.', true)
-      alive = false
-      setTimeout(close, 2500)
-      return true
-    }
-    show(fail)
-    return false
-  }
-  async function tick() {
-    if (!alive) return
-    let lms = null
-    try {
-      if (video.readyState >= 2) {
-        const out = marker.detect(video)
-        out.segmentationMasks?.forEach((m) => m.close?.())
-        lms = out.landmarks?.[0] || null
+  if (!alive) return // 모델을 불러오는 사이에 취소했어요
+  stopScan = runLiveScan({
+    video,
+    marker,
+    speak,
+    onText: (t) => (text.textContent = t),
+    onCount: (n) => (count.textContent = n ? String(n) : ''),
+    onShot: async () => {
+      show('찍었어요. 재는 중이에요.')
+      const fail = await measureImage(await loadImage(grabFrame(video)))
+      if (!fail) {
+        speak('측정이 끝났어요. 휴대폰으로 돌아와 확인해 주세요.', true)
+        setTimeout(close, 2500)
+        return true
       }
-    } catch {}
-    const c = checkPose(lms)
-    const now = Date.now()
-    if (!c.ok) {
-      stillSince = 0
-      countdown = 0
-      count.textContent = ''
-      show(c.say)
-    } else if (countdown) {
-      // 세는 중에 움직이면 처음부터 다시 세요.
-      if (poseMotion(prev, lms) > STILL_MOTION * 2) {
-        countdown = 0
-        count.textContent = ''
-        show('움직였어요. 다시 멈춰 주세요.')
-      } else if (now - countAt >= 1000) {
-        countdown -= 1
-        countAt = now
-        if (countdown === 0) {
-          count.textContent = ''
-          prev = null
-          if (await capture()) return
-        } else {
-          count.textContent = String(countdown)
-          speak(String(countdown), true)
-        }
-      }
-    } else if (poseMotion(prev, lms) < STILL_MOTION) {
-      if (!stillSince) stillSince = now
-      if (now - stillSince > 700) {
-        countdown = 3
-        countAt = now
-        count.textContent = '3'
-        text.textContent = '그대로 멈춰 주세요.'
-        speak('좋아요. 그대로 멈춰 주세요. 3', true)
-      } else show(c.say)
-    } else {
-      stillSince = 0
-      show(c.say)
-    }
-    prev = lms
-    timer = setTimeout(tick, 200)
-  }
-  tick()
+      show(fail)
+      return false
+    },
+  })
 })
