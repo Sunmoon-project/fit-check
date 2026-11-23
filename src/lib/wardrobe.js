@@ -48,6 +48,7 @@ export function makeWardrobeItem({ product, size, verdicts = [], image = null, i
     verdicts: verdicts.map((v) => ({ part: v.part, label: v.label, verdict: v.verdict, key: v.key, ease: v.ease })),
     image,
     imageKind, // 'ai' | 'preview' | null
+    ...(product.sizeChart?.rows?.length ? { sizeChart: product.sizeChart } : {}),
     ...(shoe?.status || shoe?.note ? { verdictStatus: shoe.status, verdictNote: shoe.note } : {}),
   }
 }

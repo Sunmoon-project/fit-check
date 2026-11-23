@@ -14,7 +14,6 @@ import ShoeCompare from './ShoeCompare.jsx'
 import { targetGenderNotice, classifyTargetGender } from '../lib/targetGender.js'
 import { shoeViewFor, withShoeRecommendation } from '../lib/shoeFit.js'
 import MatchedReviews from './MatchedReviews.jsx'
-import SimilarityCompare from './SimilarityCompare.jsx'
 import SizeChart from './SizeChart.jsx'
 import FeedbackForm from './FeedbackForm.jsx'
 import TryOnPanel from './TryOnPanel.jsx'
@@ -151,7 +150,6 @@ export default function ResultView({ product: parsedProduct, profile, calibratio
 
       <MatchedReviews matched={result.matched} others={result.otherReviews} excluded={result.excludedReviews} />
 
-      {!isShoes && <SimilarityCompare profile={profile} reviews={[...result.matched, ...result.otherReviews]} />}
 
       <SizeChart chart={product.sizeChart} compare={compare} onSelect={setPicked} recommendedSize={shownResult.recommendedSize} selectedSize={selectedSize} />
 

@@ -11,7 +11,7 @@ export default function UrlInput({ onProduct, recent = [] }) {
   const [error, setError] = useState('')
   const [loading, setLoading] = useState(false)
 
-  async function load(input) {
+  async function load(input, saved = null) {
     const raw = (input || '').trim()
     if (!raw) {
       setError('상품 페이지 주소를 붙여넣어 주세요.')
@@ -47,7 +47,14 @@ export default function UrlInput({ onProduct, recent = [] }) {
         setError(data?.message || '상품 정보를 가져오지 못했어요. 주소가 상품 페이지가 맞는지 확인해 주세요.')
         return
       }
-      onProduct({ ...data.product, notes: data.product.notes || [] })
+      saved = saved || recent.find((w) => w.sizeChart && w.product.url && w.product.url.split('?')[0] === target.split('?')[0])
+      const product = { ...data.product, notes: data.product.notes || [] }
+      // 서버가 사이즈표를 못 읽은 쇼핑몰(무신사 등)은 옷장에 담을 때 확장이 읽어 둔 사이즈표를 써요.
+      if (!product.sizeChart?.rows?.length && saved?.sizeChart?.rows?.length) {
+        product.sizeChart = saved.sizeChart
+        product.notes = [...product.notes.filter((n) => !/사이즈표를 찾지 못/.test(n)), '사이즈표는 옷장에 담을 때 읽어 둔 것을 썼어요.']
+      }
+      onProduct(product)
     } catch {
       setError('연결하지 못했어요. 인터넷 연결을 확인해 주세요.')
     } finally {
@@ -94,7 +101,7 @@ export default function UrlInput({ onProduct, recent = [] }) {
         ) : (
           <div className="recent-list">
             {recent.map((w) => (
-              <button key={w.id} type="button" className="recent-item" disabled={loading} onClick={() => { setUrl(w.product.url || ''); load(w.product.url) }}>
+              <button key={w.id} type="button" className="recent-item" disabled={loading} onClick={() => { setUrl(w.product.url || ''); load(w.product.url, w) }}>
                 <span className="recent-thumb"><Thumb item={w} /></span>
                 <span className="recent-meta">
                   <strong>{w.product.name}</strong>
