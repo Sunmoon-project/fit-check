@@ -2,6 +2,7 @@
 // 네트워크 호출은 없습니다.
 import { EXT_PROFILE_KEY, buildProfile } from '../src/lib/extProfile.js'
 import { GUIDE, FIGURE } from '../src/data/measureGuide.js'
+import { toSection, fromSection } from '../src/data/measurements.js'
 
 const form = document.getElementById('form')
 const statusEl = document.getElementById('status')
@@ -15,7 +16,11 @@ function say(text, isErr = false) {
 function readForm() {
   const fd = new FormData(form)
   const measurements = {}
-  for (const k of MEASURE_KEYS) measurements[k] = fd.get(`m-${k}`)
+  // 가슴·허리·엉덩이·허벅지 칸은 단면이라 둘레(×2)로 바꿔 저장해요.
+  for (const k of MEASURE_KEYS) {
+    const v = fd.get(`m-${k}`)
+    measurements[k] = v === '' || v == null || !Number.isFinite(Number(v)) ? v : String(fromSection(k, Number(v)))
+  }
   return { gender: fd.get('gender'), height: fd.get('height'), weight: fd.get('weight'), preferredFit: fd.get('preferredFit'), footWidth: fd.get('footWidth'), measurements }
 }
 
@@ -27,7 +32,7 @@ function fillForm(p) {
   form.elements.weight.value = p.weight ?? ''
   form.elements.preferredFit.value = p.preferredFit || 'regular'
   form.elements.footWidth.value = p.footWidth || ''
-  for (const k of MEASURE_KEYS) form.elements[`m-${k}`].value = p.measurements?.[k] ?? ''
+  for (const k of MEASURE_KEYS) form.elements[`m-${k}`].value = toSection(k, p.measurements?.[k]) ?? ''
 }
 
 function save() {

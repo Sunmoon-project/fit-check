@@ -1,8 +1,9 @@
 // 사이즈별·부위별 비교: 내 치수(직접 입력/추정) vs 옷 실측 vs 여유분 → 판정.
 // 화면(웹 MeasureMatch, 확장 카드)이 같은 결과를 씁니다. 순수 함수라 DOM이 필요 없어요.
 // 신체 비교 기준이 없는 부위(소매통·밑위·밑단·무릎·발볼·굽높이 등)는 추측하지 않고 실측만 보여줘요.
+// 가슴·허리·엉덩이·허벅지는 국내 사이즈표처럼 단면(둘레의 절반)으로 돌려줘요(내 치수·옷 실측·여유 모두). 판정은 둘레로 해요.
 import { EASE_RULES, partVerdicts } from './fitEngine.js'
-import { PART_LABEL, EXTRA_PART_LABEL, CATEGORY_PARTS } from '../data/measurements.js'
+import { PART_LABEL, EXTRA_PART_LABEL, CATEGORY_PARTS, toSection } from '../data/measurements.js'
 
 export const MEASURE_ONLY_LABEL = '실측만 표시(비교 기준 없음)'
 export const NO_BODY_LABEL = '실측만 표시(내 치수 없음)'
@@ -40,21 +41,21 @@ export function compareSizes({ chart, bodyValues = {}, measured = [], category, 
     const pageRaw = (part) => {
       const i = chart.view?.keys?.indexOf(part) ?? -1
       const raw = i >= 0 ? viewRow?.cells?.[i]?.raw : null
-      return raw != null && parseFloat(String(raw).replace(/,/g, '')) !== m[part] ? String(raw).slice(0, 20) : null
+      return raw != null && parseFloat(String(raw).replace(/,/g, '')) !== toSection(part, m[part]) ? String(raw).slice(0, 20) : null
     }
     const order = [...new Set([...(CATEGORY_PARTS[cat] || []).filter((p) => p in m), ...Object.keys(m)])]
     const rows = []
     for (const part of order) {
-      const garment = m[part]
-      if (!isNum(garment)) continue
+      if (!isNum(m[part])) continue
+      const garment = toSection(part, m[part])
       const v = judged.get(part)
       const isLength = LENGTH_PARTS.includes(part)
       const basis = !EASE_RULES[part] ? 'none' : HEURISTIC_PARTS.includes(part) ? 'heuristic' : 'rule'
       if (v) {
         rows.push({
-          part, label: v.label, unit: v.unit, garment, raw: pageRaw(part), body: v.body,
+          part, label: v.label, unit: v.unit, garment, raw: pageRaw(part), body: toSection(part, v.body),
           bodyKind: part === 'inseam' && mine.has('leg') ? 'leg' : isLength ? 'standard' : mine.has(part) ? 'measured' : reviewParts?.[part] ? 'review' : photoParts.includes(part) ? 'photo' : 'estimated',
-          ease: v.ease, verdict: v.verdict, level: v.level, key: v.key, isLength, basis, note: basis === 'heuristic' ? '휴리스틱 기준' : '',
+          ease: toSection(part, v.ease), verdict: v.verdict, level: v.level, key: v.key, isLength, basis, note: basis === 'heuristic' ? '휴리스틱 기준' : '',
         })
         hasComparable = true
       } else {

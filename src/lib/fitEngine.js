@@ -2,7 +2,7 @@
 // 1) 사이즈표 실측 ↔ 내 신체 치수(직접 입력 또는 추정)의 여유분(ease)으로 부위별 판정
 // 2) 나와 키·몸무게가 비슷한 사람의 후기 투표
 // 두 근거를 합쳐 사이즈를 추천합니다. 결과는 참고용이에요.
-import { PART_LABEL, CATEGORY_PARTS } from '../data/measurements.js'
+import { PART_LABEL, CATEGORY_PARTS, toSection } from '../data/measurements.js'
 import { estimateBody } from './bodyEstimate.js'
 import { detectReviewOutliers } from './reviewOutliers.js'
 import { resolveLearned, learningStatus, brandKeyOf } from './learnedModel.js'
@@ -184,6 +184,16 @@ export function fitRationale({ perSize = [], size, preferredFit = 'regular', cal
   const i = perSize.findIndex((p) => p.size === size)
   if (i < 0) return null
   const fitName = preferredFit === 'relaxed' ? '오버핏' : `${FIT_PREF_LABEL[preferredFit] || '레귤러'} 핏`
+  // 판정은 둘레로 하고, 돌려주는 값(내 치수·옷·여유·목표·범위)은 가슴·허리·엉덩이·허벅지를 단면으로 바꿔요. 둘레 원본은 calc에 둬요(그림용).
+  const shown = (p) => {
+    const h = (x) => toSection(p.part, x)
+    return {
+      ...p,
+      calc: { body: p.body, garment: p.garment, ease: p.ease },
+      body: h(p.body), garment: h(p.garment), ease: h(p.ease), target: h(p.target), diff: h(p.diff),
+      ...(p.range ? { range: [h(p.range[0]), p.range[1] === Infinity ? Infinity : h(p.range[1])] } : {}),
+    }
+  }
   const partsOf = (entry) =>
     entry.verdicts.map((v) => {
       const rule = ruleOf(v.part, learned)
@@ -191,11 +201,11 @@ export function fitRationale({ perSize = [], size, preferredFit = 'regular', cal
       const range = partBand(v.part, preferredFit, calibration, learned)
       if (range) {
         const gap = bandGap(v.ease, range)
-        return { ...v, target, range, diff: round1(v.ease - target), status: gap === 0 ? 'good' : gap < 0 ? 'tighter' : 'looser' }
+        return shown({ ...v, target, range, diff: round1(v.ease - target), status: gap === 0 ? 'good' : gap < 0 ? 'tighter' : 'looser' })
       }
       const band = Math.max(1, (rule.regular - rule.snug) / 2) // 목표에서 이만큼까지는 '원하는 핏'으로 봐요
       const diff = round1(v.ease - target)
-      return { ...v, target, diff, status: Math.abs(diff) <= band ? 'good' : diff < 0 ? 'tighter' : 'looser' }
+      return shown({ ...v, target, diff, status: Math.abs(diff) <= band ? 'good' : diff < 0 ? 'tighter' : 'looser' })
     })
   const parts = partsOf(perSize[i])
   const sign = (n) => `${n > 0 ? '+' : ''}${n}`
@@ -478,7 +488,7 @@ function sizeFeelPick(profile, product, values, allowedKeys, preferredFit) {
   const top = [['정사이즈', f.true], ['크게 나온다', f.large], ['작게 나온다', f.small]].sort((a, b) => b[1] - a[1])[0]
   const partWord = est.part === 'waist' ? '허리' : '가슴'
   const lines = [
-    fromUsual ? `평소 사이즈 ${base}를 기준으로 봤어요.` : `키·몸무게로 본 ${partWord} 약 ${Math.round(est.value)}cm는 보통 ${base} 사이즈예요(근사).`,
+    fromUsual ? `평소 사이즈 ${base}를 기준으로 봤어요.` : `키·몸무게로 본 ${partWord}단면 약 ${Math.round(est.value / 2)}cm는 보통 ${base} 사이즈예요(근사).`,
     `구매 후기 ${f.total}건 중 ${pct(top[1])}%가 ${top[0]}고 했어요.`,
     feelShift < 0 ? '크게 나온다는 의견이 많아 한 치수 작게 골랐어요.' : feelShift > 0 ? '작게 나온다는 의견이 많아 한 치수 크게 골랐어요.' : '',
     prefShift ? '오버핏을 원해서 한 치수 크게 골랐어요.' : '',
@@ -612,8 +622,8 @@ export function generateFitComment(profile, product, calibration = {}, model = n
   if (verdicts.some((v) => !v.isLength && !measured.has(v.part))) {
     const fromReviews = verdicts.filter((v) => reviewParts[v.part]).map((v) => v.label)
     notes.push(fromReviews.length
-      ? `직접 잰 치수가 없는 부위는 키·몸무게로 추정하고, ${fromReviews.join('·')}는 비슷한 체형 후기(산 사이즈·핏 평가)로 보정했어요(±3~5cm).`
-      : '직접 잰 치수가 없는 부위는 키·몸무게·체형으로 추정했어요(±3~5cm).')
+      ? `직접 잰 치수가 없는 부위는 키·몸무게로 추정하고, ${fromReviews.join('·')}는 비슷한 체형 후기(산 사이즈·핏 평가)로 보정했어요(단면 기준 ±2cm 안팎).`
+      : '직접 잰 치수가 없는 부위는 키·몸무게·체형으로 추정했어요(단면 기준 ±2cm 안팎).')
   }
   // 1단계(키·몸무게만) 안내: 다음 단계(직접 잰 치수)로 더 자세해진다는 것을 알려요. 신발은 발길이를 따로 써요.
   if (!detailed && recommendedSize && product.category !== 'shoes' && (reviewPick || Object.keys(reviewParts).length)) {
@@ -644,7 +654,7 @@ export function generateFitComment(profile, product, calibration = {}, model = n
     brandSamples: learned?.brandSamples ?? 0,
     regionSamples: learned?.regionSamples ?? 0,
     regionLine: regionLine(regionInfo),
-    partEase: compared.map((v) => ({ label: v.label, ease: v.ease, verdict: v.verdict, measured: measured.has(v.part) })),
+    partEase: compared.map((v) => ({ label: v.label, ease: toSection(v.part, v.ease), verdict: v.verdict, measured: measured.has(v.part) })), // 화면용: 단면
     ...('reviewTotalOnPage' in product ? { reviewTotalOnPage: product.reviewTotalOnPage ?? null } : {}),
   }
 

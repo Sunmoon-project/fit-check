@@ -1,7 +1,7 @@
 // 상품 페이지 해석의 순수 로직 (의존성 없음). 서버(cheerio)와 크롬 확장(DOM)이 함께 씁니다.
 // 입력은 이미 "텍스트 행 배열"로 바뀐 표이고, HTML을 읽는 방법은 각 파서가 맡아요.
 
-import { CATEGORY_PARTS } from '../data/measurements.js'
+import { CATEGORY_PARTS, toSection } from '../data/measurements.js'
 import { classifyCategory } from './categoryClassifier.js'
 
 // ---------- 카테고리 판단 ----------
@@ -483,7 +483,7 @@ export function analyzeSizeCharts(rowsListIn, category, optionLabels = []) {
         const range = String(cell).match(/(\d+(?:\.\d+)?)\s*[~∼-]\s*(\d+(?:\.\d+)?)/)
         const inch = range ? (Number(range[1]) + Number(range[2])) / 2 : v
         m[map.key] = Math.round(inch * 2.54 * 10) / 10
-        cells[i - 1].value = m[map.key]
+        cells[i - 1].value = toSection(map.key, m[map.key])
         cells[i - 1].converted = true
         return
       }
@@ -492,8 +492,9 @@ export function analyzeSizeCharts(rowsListIn, category, optionLabels = []) {
       const raw = map.divideFrom && v >= map.divideFrom ? v / 10 : v // 굽높이가 mm(50)로 적힌 표는 cm(5)로
       const converted = map.divideFrom ? raw : map.scaleBelow && v < map.scaleBelow ? v * 10 : map.flat || (map.flatBelow && v < map.flatBelow) ? v * 2 : v
       m[map.key] = Math.round(converted * 10) / 10
-      cells[i - 1].value = m[map.key]
-      cells[i - 1].converted = converted !== v
+      // 화면의 '읽은 사이즈표'는 가슴·허리·엉덩이·허벅지를 단면으로 보여줘요: 단면 표는 그대로, 둘레 표는 → 단면.
+      cells[i - 1].value = toSection(map.key, m[map.key])
+      cells[i - 1].converted = cells[i - 1].value !== v
     })
     // 화장 → 팔길이: 어깨너비의 절반을 빼요 (어깨가 없으면 화장 값은 비교에 쓰지 않아요).
     if (m.arm != null && mapping.some((x) => x?.key === 'arm' && x.fromNeck)) {

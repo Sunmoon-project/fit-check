@@ -47,7 +47,7 @@ export default function FitWhy({ result, profile, calibration, labelOf = (s) => 
           </tbody>
         </table>
       </div>
-      <p className="muted small">단위 cm. 여유 = 옷 − 내 몸, 목표 = {why.fitName}으로 입을 때 알맞은 여유예요. 기장은 키로 계산한 표준 기장과 비교했어요.</p>
+      <p className="muted small">단위 cm. 가슴·허리·엉덩이·허벅지는 단면(둘레의 절반)이에요. 여유 = 옷 − 내 몸, 목표 = {why.fitName}으로 입을 때 알맞은 여유예요. 기장은 키로 계산한 표준 기장과 비교했어요.</p>
 
       {why.neighbors.length > 0 && (
         <ul className="fit-why-near">
@@ -78,7 +78,8 @@ export default function FitWhy({ result, profile, calibration, labelOf = (s) => 
 
 // 앞모습 도식. 상의는 어깨·가슴·기장·소매, 하의는 허리·엉덩이·허벅지·기장을 그려요.
 function Silhouette({ parts, body, height, category, label }) {
-  const by = Object.fromEntries(parts.map((p) => [p.part, p]))
+  // 모양은 둘레(calc)로 그리고, 글(여유)은 단면으로 보여줘요.
+  const by = Object.fromEntries(parts.map((p) => [p.part, { ...p, body: p.calc?.body ?? p.body, garment: p.calc?.garment ?? p.garment }]))
   const bottom = category === 'bottom'
   const k = 3 // 1cm = 3px
   const notes = parts.filter((p) => !p.isLength || p.status !== 'good').map((p) => `${p.label} ${sign(p.ease)}cm`)

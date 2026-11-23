@@ -1705,7 +1705,7 @@ test('가짜 HTML: 분석 결과에 리뷰 원문(읽은 키·몸무게·사이�
   assert.equal(v.flipped, false)
   assert.ok(v.rows.some((row) => row.label === v.recommended), '추천 사이즈 행이 표 안에 있어야 해요')
   const chest = v.rows[0].cells[2] // 가슴 52 -> 단면으로 보고 둘레 104로 환산
-  assert.deepEqual([chest.raw, chest.value, chest.converted], ['52', 104, true])
+  assert.deepEqual([chest.raw, chest.value, chest.converted], ['52', 52, false])
   const len = v.rows[0].cells[0]
   assert.deepEqual([len.raw, len.converted], ['67', false])
 })
@@ -1715,7 +1715,7 @@ test('가짜 HTML: 뒤집어 읽은 사이즈표는 chartView.flipped와 원문 
   assert.equal(r.chartView.flipped, true)
   assert.deepEqual(r.chartView.headers, ['총장', '어깨너비', '가슴단면', '소매길이'])
   assert.equal(r.chartView.rows[0].shown, '0 (S)')
-  assert.equal(r.chartView.rows[0].cells[2].converted, true)
+  assert.equal(r.chartView.rows[0].cells[2].converted, false) // 단면 표는 단면 그대로 보여줘요
 })
 
 test('가짜 HTML: 사이즈표를 못 읽으면 chartView는 null이고 리뷰 원문은 그대로 있다', () => {
@@ -1743,7 +1743,7 @@ await atest('content.js(가짜 DOM, vm): 리뷰 원문·사이즈표 구역이 �
   assert.ok(has('리뷰 원문 (비슷한 체형'), '리뷰 구역 제목')
   assert.ok(has('읽은 사이즈표 (페이지 그대로)'), '사이즈표 구역 제목')
   assert.ok(has('(추천)'), '추천 행 표시')
-  assert.ok(texts.some((t) => /^→ \d/.test(t)), '환산값 표시')
+  assert.ok(!texts.some((t) => /^→ \d/.test(t)), '단면 표는 환산 없이 그대로 보여줘요')
   assert.ok(has('키 175cm') && has('몸무게 70kg') && has('구매 사이즈 1 (M)') && has('핏 평가 잘 맞아요'))
   // 긴 리뷰는 미리보기 + 더보기
   const preview = LONG_REVIEW.replace(/\s+/g, ' ').trim().slice(0, 120)
@@ -3306,10 +3306,11 @@ test('sizeCompare: 사이즈별 내 치수·옷 실측·여유·판정을 만들
   const cmp = compareSizes({ chart: page.sizeChart, bodyValues: body.values, measured: body.measured, category: 'bottom' })
   assert.deepEqual(cmp.sizes.map((x) => x.size), ['28', '32'])
   const rows = Object.fromEntries(cmp.sizes[0].rows.map((r) => [r.part, r]))
-  assert.equal(rows.waist.garment, 74)
-  assert.equal(rows.waist.body, 76)
+  // 허리는 단면으로 보여줘요: 옷 37(표 그대로), 내 38(직접 잰 둘레 76의 절반), 여유 -1
+  assert.equal(rows.waist.garment, 37)
+  assert.equal(rows.waist.body, 38)
   assert.equal(rows.waist.bodyKind, 'measured')
-  assert.equal(rows.waist.ease, -2)
+  assert.equal(rows.waist.ease, -1)
   assert.ok(rows.waist.verdict)
   assert.equal(rows.thigh.bodyKind, 'estimated')
   assert.equal(rows.inseam.bodyKind, 'standard')
@@ -3320,7 +3321,7 @@ test('sizeCompare: 사이즈별 내 치수·옷 실측·여유·판정을 만들
     assert.equal(rows[part].note, MEASURE_ONLY_LABEL)
   }
   assert.deepEqual(cmp.measureOnlyParts.sort(), ['hem', 'rise'])
-  assert.equal(rows.hem.garment, 36)
+  assert.equal(rows.hem.garment, 18)
   // 기존 판정과 같아요
   assert.equal(rows.waist.verdict, partVerdicts(body.values, page.sizeChart.measures['28'], 'bottom').find((v) => v.part === 'waist').verdict)
   assert.deepEqual(compareSizes({ chart: null }), { sizes: [], measureOnlyParts: [], hasComparable: false })
@@ -5821,8 +5822,8 @@ await atest('중고 분석 우선순위 1: 판매글 실측이 있으면 사이�
   assert.equal(r.confidence, 'medium')
   assert.equal(r.noReviewNote, USED_NO_REVIEW_NOTE)
   assert.equal(r.priority.find((x) => x.id === 'chart-db').state, 'skipped')
-  assert.ok(r.details.some((l) => l.startsWith('판매글에서 읽은 실측: 가슴 55(단면→둘레 110)')))
-  assert.ok(r.details.some((l) => l.startsWith('가슴: 옷 110cm − 내 ')))
+  assert.ok(r.details.some((l) => l.startsWith('판매글에서 읽은 실측: 가슴 55 · ')), '단면 그대로(환산 표시 없음)')
+  assert.ok(r.details.some((l) => l.startsWith('가슴: 옷 55cm − 내 ')), '단면으로 보여줘요')
   assert.ok(r.reasons.includes(USED_NO_REVIEW_NOTE))
   // 작은 실측이면 '작음', 큰 실측이면 '큼'
   assert.equal(analyzeUsedListing({ title: '티셔츠', text: '티셔츠 가슴단면 44 어깨 40' }, usedProfile).verdictLabel, '작음')
@@ -5932,7 +5933,7 @@ await atest('중고 판매글 content.js(가짜 DOM, vm): 번개장터·후르�
   assert.ok(b.texts.includes('맞음'), '판정 글자')
   assert.ok(b.texts.some((t) => t.includes('후기 없이 계산했어요')))
   assert.ok(b.texts.some((t) => t.startsWith('근거: 판매글 실측')))
-  assert.ok(b.texts.includes('판매글에서 읽은 실측') && b.texts.some((t) => t.startsWith('가슴 55(단면→둘레 110)')))
+  assert.ok(b.texts.includes('판매글에서 읽은 실측') && b.texts.some((t) => t.startsWith('가슴 55') && !t.includes('둘레')))
   assert.ok(b.texts.includes('문제가 있나요? 진단 리포트'))
   assert.ok(!b.texts.some((t) => t.includes('리뷰 불러오는 중')), '중고 판매글은 후기 불러오기를 하지 않아요')
   assert.ok(!b.texts.some((t) => t.includes('리뷰 원문')))
@@ -6305,9 +6306,9 @@ test('웹 렌더: 확장에서 담은 옷장 항목은 부위별 여유 게이�
   const html = render(WEB.Wardrobe, { items: [item], onDelete: noop, onBack: noop })
   const txt = textOf(html)
   assert.ok(txt.includes('자세히 보기 · 리뷰 2건'))
-  assert.ok(html.includes('fv-gauge') && txt.includes('+10.5cm') && txt.includes('+3.5cm'), '여유 게이지')
+  assert.ok(html.includes('fv-gauge') && txt.includes('+5.3cm') && txt.includes('+3.5cm'), '여유 게이지(가슴은 단면)')
   assert.ok(html.includes('class="on l2"') && html.includes('class="on l3"'), '판정 칸 위치')
-  assert.ok(txt.includes('L 실측') && txt.includes('가슴 112cm') && txt.includes('총장 70cm'), '실측 칩')
+  assert.ok(txt.includes('L 실측') && txt.includes('가슴 56cm') && txt.includes('총장 70cm'), '실측 칩(가슴은 단면)')
   assert.ok(txt.includes('담은 후기 핏 평가') && txt.includes('정사이즈 50%') && txt.includes('커요 50%'), '핏 분포(확장 fitLabel 기준)')
   assert.ok(txt.includes('사진 모아보기'), '리뷰 탭')
 })
@@ -6412,7 +6413,7 @@ test('사진 추정값 반영: 직접 잰 값 > 사진 추정 > 키·몸무게 �
   assert.equal(r.detailed, false, '사진 추정은 직접 잰 치수로 치지 않아요')
   const cmp = compareSizes({ chart: product.sizeChart, bodyValues: r.bodyValues, measured: r.measured, category: 'top', reviewParts: r.reviewParts, photoParts: r.photoParts })
   assert.equal(cmp.sizes[0].rows.find((x) => x.part === 'chest').bodyKind, 'photo')
-  assert.equal(cmp.sizes[0].rows.find((x) => x.part === 'chest').body, 102)
+  assert.equal(cmp.sizes[0].rows.find((x) => x.part === 'chest').body, 51) // 둘레 102 → 단면 51
 })
 
 test('치수 재는 법: 입력 칸 부위마다 안내가 있고, 그림과 설명을 보여준다', () => {
@@ -6665,9 +6666,12 @@ test('모바일 앱 소스: 쇼핑몰 화면은 전신 사진(fitcheckPhoto)을 
     assert.equal(why.size, 'M')
     assert.ok(why.lines[0].includes('레귤러 핏') && why.lines[1].startsWith('M은'))
     const chest = why.parts.find((p) => p.part === 'chest')
-    assert.equal(chest.ease, Math.round((103.5 - chest.body) * 10) / 10)
+    // 화면 값은 단면: 옷 51.8, 여유 = 옷 단면 − 몸 단면, 레귤러 범위 +2~+3cm. 둘레 원본은 calc에 있어요.
+    assert.equal(chest.garment, 51.8)
+    assert.equal(chest.calc.garment, 103.5)
+    assert.equal(chest.ease, Math.round(chest.calc.ease / 2 * 10) / 10)
     assert.equal(chest.status, 'good')
-    assert.ok(why.lines[0].includes('가슴 +4~+6cm'), why.lines[0])
+    assert.ok(why.lines[0].includes('가슴 +2~+3cm'), why.lines[0])
     assert.ok(['good', 'tighter', 'looser'].includes(chest.status))
     assert.deepEqual(why.neighbors.map((n) => [n.size, n.dir]), [['S', 'smaller'], ['L', 'larger']])
     const slim = fitRationale({ perSize: r.perSize, size: 'M', preferredFit: 'slim' }).parts.find((p) => p.part === 'chest')
@@ -6682,12 +6686,12 @@ await atest('사이즈표 비교의 옷 실측은 사이즈표에 적힌 값(단
   const { chart } = analyzeSizeCharts([[['사이즈', '어깨', '가슴단면'], ['M', '45', '55'], ['L', '47', '58']]], 'top', [])
   const cmp = compareSizes({ chart, bodyValues: { shoulder: 44, chest: 96 }, category: 'top' })
   const chestM = cmp.sizes.find((x) => x.size === 'M').rows.find((r) => r.part === 'chest')
-  assert.equal(chestM.garment, 110)
-  assert.equal(chestM.raw, '55')
+  assert.equal(chestM.garment, 55, '단면 표는 단면 그대로')
+  assert.equal(chestM.raw, null, '보여주는 값이 표와 같으면 원래 값을 따로 두지 않아요')
   assert.equal(cmp.sizes[0].rows.find((r) => r.part === 'shoulder').raw, null, '같으면 원래 값을 따로 두지 않아요')
   const used = analyzeUsedListing({ title: '나이키 후드티 M', text: '나이키 후드티 M 사이즈\n어깨 50 가슴 단면 58 총장 70\n가격 30,000원' }, buildProfile({ gender: 'male', height: '175', weight: '70', preferredFit: 'regular' }).profile)
   assert.equal(used.compareView.recommended, 'M')
-  assert.equal(used.compareView.sizes[0].rows.find((r) => r.label === '가슴').raw, '58')
+  assert.equal(used.compareView.sizes[0].rows.find((r) => r.label === '가슴').garment, 58)
   assert.deepEqual(used.chartView.headers, ['어깨', '가슴', '총장'])
   assert.equal(searchQueryOf('스탠다드 후드 [블랙]', '무신사 스탠다드'), '무신사 스탠다드 스탠다드 후드')
   assert.equal(searchQueryOf('나이키 클럽 후디', '나이키'), '나이키 클럽 후디', '이미 들어 있으면 한 번만')
@@ -6756,6 +6760,14 @@ test('후기와 사이즈표 섞기: 사이즈표만 보면 L·XL이어도, 아�
   assert.equal(g('regular', [rv]).recommendedSize, 'M')
   assert.equal(g('relaxed', []).recommendedSize, 'XL')
   assert.equal(g('relaxed', [rv]).recommendedSize, 'L')
+})
+
+test('단면 표시: 가슴·허리·엉덩이·허벅지·소매통·밑단·무릎은 둘레의 절반으로 보여주고, 입력한 단면은 둘레로 되돌린다', async () => {
+  const { toSection, fromSection, BODY_FIELDS: F } = await import('../src/data/measurements.js')
+  assert.deepEqual([toSection('chest', 101), toSection('waist', '80'), toSection('hem', 36), toSection('shoulder', 45), toSection('arm', 60)], [50.5, 40, 18, 45, 60])
+  assert.deepEqual([fromSection('chest', 50.5), fromSection('shoulder', 45), toSection('chest', ''), toSection('chest', null)], [101, 45, '', null])
+  assert.equal(F.find((f) => f.key === 'chest').label, '가슴단면')
+  assert.ok(!F.some((f) => f.label.includes('둘레')), '입력 칸에 둘레가 없어요')
 })
 
 console.log(`\n${passed}개 통과`)

@@ -8,7 +8,7 @@
 //
 // 이 파일은 네트워크·저장소를 쓰지 않아요. DB 검색 결과는 호출하는 쪽이 넘겨줘요(findChartMatches로 만들 수 있어요).
 import { bodyValuesForProfile, partVerdicts, recommendSize, classifyShoeEase, CONFIDENCE_LABEL } from './fitEngine.js'
-import { CATEGORY_LABEL } from '../data/measurements.js'
+import { CATEGORY_LABEL, toSection } from '../data/measurements.js'
 import { classifyBrandRegion, regionLine, REGION_HYPOTHESIS_NOTE } from './brandRegion.js'
 import { representativeMeasure, SIZE_SYSTEM_FLAG } from './sizeSystems.js'
 import { parseListingText, listingText, PART_WORD } from './usedListing.js'
@@ -44,11 +44,12 @@ export function usedVerdictFrom(verdicts, preferredFit = 'regular') {
 function partLine(v, measured) {
   const u = v.unit
   const est = measured.has(v.part) ? '' : '(추정)'
-  return `${v.label}: 옷 ${v.garment}${u} − 내 ${v.body}${u}${est} = ${signed(v.ease)}${u} → ${v.verdict}`
+  const h = (x) => toSection(v.part, x) // 가슴·허리·엉덩이·허벅지는 단면으로 보여줘요
+  return `${v.label}: 옷 ${h(v.garment)}${u} − 내 ${h(v.body)}${u}${est} = ${signed(h(v.ease))}${u} → ${v.verdict}`
 }
 
 const flat = (parts) => Object.fromEntries(Object.entries(parts).map(([k, p]) => [k, p.cm]))
-const measureText = (key, p) => `${PART_LABEL_KO[key] || PART_WORD[key] || key} ${p.raw}${p.kind === 'section' ? '(단면→둘레 ' + p.cm + ')' : ''}`
+const measureText = (key, p) => `${PART_LABEL_KO[key] || PART_WORD[key] || key} ${p.raw}${p.kind === 'circ' ? '(둘레→단면 ' + toSection(key, p.cm) + ')' : ''}`
 
 // 판매글 실측·사이즈표 DB → 상품 페이지와 같은 '읽은 사이즈표'·'사이즈표 비교'용 표.
 // bySize: { 사이즈: { 부위: { cm, raw } | 숫자 } }. 화장(yuki)은 팔길이 칸에 원래 값으로 보여줘서 따로 두지 않아요.

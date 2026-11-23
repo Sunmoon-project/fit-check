@@ -4,7 +4,7 @@ import { useEffect, useState } from 'react'
 import { estimateBody } from '../lib/bodyEstimate.js'
 import { measureFromPose } from '../lib/photoBody.js'
 import { detectPose, loadImage } from '../lib/poseRuntime.js'
-import { PART_LABEL } from '../data/measurements.js'
+import { PART_LABEL, toSection } from '../data/measurements.js'
 import LiveCam from './LiveCam.jsx'
 
 const PARTS = ['shoulder', 'chest', 'waist', 'hip']
@@ -63,7 +63,7 @@ export default function BodyScan({ profile, photo, onPhoto, onProfile, onAnchors
         <h3>사진·캠으로 체형 추정</h3>
         {profile?.photoBody && <span className="tag-rough">반영됨</span>}
       </div>
-      <p className="muted small">정면 전신 사진에서 어깨너비와 가슴·허리·엉덩이 둘레를 대략 재요. 사진은 이 브라우저 안에서만 분석하고 어디로도 보내지 않아요.</p>
+      <p className="muted small">정면 전신 사진에서 어깨너비와 가슴·허리·엉덩이 단면(둘레의 절반)을 대략 재요. 사진은 이 브라우저 안에서만 분석하고 어디로도 보내지 않아요.</p>
       <div className="bs-actions">
         <button type="button" className="btn" disabled={!photo || state.status === 'loading'} onClick={() => run(photo)}>
           {photo ? '올린 사진으로 추정' : '아래에서 전신 사진을 먼저 올려 주세요'}
@@ -91,15 +91,15 @@ export default function BodyScan({ profile, photo, onPhoto, onProfile, onAnchors
                 {PARTS.map((k) => (
                   <tr key={k}>
                     <th>{PART_LABEL[k]}</th>
-                    <td>{r.raw[k] != null ? `${r.raw[k]}cm` : '-'}</td>
-                    <td>{formula[k] != null ? `${formula[k]}cm` : '-'}</td>
-                    <td><b>{r.values[k] != null ? `${r.values[k]}cm` : '-'}</b></td>
+                    <td>{r.raw[k] != null ? `${toSection(k, r.raw[k])}cm` : '-'}</td>
+                    <td>{formula[k] != null ? `${toSection(k, formula[k])}cm` : '-'}</td>
+                    <td><b>{r.values[k] != null ? `${toSection(k, r.values[k])}cm` : '-'}</b></td>
                   </tr>
                 ))}
               </tbody>
             </table>
             {r.warnings.map((w) => <p key={w} className="small bs-warn">{w}</p>)}
-            <p className="muted small">옷 두께나 자세에 따라 ±3~6cm 오차가 날 수 있어요. 직접 잰 치수가 있으면 그 값을 써요.</p>
+            <p className="muted small">옷 두께나 자세에 따라 ±2~3cm(단면) 오차가 날 수 있어요. 직접 잰 치수가 있으면 그 값을 써요.</p>
             <button type="button" className="btn primary block" onClick={apply}>내 정보에 반영</button>
           </div>
         </div>

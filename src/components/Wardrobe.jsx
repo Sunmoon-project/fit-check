@@ -6,7 +6,7 @@ import { trimNote } from '../lib/storage.js'
 import { SHOE_UNSUPPORTED_NOTE } from '../lib/shoeFit.js'
 import ReviewTab from './ReviewTab.jsx'
 import { EaseGauge, FitDistBar } from './FitVisuals.jsx'
-import { PART_LABEL, EXTRA_PART_LABEL } from '../data/measurements.js'
+import { PART_LABEL, EXTRA_PART_LABEL, toSection } from '../data/measurements.js'
 
 const MAX_COMPARE = 4
 
@@ -46,7 +46,7 @@ function ItemDetail({ item, onClear }) {
       {measures.length > 0 && (
         <div className="wd-measures">
           <span className="muted small">{item.size} 실측</span>
-          {measures.map(([k, v]) => <span key={k} className="wd-mchip">{partName(k)} <b>{v}{unit(k)}</b></span>)}
+          {measures.map(([k, v]) => <span key={k} className="wd-mchip">{partName(k)} <b>{toSection(k, v)}{unit(k)}</b></span>)}
         </div>
       )}
       <FitDistBar reviews={item.reviews} title="담은 후기 핏 평가" />
