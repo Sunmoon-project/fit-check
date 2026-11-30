@@ -23,6 +23,7 @@ import {
   fitLinear,
 } from './lib/bodyMetrics.mjs'
 import { PRODUCTS } from '../src/data/mockData.js'
+import { edgeAverageColor } from '../src/lib/imageTools.js'
 import { parseReviewText, analyzeSizeCharts, stripColumnNumbers } from '../src/lib/productCore.js'
 import { parseProductHtml } from '../server/productParser.js'
 import { setRectProvider, readOptionLabels, parsePage, isProductPage, splitSentences, extractCardView, parseGender } from '../src/lib/pageParser.js'
@@ -851,6 +852,14 @@ test('contributionKey: 쿼리로 상품을 가르는 URL은 다른 키, www·추
   assert.notEqual(k('https://shop.com/detail.html?product_no=1'), k('https://shop.com/detail.html?product_no=2'))
   assert.equal(k('https://www.shop.com/goods/view?goodsNo=1'), k('https://shop.com/goods/view?goodsNo=1&utm_source=a&fbclid=x'))
   assert.equal(k('https://shop.com/g?a=1&b=2'), k('https://shop.com/g?b=2&a=1'))
+})
+
+test('edgeAverageColor: 투명 픽셀은 평균에서 빠지고, 전부 투명하면 흰색', () => {
+  assert.deepEqual(edgeAverageColor([new Uint8ClampedArray([0, 0, 0, 0, 200, 100, 50, 255])]), [200, 100, 50])
+  assert.deepEqual(edgeAverageColor([new Uint8ClampedArray([0, 0, 0, 0, 0, 0, 0, 0])]), [255, 255, 255])
+  assert.deepEqual(edgeAverageColor([]), [255, 255, 255])
+  assert.deepEqual(edgeAverageColor([new Uint8ClampedArray([100, 0, 0, 255]), new Uint8ClampedArray([200, 0, 0, 255])]), [150, 0, 0])
+  assert.deepEqual(edgeAverageColor([new Uint8ClampedArray([100, 0, 0, 255, 0, 0, 0, 0, 200, 0, 0, 255])]), [150, 0, 0])
 })
 
 test('toDomain: 허용 목록 밖(소규모·무료 서브도메인)은 null, 허용 목록은 통과', () => {
