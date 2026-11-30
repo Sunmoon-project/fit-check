@@ -1788,7 +1788,7 @@ await atest('content.js(가짜 DOM, vm): 카드 문구가 줄었고 오래된 �
   // 기본으로 보이는 영역(fold 바깥)의 문장 수는 적다: card 직계 자식은 헤더, 상품(사진·이름), 분류줄, 사이즈, 근거 한 줄, fold뿐
   // 리뷰 자동 불러오기 진행 카드가 먼저 그려지므로, 마지막에 그린 결과 카드를 봐요.
   const card = created.findLast((e) => e.className.split(' ').includes('card'))
-  assert.deepEqual(card.children.map((c) => c.className.split(' ')[0]), ['row', 'prd', 'row', 'size', 'sum', 'fold'])
+  assert.deepEqual(card.children.map((c) => c.className.split(' ')[0]), ['row', 'prd', 'row', 'size', 'fold'])
   // 최소화하면 fold가 숨겨지는 클래스가 붙고, 다시 누르면 풀린다
   const mini = created.findLast((e) => e.tagName === 'BUTTON' && e.textContent === '−')
   mini._l.click()
@@ -3717,7 +3717,7 @@ await atest('content.js(가짜 DOM, vm): 내 사이즈 찾기는 리뷰를 30건
   assert.equal(clicks.buy, 0, '구매하기는 누르지 않아요')
   assert.ok(texts.includes('불러온 리뷰 11건') && texts.includes('불러온 리뷰 31건') && texts.includes('불러온 리뷰 101건'), '진행 건수')
   assert.ok(created.some((e) => e.tagName === 'BUTTON' && e.textContent === '중단'), '자동 불러오기 중에도 중단 버튼')
-  assert.ok(texts.includes('리뷰 90건을 더 불러왔어요(총 101건)'), texts.filter((t) => t.includes('불러')).join('|'))
+  assert.ok(!texts.includes('리뷰 90건을 더 불러왔어요(총 101건)'), '불러오기 결과 안내 문장은 카드에 두지 않아요')
   assert.ok(NO_FROM_TO(texts))
 })
 
@@ -3727,10 +3727,10 @@ await atest('content.js(가짜 DOM, vm): 리뷰 더 불러오기는 누를 때�
   const moreBtn = () => created.filter((e) => e.tagName === 'BUTTON' && e.textContent === '리뷰 더 불러오기').at(-1)
   await moreBtn()._l.click()
   assert.equal(clicks.more, 10, '한 번 누르면 더보기 한 번(10건)')
-  assert.ok(texts.includes('리뷰 10건을 더 불러왔어요(총 111건)'), texts.filter((t) => t.includes('불러')).join('|'))
+  assert.ok(!texts.includes('리뷰 10건을 더 불러왔어요(총 111건)'), '불러오기 결과 안내 문장은 카드에 두지 않아요')
   await moreBtn()._l.click()
   assert.equal(clicks.more, 11)
-  assert.ok(texts.includes('리뷰 10건을 더 불러왔어요(총 121건)'))
+  assert.ok(!texts.includes('리뷰 10건을 더 불러왔어요(총 121건)'), '불러오기 결과 안내 문장은 카드에 두지 않아요')
   assert.equal(clicks.buy, 0)
   assert.ok(NO_FROM_TO(texts))
 })
@@ -3741,10 +3741,10 @@ await atest('content.js(가짜 DOM, vm): 더보기가 없어 늘지 않으면 "N
   assert.equal(clicks.tab, 1, '아직 안 열린 role="tab" 스냅·후기 탭만 한 번 눌러요')
   assert.equal(clicks.buy, 0)
   const msg = '리뷰를 더 불러오지 못했어요(현재 11건) — 리뷰 탭을 열고 다시 눌러 주세요'
-  assert.ok(texts.includes(msg), texts.filter((t) => t.includes('불러')).join('|'))
+  assert.ok(!texts.includes(msg), '불러오기 결과 안내 문장은 카드에 두지 않아요')
   const moreBtn = created.filter((e) => e.tagName === 'BUTTON' && e.textContent === '리뷰 더 불러오기').at(-1)
   await moreBtn._l.click()
-  assert.equal(texts.filter((t) => t === msg).length, 2, '더 불러오기를 눌러도 같은 안내')
+  assert.equal(texts.filter((t) => t === msg).length, 0)
   assert.ok(NO_FROM_TO(texts))
 })
 
@@ -3753,7 +3753,7 @@ await atest('content.js(가짜 DOM, vm): 리뷰가 30건 이상이면 30건 자�
   const { texts } = await runContentInFakeDom(doc)
   assert.equal(clicks.more, 7, '31 -> 101건')
   assert.equal(clicks.buy, 0)
-  assert.ok(texts.includes('리뷰 70건을 더 불러왔어요(총 101건)'), texts.filter((t) => t.includes('불러')).join('|'))
+  assert.ok(!texts.includes('리뷰 70건을 더 불러왔어요(총 101건)'), '불러오기 결과 안내 문장은 카드에 두지 않아요')
 })
 
 // ---------- 신발 리뷰 수정 ----------
