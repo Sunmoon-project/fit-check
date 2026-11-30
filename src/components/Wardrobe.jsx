@@ -5,7 +5,8 @@ import { parseImportText, LIMITS } from '../lib/wardrobeImport.js'
 import { trimNote } from '../lib/storage.js'
 import { SHOE_UNSUPPORTED_NOTE } from '../lib/shoeFit.js'
 import ReviewTab from './ReviewTab.jsx'
-import { EaseGauge, FitDistBar } from './FitVisuals.jsx'
+import { EaseGauge, FitDistBar, SizeCompareTable } from './FitVisuals.jsx'
+import { bodyValuesForProfile, partVerdicts } from '../lib/fitEngine.js'
 import { PART_LABEL, EXTRA_PART_LABEL, toSection } from '../data/measurements.js'
 
 const MAX_COMPARE = 4
@@ -37,13 +38,32 @@ const LENGTH_KEYS = { topLength: '총장', outerLength: '총장', inseam: '총�
 const partName = (k) => PART_LABEL[k] || EXTRA_PART_LABEL[k] || LENGTH_KEYS[k] || k
 
 // 확장(또는 결과 화면)에서 담은 정보 그대로: 부위별 여유 게이지, 그 사이즈 실측, 후기 핏 분포, 리뷰·사진
-function ItemDetail({ item, onClear }) {
+// 내 반영값 vs 이 사이즈 실측 비교 (신발·실측 없는 옷은 null → 예전 게이지)
+function compareOf(item, profile) {
+  const cat = item.product?.category
+  if (!profile || !item.measures || !cat || cat === 'shoes') return null
+  const { values, measured, photo } = bodyValuesForProfile(profile, item.product)
+  const rows = partVerdicts(values, item.measures, cat)
+  const source = {}
+  for (const r of rows) source[r.part] = measured.has(r.part) ? 'measured' : photo.has(r.part) ? 'photo' : null
+  return rows.length ? { rows, source } : null
+}
+
+function ItemDetail({ item, onClear, profile }) {
+  const cmp = useMemo(() => compareOf(item, profile), [item, profile])
   const measures = item.measures ? Object.entries(item.measures).filter(([, v]) => typeof v === 'number') : []
   const unit = (k) => (k === 'footLength' || k === 'footWidth' ? 'mm' : 'cm')
   return (
     <div className="wd-detail-body">
-      <EaseGauge verdicts={item.verdicts} />
-      {measures.length > 0 && (
+      {cmp ? (
+        <>
+          <SizeCompareTable rows={cmp.rows} size={item.size} source={cmp.source} />
+          <p className="muted small">내 치수는 ‘내 정보’의 반영값이에요. 가슴·허리·엉덩이·허벅지는 단면(둘레의 절반)이에요.</p>
+        </>
+      ) : (
+        <EaseGauge verdicts={item.verdicts} />
+      )}
+      {!cmp && measures.length > 0 && (
         <div className="wd-measures">
           <span className="muted small">{item.size} 실측</span>
           {measures.map(([k, v]) => <span key={k} className="wd-mchip">{partName(k)} <b>{toSection(k, v)}{unit(k)}</b></span>)}
@@ -131,7 +151,7 @@ function ImportPanel({ onImport }) {
   )
 }
 
-export default function Wardrobe({ items, onDelete, onBack, onImport, onClearReviews }) {
+export default function Wardrobe({ items, profile = null, onDelete, onBack, onImport, onClearReviews }) {
   const [selected, setSelected] = useState([])
   const compared = items.filter((w) => selected.includes(w.id))
 
@@ -194,7 +214,7 @@ export default function Wardrobe({ items, onDelete, onBack, onImport, onClearRev
                     {(w.verdicts?.length > 0 || w.measures || w.reviews?.length > 0) && (
                       <details className="wd-reviews wd-detail">
                         <summary className="small">자세히 보기{w.reviews?.length ? ` · 리뷰 ${w.reviews.length}건` : ''}</summary>
-                        <ItemDetail item={w} onClear={onClearReviews ? () => onClearReviews(w.id) : null} />
+                        <ItemDetail item={w} profile={profile} onClear={onClearReviews ? () => onClearReviews(w.id) : null} />
                       </details>
                     )}
                   </div>
