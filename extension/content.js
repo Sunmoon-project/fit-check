@@ -307,6 +307,7 @@ tr.rec .cv{color:#9fe0ba}
 .wrap.m p,.wrap.m li,.wrap.m .sum,.wrap.m .note,.wrap.m .tiny,.wrap.m .prd b{text-wrap:pretty}
 /* 내리기: 머리줄(약 46px)만 남기고 아래로. 내용은 그대로 두고 시트만 움직여요. */
 .wrap.m .card{transition:transform .38s var(--e)}
+.wrap.m.dragging .card{visibility:hidden}
 .wrap.m .card.min{transform:translateY(calc(100% - 46px - env(safe-area-inset-bottom) / 1.25));overflow:hidden}
 .wrap.m .card.min .fold{display:block}
 .wrap.m .card.min .hd{cursor:pointer}
@@ -389,6 +390,7 @@ function makeDraggable(handle) {
       const dy = ev.clientY - sy
       if (!moved && Math.hypot(dx, dy) < 4) return
       moved = true
+      wrapEl.classList.add('dragging') // 누르기만 할 때는 시트를 숨기지 않고, 실제로 끌기 시작하면 숨겨요
       // 화면 밖으로 나가지 않게 막아요.
       const cx = Math.min(Math.max(dx, -box.left), window.innerWidth - box.right)
       const cy = Math.min(Math.max(dy, -box.top), window.innerHeight - box.bottom)
@@ -412,7 +414,6 @@ function makeDraggable(handle) {
       window.addEventListener('click', eat, { capture: true, once: true })
       setTimeout(() => window.removeEventListener('click', eat, { capture: true }), 0)
     }
-    wrapEl.classList.add('dragging')
     // 글자 선택·브라우저 끌어놓기가 시작되면 중간에 pointercancel로 끊겨요. 기본 동작을 막아요 (클릭은 그대로 와요).
     e.preventDefault()
     handle.setPointerCapture?.(e.pointerId)
@@ -447,13 +448,21 @@ function anchorWrap() {
 
 // 닫았던 카드가 같은 페이지 것이면 다시 분석하지 않고 그대로 열어요. 새로 분석하려면 카드의 ↻를 눌러요.
 let cardUrl = null
+// 카드를 그릴 때 쓴 내 정보의 값(문자열)과 가장 최근에 읽은 값. 다르면 닫아 둔 카드는 낡은 것이에요.
+let cardSig = null
+let lastSig = null
+// 내 정보를 바꾸면 닫아 둔 카드의 이전 결과는 낡은 것이라 다시 분석하게 해요 (확장: 저장소 변경 알림).
+chrome.storage?.onChanged?.addListener?.((changes) => {
+  if (changes?.[EXT_PROFILE_KEY]) cardUrl = null
+})
+// 모바일은 저장소 변경 알림이 없어서(내 정보는 앱 화면에서 바뀌어요) 열 때 저장된 값을 비교해요.
 function openOrRun() {
   const card = panel?.firstElementChild
-  if (card?.classList.contains('off') && cardUrl === location.href) {
-    card.classList.remove('off')
-    return
-  }
-  run()
+  if (!(card?.classList.contains('off') && cardUrl === location.href)) return run()
+  chrome.storage.local.get(EXT_PROFILE_KEY, (v) => {
+    if (JSON.stringify(v?.[EXT_PROFILE_KEY] ?? null) === cardSig) card.classList.remove('off')
+    else run()
+  })
 }
 
 // 페이지 글은 모두 textContent로만 넣습니다 (HTML로 해석하지 않음).
@@ -473,6 +482,7 @@ function showCard(build) {
   const fresh = !panel.firstElementChild || panel.firstElementChild.classList.contains('off')
   panel.replaceChildren()
   cardUrl = location.href
+  cardSig = lastSig
   const card = el('div', fresh ? 'card' : 'card still')
   if (wide) card.classList.toggle('wide', true)
   const head = el('div', 'row hd')
@@ -2100,7 +2110,10 @@ function renderResult(r) {
 }
 
 function readProfile() {
-  return new Promise((resolve) => chrome.storage.local.get(EXT_PROFILE_KEY, (v) => resolve(v?.[EXT_PROFILE_KEY] || null)))
+  return new Promise((resolve) => chrome.storage.local.get(EXT_PROFILE_KEY, (v) => {
+    lastSig = JSON.stringify(v?.[EXT_PROFILE_KEY] ?? null)
+    resolve(v?.[EXT_PROFILE_KEY] || null)
+  }))
 }
 
 // 표나 리뷰가 늦게 그려지는 사이트를 위해, 화면 변화가 잠잠해질 때까지 짧게 기다립니다 (최대 WAIT_MS).

@@ -636,6 +636,8 @@ export function generateFitComment(profile, product, calibration = {}, model = n
     } else {
       body.push('비교할 사이즈표와 비슷한 체형의 후기가 부족해요. 상품 상세의 사이즈표를 확인하고 평소 사이즈로 골라보세요.')
     }
+    // KREAM 후기의 사이즈 감은 있는데 숫자 사이즈(바지 28·30 등)라 쓰지 못했어요. 추천은 위 기존 규칙 그대로 두고 이유만 알려요.
+    if (product.sizeFeel?.total >= 3 && product.category !== 'shoes' && allowedKeys.length > 0 && allowedKeys.every((k) => /^\d+$/.test(String(k)))) body.push('이 상품은 숫자 사이즈라 후기의 사이즈 감으로는 고르지 못했어요.')
   }
 
   // 마지막 확인: 추천 사이즈가 사이즈표(없으면 구매 옵션)에 실제로 있는 이름이 아니면 추천하지 않아요.
