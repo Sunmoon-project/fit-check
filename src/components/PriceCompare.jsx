@@ -4,9 +4,11 @@
 import { useEffect, useMemo, useState } from 'react'
 import { priceEntryOf, comparePrices, searchLinks, won, usedVsNewText } from '../lib/priceInfo.js'
 import { NO_SERVER, apiUrl } from '../lib/runtime.js'
+import { brandLabelOf } from '../lib/sizeChartDb.js'
 
 const MALL_LABEL = { 'musinsa.com': '무신사', '29cm.co.kr': '29CM', 'wconcept.co.kr': 'W컨셉', 'arcteryx.co.kr': '아크테릭스' }
 const mallName = (m) => MALL_LABEL[m] || m
+const BRAND_SITES = { 'arcteryx.co.kr': '아크테릭스', 'arcteryx.com': '아크테릭스' }
 
 function PriceRows({ rows }) {
   if (!rows.length) return null
@@ -123,15 +125,16 @@ function UsedVsNew({ used, lowest }) {
   return <p className="pc-verdict" role="status">{usedVsNewText(used, lowest)}</p>
 }
 
-// 담아 둔 옷 한 벌: 가격 줄 + '가격 찾기'(이 옷 이름으로 다른 쇼핑몰 검색)
-function SavedGroup({ g }) {
-  const [open, setOpen] = useState(false)
+// 담아 둔 옷 한 벌: 카드를 누르면 맨 위 검색칸에 브랜드·상품명이 채워져요.
+function SavedGroup({ g, onPick }) {
   const name = String(g[0].name || '').replace(/\[[^\]]*\]|[©®™]/g, ' ').replace(/\s+/g, ' ').trim()
+  // 브랜드: 저장된 값 → 상품명에서 알아낸 브랜드 → 브랜드 공식몰이면 그 이름 (못 찾으면 비워 둬요)
+  const brand = String(g[0].brand || '') || brandLabelOf(g[0].brandKey) || BRAND_SITES[g[0].mall] || ''
+  const pick = (e) => { if (!e.target.closest('a')) onPick({ brand, name }) }
   return (
-    <div className="card">
-      <p className="small"><b>{g[0].name}</b> · {g.length}곳</p>
+    <div className="card pc-saved" role="button" tabIndex={0} onClick={pick} onKeyDown={(e) => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); onPick({ brand, name }) } }}>
+      <p className="small"><b>{g[0].name}</b> · {g.length}곳 <span className="muted">· 눌러서 위 검색칸에 채우기</span></p>
       <PriceRows rows={g} />
-      {open ? <PriceSearch initialName={name} autoRun /> : <button type="button" className="btn" onClick={() => setOpen(true)}>가격 찾기</button>}
     </div>
   )
 }
@@ -141,7 +144,7 @@ export default function PriceCompare({ wardrobe = [], onBack }) {
   const groups = useMemo(() => {
     const entries = wardrobe
       .filter((w) => w.prices?.best && w.product?.url)
-      .map((w) => ({ ...priceEntryOf({ name: w.product.name, url: w.product.url, image: w.product.image }, w.prices, { now: w.priceSeenAt || w.savedAt }) }))
+      .map((w) => ({ ...priceEntryOf({ name: w.product.name, url: w.product.url, image: w.product.image, brand: w.product.brand }, w.prices, { now: w.priceSeenAt || w.savedAt }) }))
       .filter((e) => e.url)
     const used = new Set()
     const out = []
@@ -154,6 +157,13 @@ export default function PriceCompare({ wardrobe = [], onBack }) {
     return out
   }, [wardrobe])
 
+  // 담아 둔 옷을 누르면 맨 위 검색칸을 그 옷으로 채워요 (key를 바꿔 입력칸을 새로 만들어요).
+  const [prefill, setPrefill] = useState({ n: 0, brand: '', name: '' })
+  function fill(v) {
+    setPrefill((p) => ({ n: p.n + 1, ...v }))
+    window.scrollTo({ top: 0, behavior: 'smooth' })
+  }
+
   return (
     <section className="price-compare">
       <div className="section-head">
@@ -161,14 +171,14 @@ export default function PriceCompare({ wardrobe = [], onBack }) {
         <button type="button" className="btn text" onClick={onBack}>닫기</button>
       </div>
       <p className="muted small">브랜드와 상품명을 넣으면 여러 쇼핑몰에서 파는 가격을 찾아 가장 싼 곳을 알려드려요.</p>
-      <PriceSearch />
+      <PriceSearch key={prefill.n} initialBrand={prefill.brand} initialName={prefill.name} />
 
       {groups.length > 0 && (
         <>
           <h3 className="pc-sub">쇼핑하며 담아 둔 가격</h3>
-          <p className="muted small">확장 프로그램으로 쇼핑몰을 보다가 담은 옷의 가격이에요. ‘가격 찾기’를 누르면 같은 옷을 다른 쇼핑몰에서 찾아봐요.</p>
+          <p className="muted small">확장 프로그램으로 쇼핑몰을 보다가 담은 옷의 가격이에요. 옷을 누르면 위 검색칸에 브랜드와 상품명이 채워져요.</p>
           {groups.map((g) => (
-            <SavedGroup key={g[0].url} g={g} />
+            <SavedGroup key={g[0].url} g={g} onPick={fill} />
           ))}
           <p className="muted small">담아 둔 시점의 가격이라 지금은 다를 수 있어요.</p>
         </>

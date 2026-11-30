@@ -311,3 +311,16 @@ details[open] > summary::after { transform: translateY(1px) rotate(-135deg); }
 .wd-detail-body .fv-cmp .fv-seg { display: none; }
 .wd-detail-body .fv-src { display: none; }
 .wd-detail-body .fv-cmp .fv-verdict { font-size: 13px; }
+
+.pc-saved { cursor: pointer; transition: box-shadow .2s, border-color .2s; }
+.pc-saved:hover, .pc-saved:focus-visible { box-shadow: 0 4px 16px rgba(0,0,0,.08); }
+
+.wd-best.on { color: #b07a00; font-weight: 700; }
+.best-fit { border-left: 4px solid #e0a800; }
+.best-pick { margin: 4px 0; font-size: 18px; }
+.best-pick b { font-size: 24px; }
+.best-hint { margin: 0; }
+
+.wd-filter { margin: 10px 0; }
+.wd-own { display: inline-block; margin-right: 6px; padding: 1px 7px; border-radius: 999px; background: var(--line); color: var(--ink-2); font-size: 11.5px; font-weight: 700; vertical-align: middle; }
+.wd-own.on { background: #e3f3ea; color: var(--ok); }

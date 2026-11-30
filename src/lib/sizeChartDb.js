@@ -48,6 +48,9 @@ const BRAND_ALIASES = {
   puma: ['푸마', 'puma'],
 }
 
+/** 브랜드 키 → 화면에 보일 대표 이름(별칭 표의 첫 번째 한글 표기). 표에 없으면 null. */
+export const brandLabelOf = (key) => BRAND_ALIASES[key]?.[0] || null
+
 /** 글자 정규화: NFKC, 소문자, 글자·숫자 외 문자는 공백, 공백 하나로. */
 export function normalizeText(s) {
   return String(s ?? '')
