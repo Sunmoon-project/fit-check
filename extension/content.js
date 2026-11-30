@@ -1907,6 +1907,11 @@ function pricePane(r) {
 // '사이즈 추천 | 가격 비교' 탭: 머리(상품·분류줄) 뒤의 카드 내용을 사이즈 탭으로 옮기고 가격 탭을 따로 둬요.
 function addPriceTabs(card, r, after) {
   if (!r.prices) return
+  const others = (r.priceRows || []).length - 1
+  addTabs(card, after, pricePane(r), others > 0 ? `가격 비교 · ${others + 1}곳` : '가격 비교')
+}
+
+function addTabs(card, after, price, priceLabel) {
   const sizePane = el('div')
   let n = after.nextSibling
   while (n) {
@@ -1914,13 +1919,11 @@ function addPriceTabs(card, r, after) {
     sizePane.append(n)
     n = next
   }
-  const price = pricePane(r)
   price.hidden = true
   const tabs = el('div', 'ptabs')
   tabs.setAttribute('role', 'tablist')
-  const others = (r.priceRows || []).length - 1
   const t1 = el('button', 'ptab on', '사이즈 추천')
-  const t2 = el('button', 'ptab', others > 0 ? `가격 비교 · ${others + 1}곳` : '가격 비교')
+  const t2 = el('button', 'ptab', priceLabel)
   for (const [t, pane] of [[t1, sizePane], [t2, price]]) {
     t.type = 'button'
     t.setAttribute('role', 'tab')
@@ -1932,6 +1935,32 @@ function addPriceTabs(card, r, after) {
   }
   tabs.append(t1, t2)
   card.append(tabs, sizePane, price)
+}
+
+// 중고 판매글의 가격 비교 탭: 판매글 가격 + 같은 상품의 새 상품을 찾아보는 쇼핑몰 검색 링크.
+// 확장은 네트워크를 쓰지 않아서 최저가 숫자 비교는 웹 앱 '중고 상품 분석'에서 해요.
+function usedPricePane(r) {
+  const box = el('div', 'pp')
+  if (r.price && r.price.currency === 'KRW') {
+    const now = el('div', 'pnow')
+    now.append(el('span', 'pbest', won(r.price.amount)))
+    box.append(el('p', 'tiny', '이 판매글 가격'), now)
+  }
+  const links = searchLinks([r.brand, r.model].filter(Boolean).join(' ') || r.title || '', '', r.brand || '')
+  if (links.length) {
+    box.append(el('p', 'tiny', '새 상품 가격 비교 — 같은 상품을 쇼핑몰에서 찾아보기'))
+    const lw = el('div', 'plinks')
+    for (const l of links) {
+      const a = el('a', null, l.label)
+      a.href = l.url
+      a.target = '_blank'
+      a.rel = 'noopener noreferrer'
+      lw.append(a)
+    }
+    box.append(lw)
+  }
+  box.append(el('p', 'tiny ex', '판매 가격과 새 상품 가격을 비교해 보세요. 최저가 비교는 핏체크 사이트의 중고 상품 분석에서 볼 수 있어요.'))
+  return box
 }
 
 function usedCard(card, r) {
@@ -1952,23 +1981,6 @@ function usedCard(card, r) {
   photoLink.target = '_blank'
   photoLink.rel = 'noopener noreferrer'
   if (!MOBILE) card.append(photoLink) // 모바일 앱에는 웹 앱이 없어요
-  // 가격 비교: 확장은 네트워크를 쓰지 않아서 같은 상품의 새 상품을 다른 쇼핑몰에서 찾아보는 검색 링크를 열어줘요(최저가 숫자 비교는 웹 앱 '중고 상품 분석'에서 해요).
-  const priceName = [r.brand, r.model].filter(Boolean).join(' ') || r.title || ''
-  const plinks = searchLinks(priceName, '', r.brand || '')
-  if (plinks.length) {
-    const pbox = el('div', 'price')
-    pbox.append(el('p', 'tiny', '새 상품 가격 비교 — 같은 상품을 쇼핑몰에서 찾아보기'))
-    const lw = el('div', 'plinks')
-    for (const l of plinks) {
-      const a = el('a', null, l.label)
-      a.href = l.url
-      a.target = '_blank'
-      a.rel = 'noopener noreferrer'
-      lw.append(a)
-    }
-    pbox.append(lw, el('p', 'tiny ex', '판매 가격과 새 상품 가격을 비교해 보세요. 최저가 비교는 핏체크 사이트의 중고 상품 분석에서 볼 수 있어요.'))
-    card.append(pbox)
-  }
   // 판매 사이즈와 부위별 치수를 읽었으면 내 옷장으로 보낼 수 있어요(판매글 본문은 담지 않아요).
   if (buildUsedExportEnvelope(r, { url: location.href })) card.append(exportBlock(r))
   else card.append(el('p', 'tiny', '판매 사이즈나 부위별 치수를 글에서 읽지 못해 옷장으로 보낼 수 없어요. 글에 사이즈와 실측이 있는지 확인해 주세요.'))
@@ -1998,6 +2010,7 @@ function usedCard(card, r) {
     fold.append(rep.det)
   }
   card.append(fold)
+  addTabs(card, row, usedPricePane(r), '가격 비교') // 상품 페이지와 같은 '사이즈 추천 | 가격 비교' 탭
 }
 
 function renderResult(r) {
