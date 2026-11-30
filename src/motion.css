@@ -288,3 +288,19 @@ details[open] > summary::after { transform: translateY(1px) rotate(-135deg); }
 .back-btn { display: inline-flex; align-items: center; gap: 2px; margin: 0 0 10px; padding: 6px 12px 6px 6px; border: 0; border-radius: 999px; background: transparent; color: var(--ink); font: inherit; font-weight: 700; font-size: 14px; cursor: pointer; }
 .back-btn:hover { background: color-mix(in srgb, var(--ink) 7%, transparent); }
 .back-btn svg { width: 22px; height: 22px; }
+
+/* 가상 피팅: 내 반영값 vs 옷 사이즈 비교표 */
+.fv-cmp { width: 100%; border-collapse: collapse; font-size: 15px; font-variant-numeric: tabular-nums; }
+.fv-cmp th, .fv-cmp td { padding: 11px 8px; text-align: left; border-bottom: 1px solid var(--line); vertical-align: middle; white-space: nowrap; }
+.fv-cmp thead th { font-size: 12.5px; font-weight: 600; color: var(--muted); }
+.fv-cmp tbody th { font-weight: 700; color: var(--ink); }
+.fv-cmp tbody tr:last-child > * { border-bottom: 0; }
+.fv-cmp td b { font-size: 16px; font-weight: 700; color: var(--ink); }
+.fv-cmp td small { margin-left: 2px; color: var(--muted); font-size: 12px; }
+.fv-cmp td.v-tooTight, .fv-cmp td.v-tight, .fv-cmp td.v-regular, .fv-cmp td.v-relaxed, .fv-cmp td.v-oversize { font-weight: 700; }
+.fv-src { margin-left: 4px; padding: 1px 6px; border-radius: 999px; background: var(--line); color: var(--ink-2); font-style: normal; font-size: 11px; font-weight: 600; }
+.fv-src.measured { background: #e3f3ea; color: var(--ok); }
+.fv-src.photo { background: #e7eef7; color: var(--v-relaxed); }
+.fv-cmp .fv-seg { margin-right: 8px; vertical-align: middle; }
+.fv-cmp .fv-verdict { font-size: 14.5px; }
+@media (max-width: 520px) { .fv-cmp { font-size: 14px; } .fv-cmp th, .fv-cmp td { padding: 10px 5px; } .fv-cmp .fv-seg { display: none; } }

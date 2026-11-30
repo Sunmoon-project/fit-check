@@ -61,3 +61,44 @@ export function EaseGauge({ verdicts }) {
     </ul>
   )
 }
+
+const unitOf = (part) => (part === 'footLength' || part === 'footWidth' ? 'mm' : 'cm')
+const signed = (n) => `${n > 0 ? '+' : ''}${n}`
+const SOURCE = { measured: '직접', photo: '사진' }
+
+/**
+ * 내 반영값(직접 잰 값·사진 추정·공식 추정)과 고른 사이즈 실측을 나란히 놓고 부위별 여유와 판정을 보여줘요.
+ * rows: partVerdicts 결과(part·label·body·garment·ease·verdict·key·level), source: 부위별 'measured'|'photo'
+ */
+export function SizeCompareTable({ rows, size, source = {} }) {
+  const list = (rows || []).filter((r) => r && typeof r.body === 'number' && typeof r.garment === 'number')
+  if (!list.length) return null
+  return (
+    <div className="table-scroll">
+      <table className="fv-cmp">
+        <thead>
+          <tr><th>부위</th><th>내 치수</th><th>옷 {size}</th><th>차이</th><th>판정</th></tr>
+        </thead>
+        <tbody>
+          {list.map((r) => {
+            const u = unitOf(r.part)
+            const ease = Math.round((r.garment - r.body) * 10) / 10
+            const src = r.isLength ? '표준' : SOURCE[source[r.part]] || '추정'
+            return (
+              <tr key={r.part}>
+                <th scope="row">{r.label}</th>
+                <td><b>{toSection(r.part, r.body)}</b><small>{u}</small> <em className={`fv-src ${source[r.part] || ''}`}>{src}</em></td>
+                <td><b>{toSection(r.part, r.garment)}</b><small>{u}</small></td>
+                <td className={`v-${r.key}`}>{signed(toSection(r.part, ease))}<small>{u}</small></td>
+                <td>
+                  <span className="fv-seg" aria-hidden>{[0, 1, 2, 3, 4].map((i) => <i key={i} className={i === r.level ? `on l${i}` : ''} />)}</span>
+                  <span className={`fv-verdict v-${r.key}`}>{r.verdict}</span>
+                </td>
+              </tr>
+            )
+          })}
+        </tbody>
+      </table>
+    </div>
+  )
+}
