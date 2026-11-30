@@ -37,13 +37,13 @@ export function classifyShoeEase(ease) {
 // shoulder~thigh는 프로토타입(AI 옷장)의 기준을 그대로 씁니다.
 // arm, footLength(mm), 기장 항목은 일반적인 착용감을 바탕으로 정한 휴리스틱이에요.
 export const EASE_RULES = {
-  // 너비·둘레 판정(단면 기준): -1 미만 작을 수 있음 · -1~2 타이트 · 2~5 적당 · 5~8 넉넉 · 8 이상 매우 넉넉.
-  // 선호 핏 범위(FIT_BANDS: 슬림 ±1, 레귤러 +2~3, 오버핏 +5 이상)와 맞췄어요. 어깨는 너비라 그대로, 둘레 부위는 2배예요.
-  shoulder: { tight: -1, snug: 2, regular: 5, relaxed: 8 },
-  chest: { tight: -2, snug: 4, regular: 10, relaxed: 16 },
-  waist: { tight: -2, snug: 4, regular: 10, relaxed: 16 },
-  hip: { tight: -2, snug: 4, regular: 10, relaxed: 16 },
-  thigh: { tight: -2, snug: 4, regular: 10, relaxed: 16 },
+  // 너비·둘레 판정(단면 기준): -1 미만 작을 수 있음 · -1~2 타이트 · 2~4 적당(2~3) · 4~6 넉넉(4~5) · 6 이상 매우 넉넉.
+  // 선호 핏 범위(FIT_BANDS: 슬림 ±1, 레귤러 +2~3, 오버핏 +4 이상)와 맞췄어요. 어깨는 너비라 그대로, 둘레 부위는 2배예요.
+  shoulder: { tight: -1, snug: 2, regular: 4, relaxed: 6 },
+  chest: { tight: -2, snug: 4, regular: 8, relaxed: 12 },
+  waist: { tight: -2, snug: 4, regular: 8, relaxed: 12 },
+  hip: { tight: -2, snug: 4, regular: 8, relaxed: 12 },
+  thigh: { tight: -2, snug: 4, regular: 8, relaxed: 12 },
   // 휴리스틱: 소매는 손목뼈 근처(+0~2.5cm)가 보통
   arm: { tight: -3, snug: -1, regular: 2.5, relaxed: 5 },
   // 휴리스틱(mm): 신발은 SHOE_WINDOW 한 곳에서 파생해요 (아래 classifyShoeEase 참고).
@@ -164,7 +164,7 @@ export function partVerdicts(bodyValues, measuresForSize, category, calibration 
 
 // 선호 핏 허용 범위: 단면(어깨는 너비) 기준 몸보다 큰 cm. 슬림 -1~+1, 레귤러 +2~+3, 오버핏 +5 이상.
 // 가슴·허리·엉덩이·허벅지는 둘레로 비교하니 2배(슬림 -2~+2, 레귤러 +4~+6, 오버핏 +10 이상)로 써요.
-export const FIT_BANDS = { slim: [-1, 1], regular: [2, 3], relaxed: [5, Infinity] }
+export const FIT_BANDS = { slim: [-1, 1], regular: [2, 3], relaxed: [4, Infinity] }
 const BAND_SCALE = { shoulder: 1, chest: 2, waist: 2, hip: 2, thigh: 2 }
 const BAND_PARTS = new Set(Object.keys(BAND_SCALE))
 

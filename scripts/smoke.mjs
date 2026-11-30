@@ -119,13 +119,13 @@ test('estimateBody: BODY_FIELDS 전부 반환, 직접 입력 우선', () => {
   assert.ok(!measured.has('waist'))
 })
 
-test('partVerdicts: 단면 기준 판정 — -1 미만 작을 수 있음, -1~2 타이트, 2~5 적당, 5~8 넉넉, 8 이상 매우 넉넉 (둘레 부위는 2배로 계산)', () => {
+test('partVerdicts: 단면 기준 판정 — -1 미만 작을 수 있음, -1~2 타이트, 2~3 적당, 4~5 넉넉, 6 이상 매우 넉넉 (둘레 부위는 2배로 계산)', () => {
   const chest = (g) => partVerdicts({ chest: 100 }, { chest: g }, 'top')[0]
   assert.equal(chest(106).ease, 6) // 둘레 +6 = 단면 +3
-  assert.deepEqual([97, 98, 102, 104, 106, 109.8, 110, 115, 116].map((g) => chest(g).verdict), ['작을 수 있음', '타이트', '타이트', '적당', '적당', '적당', '넉넉', '넉넉', '매우 넉넉'])
+  assert.deepEqual([97, 98, 102, 104, 106, 109.8, 110, 115, 116].map((g) => chest(g).verdict), ['작을 수 있음', '타이트', '타이트', '적당', '적당', '넉넉', '넉넉', '매우 넉넉', '매우 넉넉'])
   assert.equal(chest(97).level, 0)
   const sh = (g) => partVerdicts({ shoulder: 45 }, { shoulder: g }, 'top')[0].verdict
-  assert.deepEqual([43.9, 44, 46, 47, 48, 50, 53].map(sh), ['작을 수 있음', '타이트', '타이트', '적당', '적당', '넉넉', '매우 넉넉'])
+  assert.deepEqual([43.9, 44, 46, 47, 48, 49, 50, 51, 53].map(sh), ['작을 수 있음', '타이트', '타이트', '적당', '적당', '넉넉', '넉넉', '매우 넉넉', '매우 넉넉'])
 })
 
 test('partVerdicts: 판정 라벨은 보이는 여유 cm 그대로, 보정 오프셋은 라벨을 옮기지 않음', () => {
@@ -5533,11 +5533,11 @@ test('후기 추정: 내 체형과 가장 비슷한 후기 한 건의 역산값�
   const chart = { L: { shoulder: 48, chest: 108 }, M: { shoulder: 46, chest: 100 } }
   const base = { shoulder: 45.5, chest: 97.5, topLength: 68 }
   const run = (reviews, measured = new Set(), measuresOf = (s) => chart[s]) => reviewBodyEstimate({ values: base, measured, reviews, measuresOf, rules: EASE_RULES })
-  // 정사이즈 가슴 둘레 여유 (4+10)/2=7 → L(108) 역산 101. 후기 1건만 있어도 그 값을 써요.
-  assert.equal(run([{ size: 'L', fit: 'true', similarity: 100 }]).values.chest, 101)
-  // 여러 건이면 유사도가 가장 높은 한 건: M(100)-7=93이 아니라 L(108)-7=101 (유사도 90 vs 70)
+  // 정사이즈 가슴 둘레 여유 (4+8)/2=6 → L(108) 역산 102. 후기 1건만 있어도 그 값을 써요.
+  assert.equal(run([{ size: 'L', fit: 'true', similarity: 100 }]).values.chest, 102)
+  // 여러 건이면 유사도가 가장 높은 한 건: M(100)-6=94이 아니라 L(108)-6=102 (유사도 90 vs 70)
   const r = run([{ size: 'M', fit: 'true', similarity: 70 }, { size: 'L', fit: 'true', similarity: 90 }])
-  assert.equal(r.values.chest, 101)
+  assert.equal(r.values.chest, 102)
   assert.equal(r.reviewParts.chest.n, 2)
   assert.equal(r.reviewParts.chest.similarity, 90)
   assert.equal(r.values.topLength, 68, '기장은 건드리지 않아요')
@@ -5545,7 +5545,7 @@ test('후기 추정: 내 체형과 가장 비슷한 후기 한 건의 역산값�
   assert.equal(measured.values.chest, 97.5, '직접 잰 가슴은 그대로')
   assert.ok(!measured.reviewParts.chest)
   // '작아요'는 더 큰 몸으로 역산해요
-  assert.ok(run([{ size: 'L', fit: 'small', similarity: 100 }]).values.chest > 101)
+  assert.ok(run([{ size: 'L', fit: 'small', similarity: 100 }]).values.chest > 102)
   // 어깨는 후기로 옮기지 않아요 (래글런·드롭숄더는 어깨 실측이 몸 어깨와 달라서)
   const raglan = run([{ size: 'L', fit: 'true', similarity: 100 }], new Set(), () => ({ shoulder: 38, chest: 108 }))
   assert.equal(raglan.values.shoulder, 45.5)
@@ -5736,7 +5736,7 @@ test('중고 분석 판정 규칙: 핵심 부위가 없으면 판정하지 않�
 
 await atest('중고 분석 우선순위 1: 판매글 실측이 있으면 사이즈표 DB가 있어도 실측을 쓴다 (후기 없음 카드)', async () => {
   const db = await dbWith(rec({ brand: '나이키', model: 'Nike Club Fleece Hoodie 후드 티셔츠', sizeChart: { ...CHART, measures: { S: { chest: 80 }, M: { chest: 82 } } } }))
-  const listing = { title: U_TITLE, text: `${U_TITLE}\n품번 BV2654-010\n가슴단면 55 총장 70 어깨 47 소매 60` }
+  const listing = { title: U_TITLE, text: `${U_TITLE}\n품번 BV2654-010\n가슴단면 51 총장 70 어깨 47 소매 60` }
   const matches = await findChartMatches(db, usedSearchQuery(listing))
   assert.ok(matches[0].score >= 90, '품번이 같아 DB 후보도 있음')
   const r = analyzeUsedListing(listing, usedProfile, { chartMatches: matches })
@@ -5749,8 +5749,8 @@ await atest('중고 분석 우선순위 1: 판매글 실측이 있으면 사이�
   assert.equal(r.confidence, 'medium')
   assert.equal(r.noReviewNote, USED_NO_REVIEW_NOTE)
   assert.equal(r.priority.find((x) => x.id === 'chart-db').state, 'skipped')
-  assert.ok(r.details.some((l) => l.startsWith('판매글에서 읽은 실측: 가슴 55 · ')), '단면 그대로(환산 표시 없음)')
-  assert.ok(r.details.some((l) => l.startsWith('가슴: 옷 55cm − 내 ')), '단면으로 보여줘요')
+  assert.ok(r.details.some((l) => l.startsWith('판매글에서 읽은 실측: 가슴 51 · ')), '단면 그대로(환산 표시 없음)')
+  assert.ok(r.details.some((l) => l.startsWith('가슴: 옷 51cm − 내 ')), '단면으로 보여줘요')
   assert.ok(r.reasons.includes(USED_NO_REVIEW_NOTE))
   // 작은 실측이면 '작음', 큰 실측이면 '큼'
   assert.equal(analyzeUsedListing({ title: '티셔츠', text: '티셔츠 가슴단면 44 어깨 40' }, usedProfile).verdictLabel, '작음')
@@ -5804,7 +5804,7 @@ test('중고 분석 우선순위 3: 실측도 DB도 없으면 사이즈 표기 �
 
 const BUNJANG_HTML = `<html><head><meta property="og:title" content="[L] 나이키 후드 티셔츠 ">
 <meta property="og:description" content="새상품 직거래 가능"><meta property="og:image" content="https://img.example.com/a.jpg"></head>
-<body><div class="product-description"><p>가슴단면 55</p><p>총장 70 어깨 47 소매 60</p></div><div class="comments">댓글 영역</div>
+<body><div class="product-description"><p>가슴단면 51</p><p>총장 70 어깨 47 소매 60</p></div><div class="comments">댓글 영역</div>
 <img src="https://img.example.com/b.jpg"><img src="data:image/png;base64,AAA"><img src="http://insecure.example/c.jpg"></body></html>`
 const FRUITS_HTML = `<html><head><script type="application/ld+json">{"@type":"Product","name":"Stussy 스투시 후드 M","description":"M 사이즈\\n가슴 단면 56 총장 71","image":["https://cdn.example.com/f1.jpg"],"offers":{"price":"85000","priceCurrency":"KRW"}}</script></head><body><h1>Stussy 후드</h1></body></html>`
 
@@ -5818,7 +5818,7 @@ test('중고 판매글 읽기: 번개장터·후르츠패밀리 주소를 알아
   const b = readListing(fakeDocument(BUNJANG_HTML))
   assert.equal(b.title, '[L] 나이키 후드 티셔츠')
   assert.equal(b.description, '새상품 직거래 가능')
-  assert.ok(b.bodyText.includes('가슴단면 55') && b.bodyText.includes('총장 70'))
+  assert.ok(b.bodyText.includes('가슴단면 51') && b.bodyText.includes('총장 70'))
   assert.ok(!b.bodyText.includes('댓글'))
   assert.deepEqual(b.photos, ['https://img.example.com/a.jpg', 'https://img.example.com/b.jpg'], 'https 사진만, data:·http는 버림')
   const f = readListing(fakeDocument(FRUITS_HTML))
@@ -5860,7 +5860,7 @@ await atest('중고 판매글 content.js(가짜 DOM, vm): 번개장터·후르�
   assert.ok(b.texts.includes('맞음'), '판정 글자')
   assert.ok(b.texts.some((t) => t.includes('후기 없이 계산했어요')))
   assert.ok(b.texts.some((t) => t.startsWith('근거: 판매글 실측')))
-  assert.ok(b.texts.includes('판매글에서 읽은 실측') && b.texts.some((t) => t.startsWith('가슴 55') && !t.includes('둘레')))
+  assert.ok(b.texts.includes('판매글에서 읽은 실측') && b.texts.some((t) => t.startsWith('가슴 51') && !t.includes('둘레')))
   assert.ok(b.texts.includes('문제가 있나요? 진단 리포트'))
   assert.ok(!b.texts.some((t) => t.includes('리뷰 불러오는 중')), '중고 판매글은 후기 불러오기를 하지 않아요')
   assert.ok(!b.texts.some((t) => t.includes('리뷰 원문')))
@@ -5882,7 +5882,7 @@ await atest('중고 판매글 content.js(가짜 DOM, vm): 이 브라우저의 �
 })
 
 await atest('중고 판매글 웹: 중고 상품 분석 화면이 후기 없는 결과와 우선순위 근거를 보여주고, 꺼진 기능(사진 찾기)과 개발용 안내는 숨기며 App에 연결돼 있다', async () => {
-  const result = analyzeUsedListing({ title: U_TITLE, text: `${U_TITLE}\n가슴단면 55 총장 70 어깨 47` }, usedProfile)
+  const result = analyzeUsedListing({ title: U_TITLE, text: `${U_TITLE}\n가슴단면 51 총장 70 어깨 47` }, usedProfile)
   const html = render(WEB.UsedListing, { profile: usedProfile, db: null, imageSearcher: createImageSearcher(null), onBack: noop, initialResult: result })
   const text = textOf(html)
   assert.ok(text.includes('중고 상품 분석') && text.includes('중고 판매글'))
@@ -6434,8 +6434,8 @@ test('평균 체형: 키·몸무게가 크면 둘레가 커지고, 추정값은 
 })
 
 test('선호 핏: 같은 후기·사이즈표라도 슬림 S, 레귤러 M, 오버핏 L로 추천이 달라진다', () => {
-  // 175/70 남성(어깨 44.5, 가슴 96): S는 단면 ±1(슬림), M은 +2~3(레귤러), L은 +5 이상(오버핏)
-  const chart = { category: 'top', headers: ['사이즈', '어깨', '가슴', '총장'], rows: [['S', '45', '97', '68'], ['M', '47', '101', '70'], ['L', '50', '107', '72'], ['XL', '52', '112', '78']], measures: { S: { shoulder: 45, chest: 97, topLength: 68 }, M: { shoulder: 47, chest: 101, topLength: 70 }, L: { shoulder: 50, chest: 107, topLength: 72 }, XL: { shoulder: 52, chest: 112, topLength: 78 } } }
+  // 175/70 남성(어깨 44.5, 가슴 96): S는 단면 ±1(슬림), M은 +2~3(레귤러), L은 +4~5(오버핏, 6 이상이면 매우 넉넉이라 올리지 않아요)
+  const chart = { category: 'top', headers: ['사이즈', '어깨', '가슴', '총장'], rows: [['S', '45', '97', '68'], ['M', '47', '101', '70'], ['L', '49', '106', '72'], ['XL', '52', '112', '78']], measures: { S: { shoulder: 45, chest: 97, topLength: 68 }, M: { shoulder: 47, chest: 101, topLength: 70 }, L: { shoulder: 49, chest: 106, topLength: 72 }, XL: { shoulder: 52, chest: 112, topLength: 78 } } }
   const rv = (i) => ({ id: i, nick: 'a', text: `키 175 몸무게 70 M 샀어요 ${i}`, height: 175, weight: 70, size: 'M', fit: 'true', gender: 'male' })
   const pick = (pf, reviews) => generateFitComment({ gender: 'male', height: 175, weight: 70, preferredFit: pf, measurements: {}, usual: {} }, { name: '옥스포드 셔츠', category: 'top', sizeChart: chart, reviews, optionLabels: [] }, {}, null)
   for (const reviews of [[rv(1), rv(2), rv(3)], []]) {
@@ -6692,7 +6692,8 @@ test('후기와 사이즈표 섞기: 사이즈표만 보면 L·XL이어도, 아�
   assert.equal(g('regular', []).recommendedSize, 'L')
   assert.equal(g('regular', [rv]).recommendedSize, 'M')
   assert.equal(g('relaxed', []).recommendedSize, 'XL')
-  assert.equal(g('relaxed', [rv]).recommendedSize, 'L')
+  // 후기 추정(M 정사이즈 → 가슴 92)으로 보면 L은 이미 '매우 넉넉'이라 오버핏이어도 올리지 않아요
+  assert.equal(g('relaxed', [rv]).recommendedSize, 'M')
 })
 
 test('단면 표시: 가슴·허리·엉덩이·허벅지·소매통·밑단·무릎은 둘레의 절반으로 보여주고, 입력한 단면은 둘레로 되돌린다', async () => {
