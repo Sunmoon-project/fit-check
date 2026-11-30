@@ -50,14 +50,8 @@ export default function App() {
   const active = step === 'onboarding' ? 'home' : view
   const mainView = active === 'home'
 
-  // 뒤로 가기: 지금 화면 바로 앞 단계로. 첫 소개 화면에서는 없어요.
-  const back = !profile && intro ? null
-    : active !== 'home' ? () => go('home')
-    : step === 'result' ? () => setProduct(null)
-    : step === 'product' ? () => setEditing(true)
-    : editing && profile ? () => setEditing(false)
-    : !intro ? () => setIntro(true)
-    : null
+  // 뒤로 가기: 각 탭의 첫 화면(내 정보·상품 링크·옷장 등)에는 없고, 더 들어간 결과 화면에서만 보여요.
+  const back = active === 'home' && step === 'result' ? () => setProduct(null) : null
 
   function go(v) {
     setView(v)
