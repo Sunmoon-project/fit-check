@@ -3100,13 +3100,19 @@ test('가짜 HTML: 머리글 동의어 변형이 같은 부위로 읽히고 단�
   }
 })
 
-test('가짜 HTML: 화장(목 중심~소매 끝)은 어깨 절반을 빼 팔길이로 바꾸고, 어깨가 없으면 팔길이로 쓰지 않는다', () => {
+test('가짜 HTML: 화장(목 중심~소매 끝)은 어깨 절반을 빼 팔길이로 바꾸고, 어깨가 없으면 가슴 단면×0.9로 어림하며, 둘 다 없으면 쓰지 않는다', () => {
   const withShoulder = sysPage('셔츠', ['사이즈', '어깨', '화장'], [['M', 46, 84], ['L', 48, 86]])
   assert.equal(withShoulder.sizeChart.measures.M.arm, 61)
   assert.equal(withShoulder.sizeChart.measures.L.arm, 62)
   const noShoulder = sysPage('셔츠', ['사이즈', '가슴단면', '화장'], [['M', 55, 84], ['L', 57, 86]])
-  assert.equal(noShoulder.sizeChart.measures.M.arm, undefined)
+  assert.equal(noShoulder.sizeChart.measures.M.arm, 59.3, '어깨 ≈ 55×0.9=49.5 → 84−24.75')
   assert.equal(noShoulder.sizeChart.measures.M.chest, 110)
+  // 무신사 점퍼 표: 어깨너비 열이 '-', 소매길이 89(80 넘음) → 화장으로 보고 변환
+  const jumper = sysPage('경량 패딩', ['사이즈', '총장', '어깨너비', '가슴단면', '소매길이', '밑단단면'], [['M', 66.5, '-', 58.5, 89, 57.5], ['L', 68.5, '-', 61, 91, 60]])
+  assert.ok(jumper.sizeChart.measures.M.arm > 55 && jumper.sizeChart.measures.M.arm < 70, `소매 ${jumper.sizeChart.measures.M.arm}`)
+  assert.ok(jumper.sizeChart.measures.L.arm > jumper.sizeChart.measures.M.arm)
+  const neither = sysPage('셔츠', ['사이즈', '총장', '화장'], [['M', 70, 84], ['L', 72, 86]])
+  assert.equal(neither.sizeChart.measures.M.arm, undefined)
 })
 
 test('가짜 HTML: 하의 허리단면·허벅지단면·밑위·밑단·총장 + 인치 28~34는 둘레로 바꾸고 밑위·밑단을 따로 읽는다', () => {

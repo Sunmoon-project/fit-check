@@ -315,7 +315,6 @@ details[open] > summary::after { transform: translateY(1px) rotate(-135deg); }
 .pc-saved { cursor: pointer; transition: box-shadow .2s, border-color .2s; }
 .pc-saved:hover, .pc-saved:focus-visible { box-shadow: 0 4px 16px rgba(0,0,0,.08); }
 
-.wd-best.on { color: #b07a00; font-weight: 700; }
 .best-fit { border-left: 4px solid #e0a800; }
 .best-pick { margin: 4px 0; font-size: 18px; }
 .best-pick b { font-size: 24px; }
@@ -324,3 +323,14 @@ details[open] > summary::after { transform: translateY(1px) rotate(-135deg); }
 .wd-filter { margin: 10px 0; }
 .wd-own { display: inline-block; margin-right: 6px; padding: 1px 7px; border-radius: 999px; background: var(--line); color: var(--ink-2); font-size: 11.5px; font-weight: 700; vertical-align: middle; }
 .wd-own.on { background: #e3f3ea; color: var(--ok); }
+
+/* 옷장 카드: 줄바꿈 없는 짧은 버튼, 오른쪽 위 별(잘 맞는 옷) */
+.wd-item { position: relative; }
+.wd-actions { flex-wrap: wrap; gap: 4px 14px; }
+.wd-actions .btn.text, .wd-actions .source-link { white-space: nowrap; }
+.wd-actions .btn.text:not(:disabled):hover { text-decoration: none; color: var(--ink); }
+.wd-item .wd-name { padding-right: 34px; }
+.wd-star { position: absolute; top: 8px; right: 10px; width: 34px; height: 34px; border: 0; border-radius: 50%; background: transparent; color: #b9b3a0; font-size: 24px; line-height: 1; cursor: pointer; transition: color .2s, transform .2s, background .2s; }
+.wd-star:hover { background: color-mix(in srgb, #e0a800 14%, transparent); color: #e0a800; }
+.wd-star.on { color: #e0a800; }
+.wd-star:active { transform: scale(.88); }

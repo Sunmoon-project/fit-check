@@ -200,6 +200,9 @@ export default function Wardrobe({ items, profile = null, onToggleBest, onToggle
                     <Thumb item={w} />
                     {w.imageKind && <span className="wd-kind">{w.imageKind === 'ai' ? 'AI' : '미리보기'}</span>}
                   </button>
+                  {onToggleBest && w.owned && w.product.category !== 'shoes' && w.measures && (
+                    <button type="button" className={`wd-star ${w.best ? 'on' : ''}`} aria-pressed={!!w.best} aria-label={w.best ? '잘 맞는 옷 표시 해제' : '잘 맞는 옷으로 표시'} title={w.best ? '내게 잘 맞는 옷' : '잘 맞는 옷으로 표시'} onClick={() => onToggleBest(w.id)}>{w.best ? '★' : '☆'}</button>
+                  )}
                   <div className="wd-info">
                     <strong className="wd-name"><span className={`wd-own ${w.owned ? 'on' : ''}`}>{w.owned ? '보유' : '미보유'}</span>{w.product.name}</strong>
                     <span className="muted small">{w.product.mall} · {CATEGORY_LABEL[w.product.category]} · {w.size || '-'}</span>
@@ -212,10 +215,7 @@ export default function Wardrobe({ items, profile = null, onToggleBest, onToggle
                         <a className="small source-link" href={w.product.url} target="_blank" rel="noopener noreferrer">상품 보기</a>
                       )}
                       {onToggleOwned && (
-                        <button type="button" className="btn text" onClick={() => onToggleOwned(w.id)}>{w.owned ? '안 가진 옷으로 바꾸기' : '가지고 있는 옷으로 표시'}</button>
-                      )}
-                      {onToggleBest && w.owned && w.product.category !== 'shoes' && w.measures && (
-                        <button type="button" className={`btn text wd-best ${w.best ? 'on' : ''}`} aria-pressed={!!w.best} onClick={() => onToggleBest(w.id)}>{w.best ? '★ 내게 잘 맞는 옷' : '☆ 잘 맞는 옷으로 표시'}</button>
+                        <button type="button" className="btn text" onClick={() => onToggleOwned(w.id)}>{w.owned ? '보유 해제' : '보유로 표시'}</button>
                       )}
                       <button type="button" className="btn text danger" onClick={() => remove(w.id)}>삭제</button>
                     </div>

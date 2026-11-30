@@ -507,7 +507,9 @@ export function analyzeSizeCharts(rowsListIn, category, optionLabels = []) {
     // 화장 → 팔길이: 어깨너비의 절반을 빼요 (어깨가 없으면 화장 값은 비교에 쓰지 않아요).
     // '소매 길이'라고 적혀 있어도 80cm를 넘으면 사람 팔 길이가 아니라 목 뒤 중심부터 잰 화장(예: 91)이라 같은 방식으로 바꿔요.
     if (m.arm != null && (mapping.some((x) => x?.key === 'arm' && x.fromNeck) || m.arm > 80)) {
-      if (m.shoulder != null) m.arm = Math.round((m.arm - m.shoulder / 2) * 10) / 10
+      // 어깨너비 칸이 비어 있으면(무신사 점퍼 표 등) 가슴 단면의 약 90%(옷 어깨너비 ≈ 가슴 단면×0.9)로 어림해서 빼요. 가슴도 없으면 쓰지 않아요.
+      const sh = m.shoulder != null ? m.shoulder : m.chest != null ? (m.chest / 2) * 0.9 : null
+      if (sh != null) m.arm = Math.round((m.arm - sh / 2) * 10) / 10
       else delete m.arm
     }
     if (Object.keys(m).length) measures[label] = m
