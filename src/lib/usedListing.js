@@ -36,7 +36,8 @@ const ALPHA = 'XXXS|XXS|XS|S|M|L|XL|XXL|XXXL|[2-5]XL|FREE|F'
 const PARTS = [
   // 화장(어깨+소매): 목 뒤 중심에서 소매 끝까지. 어깨너비를 알면 소매길이(화장 − 어깨/2)로 바꿔 써요.
   { key: 'yuki', re: '어깨\\s?\\+\\s?소매|화장', range: [55, 100] },
-  { key: 'shoulder', re: '어깨(?:\\s?(?:너비|넓이))?', range: [30, 65] },
+  // 어깨: 오버사이즈·드롭숄더는 65cm를 넘는 경우가 흔해서 80cm까지 읽어요.
+  { key: 'shoulder', re: '어깨(?:\\s?(?:너비|넓이))?', range: [30, 80] },
   { key: 'chest', re: '가슴(?:\\s?(?:둘레|단면))?|품(?:\\s?(?:둘레|단면))?', sec: [35, 75], circ: [70, 150] },
   { key: 'length', re: '총\\s?장|총\\s?기장|전체\\s?길이|기장|길이', range: [35, 150] },
   { key: 'arm', re: '소매(?:\\s?(?:길이|장))?|팔\\s?길이', range: [40, 80] },
@@ -80,7 +81,7 @@ function parseMeasures(text, category, globalHint, stats) {
   const spans = []
   for (const m of text.matchAll(re)) {
     spans.push([m.index, m.index + m[0].length])
-    const part = PART_TEST.find((p) => p.test.test(m[1].replace(/\s+/g, ' ').replace(/(단면|둘레)$/, '').trim()) || p.test.test(m[1].replace(/\s+/g, ' ').trim()))
+    let part = PART_TEST.find((p) => p.test.test(m[1].replace(/\s+/g, ' ').replace(/(단면|둘레)$/, '').trim()) || p.test.test(m[1].replace(/\s+/g, ' ').trim()))
     if (!part) continue
     const wordHint = /단면$/.test(m[1]) ? 'section' : /둘레$/.test(m[1]) ? 'circ' : null
     const hint = wordHint || (m[2] === '단면' ? 'section' : m[2] === '둘레' ? 'circ' : m[5] === '단면' ? 'section' : m[5] === '둘레' ? 'circ' : null)
@@ -91,6 +92,8 @@ function parseMeasures(text, category, globalHint, stats) {
       continue
     }
     if (/인치|inch/.test(unit)) v = Math.round(v * 2.54 * 10) / 10
+    // '소매 길이'에 80cm를 넘는 값이 적혀 있으면 어깨선부터 잰 소매가 아니라 목 뒤 중심부터 잰 화장으로 봐요(어깨너비를 알면 소매길이로 바꿔요).
+    if (part.key === 'arm' && v > 80 && v <= 110) part = PARTS.find((x) => x.key === 'yuki')
     const r = resolveValue(part, v, /인치|inch/.test(unit) ? 'circ' : hint, globalHint)
     if (r.drop) {
       stats.dropped += 1

@@ -28,7 +28,7 @@ import { parseProductHtml } from '../server/productParser.js'
 import { setRectProvider, readOptionLabels, parsePage, isProductPage, splitSentences, extractCardView, parseGender } from '../src/lib/pageParser.js'
 import { analyzePage, manualChartRows } from '../src/lib/extAnalyze.js'
 import { collectDiagnostics, diagnosticLines, formatReport, REPORT_MAX } from '../src/lib/diagnose.js'
-import { buildExportEnvelope, parseEnvelopeData, parseImportText, sanitizeItem, addImportedItem, LIMITS as IMPORT_LIMITS } from '../src/lib/wardrobeImport.js'
+import { buildExportEnvelope, buildUsedExportEnvelope, parseEnvelopeData, parseImportText, sanitizeItem, addImportedItem, LIMITS as IMPORT_LIMITS } from '../src/lib/wardrobeImport.js'
 import {
   SYNC_QUEUE_KEY, WEB_APP_ORIGINS, BRIDGE_MATCHES, QUEUE_MAX, QUEUE_TTL_MS, isAllowedPage, postTargetOrigin, isTrustedMessage, enqueue, pruneQueue, removeAcked,
   makeDeliverMessage, makeAckMessage, makeReadyMessage, parseDeliverMessage, parseAckMessage, isReadyMessage, applyDelivery, newQueueId, syncNotice,
@@ -69,7 +69,7 @@ import { representativeMeasure, sizeSystemHint, SIZE_SYSTEM_FLAG } from '../src/
 import { createSizeChartDb, SIZE_CHART_DB_KEY, SIZE_CHART_DB_VERSION, normalizeText, normalizeCode, brandKeyOfName, modelSimilarity, modelTokens, chartRecordFromProduct, toEntry } from '../src/lib/sizeChartDb.js'
 
 import { USED_SITES, USED_SITES_NOTE, usedSiteOf, parseListingText, readListing, listingText, isUsedListingPage } from '../src/lib/usedListing.js'
-import { analyzeUsedListing, findChartMatches, usedSearchQuery, usedVerdictFrom, USED_DB_MIN_SCORE, USED_NO_REVIEW_NOTE } from '../src/lib/usedAnalyze.js'
+import { analyzeUsedListing, findChartMatches, usedSearchQuery, usedVerdictFrom, usedWardrobeItem, USED_DB_MIN_SCORE, USED_NO_REVIEW_NOTE } from '../src/lib/usedAnalyze.js'
 import { createImageSearcher, IMAGE_SEARCH_DISABLED_TEXT } from '../src/lib/imageSearch.js'
 import { createLabelReader, LABEL_OCR_DISABLED_TEXT } from '../src/lib/labelOcr.js'
 import {
@@ -5581,6 +5581,45 @@ test('단계형 추천: 키·몸무게만이면 비슷한 체형 후기 2건을 
 const usedProfile = buildProfile({ gender: 'male', height: '175', weight: '70', preferredFit: 'regular' }).profile
 const U_TITLE = '[M] 나이키 Club Fleece Hoodie 후드 티셔츠'
 
+test('중고 판매글 파서: 오버사이즈 어깨(68)와 어깨선 기준이 아닌 소매 길이(89=화장)도 읽는다', () => {
+  const r = parseListingText('Maison Margiela 소매 배색 포인트 니트\n총장(상의)\n56 cm\n어깨 너비\n68 cm\n가슴 단면\n64 cm\n소매 길이\n89 cm', { title: 'Maison Margiela 소매 배색 포인트 니트' })
+  assert.equal(r.counts.droppedCount, 0)
+  assert.ok(r.counts.measureCount === 4, JSON.stringify(r.counts))
+})
+
+test('옷장 상품 보기 주소: 후기 전체보기에서 보내도 상품 메인 주소로 저장된다', () => {
+  const env = (url) => sanitizeItem({ product: { name: '니트', mall: 'musinsa.com', category: 'top', url }, size: 'M', measures: { chest: 100 }, verdicts: [] })
+  assert.equal(env('https://www.musinsa.com/review/goods/1234567?sort=new').product.url, 'https://www.musinsa.com/products/1234567')
+  assert.equal(env('https://www.musinsa.com/products/1234567').product.url, 'https://www.musinsa.com/products/1234567')
+})
+
+test('중고 가격 비교: 새 상품 최저가와 견준 문장', () => {
+  assert.match(usedVsNewText(60000, 100000), /약 40% 저렴/)
+  assert.match(usedVsNewText(120000, 100000), /비싸요/)
+  assert.equal(usedVsNewText(0, 100000), '')
+})
+
+test('중고 분석 → 옷장 항목: 판매 사이즈·실측·판정이 담기고, 주소가 없으면 겹치지 않는 가짜 주소, 판정 없거나 신발이면 담지 않는다', () => {
+  const prof = { gender: 'male', height: 175, weight: 70, preferredFit: 'regular', shape: {} }
+  const r = analyzeUsedListing({ title: '[L] 나이키 후드티', text: '[L] 나이키 후드티\n가슴단면 55 총장 70 어깨 47 소매 60', photos: ['https://img.example/a.jpg'] }, prof)
+  const a = usedWardrobeItem(r, { profile: prof, now: 1 })
+  const b = usedWardrobeItem(r, { profile: prof, now: 2 })
+  assert.equal(a.size, 'L')
+  assert.equal(a.product.category, 'top')
+  assert.equal(a.measures.chest, 110)
+  assert.ok(a.verdicts.length >= 3 && a.verdicts.every((v) => v.key && v.label && v.verdict))
+  assert.ok(a.product.url.startsWith('used:') && a.product.url !== b.product.url)
+  assert.equal(a.product.image, 'https://img.example/a.jpg')
+  assert.equal(usedWardrobeItem(r, { url: 'https://m.bunjang.co.kr/products/1' }).product.url, 'https://m.bunjang.co.kr/products/1')
+  assert.ok(usedWardrobeItem(r, { url: 'javascript:alert(1)' }).product.url.startsWith('used:'))
+  assert.equal(usedWardrobeItem(analyzeUsedListing({ title: '그냥 옷', text: '그냥 옷' }, prof)), null)
+  assert.equal(JSON.stringify(a).includes('나이키 후드티\n'), false) // 판매글 본문은 저장하지 않아요
+  const env = buildUsedExportEnvelope(r, { url: 'https://m.bunjang.co.kr/products/1' })
+  assert.equal(env.item.size, 'L')
+  assert.equal(env.item.product.url, 'https://m.bunjang.co.kr/products/1')
+  assert.equal(parseImportText(JSON.stringify(env)).ok, true) // 웹 옷장 가져오기를 통과해요
+})
+
 test('중고 판매글 파서: 사이즈 표기(알파벳·숫자·FREE·신발 mm·허리 인치)와 브랜드·모델·품번을 읽는다', () => {
   const a = parseListingText('사이즈: L\n품번: BV2654-010', { title: '나이키 Club Fleece 후드 L' })
   assert.deepEqual(a.sizes.map((x) => x.label), ['L'])
@@ -6406,7 +6445,7 @@ test('상품 대표 사진: og:image(https)만 읽고 결과에 상품명과 함
 })
 
 // ---- 가격 비교 (가짜 화면 글·가짜 저장소, 실제 쇼핑몰 화면 구조(2026-11-10)를 줄여 옮김) ----
-import { extractPrices, priceEntryOf, comparePrices, rankPrices, isSameItem, searchLinks, searchQueryOf, createPriceStore } from '../src/lib/priceInfo.js'
+import { extractPrices, priceEntryOf, comparePrices, rankPrices, isSameItem, searchLinks, searchQueryOf, createPriceStore, usedVsNewText } from '../src/lib/priceInfo.js'
 
 test('가격 읽기: 쇼핑몰별 정가·판매가·첫 구매가를 읽고 적립금·결제 혜택은 빼고 최대 할인가를 고른다', () => {
   const ms = extractPrices({ name: '모두의 캐시미어 발마칸 코트_2 COLOR', lines: ['모두의 캐시미어 발마칸 코트_2 COLOR', '후기 166개', '198,800원', '35%', '129,000원', '첫 구매 20% 쿠폰 받으러 가기', '2,500원', '최대 적립', '장바구니', '99,000원'] })

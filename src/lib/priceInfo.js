@@ -199,3 +199,12 @@ export function createPriceStore(adapter) {
     clear: () => adapter.remove(PRICE_STORE_KEY),
   }
 }
+
+// 중고 판매가를 새 상품 최저가와 견줘요. 검색 결과에 색상·옵션이 다른 상품이 섞일 수 있어 참고용이에요.
+export function usedVsNewText(used, lowest) {
+  if (!(used > 0) || !(lowest > 0)) return ''
+  const pct = Math.round((1 - used / lowest) * 100)
+  if (pct > 0) return `중고 ${won(used)}은 새 상품 최저가 ${won(lowest)}보다 약 ${pct}% 저렴해요.`
+  if (pct < 0) return `중고 ${won(used)}이 새 상품 최저가 ${won(lowest)}보다 비싸요. 새 상품도 살펴보세요.`
+  return `중고 ${won(used)}은 새 상품 최저가와 같아요.`
+}

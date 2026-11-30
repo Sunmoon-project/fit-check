@@ -2,7 +2,7 @@
 // 페이지 데이터는 이 브라우저 안에서만 읽고, 어디로도 보내지 않아요. 네트워크 호출이 없습니다.
 import { isProductPage, REVIEW_SELECTOR, readReviewTotal, readReviewCardEls, setRectProvider, parsePage } from '../src/lib/pageParser.js'
 import { analyzePage, manualChartRows } from '../src/lib/extAnalyze.js'
-import { buildExportEnvelope } from '../src/lib/wardrobeImport.js'
+import { buildExportEnvelope, buildUsedExportEnvelope } from '../src/lib/wardrobeImport.js'
 import { filterWorn } from '../src/lib/wornPhoto.js'
 import { SYNC_QUEUE_KEY, WEB_APP_OPEN_URL, enqueue } from '../src/lib/wardrobeSync.js'
 import { collectDiagnostics, formatReport } from '../src/lib/diagnose.js'
@@ -1152,7 +1152,7 @@ function exportBlock(r) {
   msg.setAttribute('role', 'status')
   const extra = el('div', 'btns')
   btn.addEventListener('click', async () => {
-    const env = buildExportEnvelope(r)
+    const env = buildExportEnvelope(r) || buildUsedExportEnvelope(r, { url: location.href }) // 상품 분석 결과 또는 중고 분석 결과
     if (!env) {
       msg.textContent = '보낼 수 있는 내용을 만들지 못했어요.'
       return
@@ -1941,6 +1941,8 @@ function usedCard(card, r) {
   photoLink.target = '_blank'
   photoLink.rel = 'noopener noreferrer'
   if (!MOBILE) card.append(photoLink) // 모바일 앱에는 웹 앱이 없어요
+  // 판매 사이즈와 부위별 치수를 읽었으면 내 옷장으로 보낼 수 있어요(판매글 본문은 담지 않아요).
+  if (buildUsedExportEnvelope(r, { url: location.href })) card.append(exportBlock(r))
   const fold = el('div', 'fold')
   const why = section('추천 이유', true)
   const ul = el('ul', 'why')
