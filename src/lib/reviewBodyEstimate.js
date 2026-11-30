@@ -2,10 +2,10 @@
 // 후기 한 건의 역산값 = 그 사람이 산 사이즈의 옷 실측 − 핏 평가에 맞는 여유분.
 //   정사이즈 → 적당 구간 가운데, 작아요 → 타이트 쪽, 커요 → 넉넉 쪽 여유분을 뺍니다.
 // 내 체형과 가장 비슷한 후기 한 건의 역산값을 그대로 추정 치수로 써요(평균·공식값과 섞지 않아요).
-// 직접 잰 부위, 기장, 신발은 건드리지 않아요. 후기는 각자 취향으로 평가하니 휴리스틱이에요.
+// 직접 잰 부위와 신발은 건드리지 않아요. 후기는 각자 취향으로 평가하니 휴리스틱이에요.
 
-// 어깨는 빼요: 래글런·드롭숄더처럼 옷마다 어깨 재는 위치가 달라서, 후기로 역산하면 몸 어깨가 크게 틀려요(예: 180·80kg 남성이 40cm).
-export const REVIEW_EST_PARTS = ['chest', 'waist', 'hip', 'thigh']
+// 후기로 역산하는 부위: 폭·둘레와 소매·기장 모두. (옷마다 어깨·기장 재는 위치가 다를 수 있지만, 가장 비슷한 후기 한 건의 값을 그대로 써요.)
+export const REVIEW_EST_PARTS = ['shoulder', 'chest', 'waist', 'hip', 'thigh', 'arm', 'topLength', 'outerLength', 'inseam', 'dressLength']
 
 const isNum = (v) => typeof v === 'number' && Number.isFinite(v)
 const half = (v) => Math.round(v * 2) / 2

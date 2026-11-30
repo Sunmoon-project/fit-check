@@ -5529,7 +5529,7 @@ test('지역·근거 표시: 웹 결과 화면(서버 렌더)에 브랜드 지�
 
 import { reviewBodyEstimate } from '../src/lib/reviewBodyEstimate.js'
 
-test('후기 추정: 내 체형과 가장 비슷한 후기 한 건의 역산값을 그대로 쓰고, 직접 잰 부위·기장·어깨는 건드리지 않는다 (가짜 데이터)', () => {
+test('후기 추정: 내 체형과 가장 비슷한 후기 한 건의 역산값을 그대로 쓰고, 직접 잰 부위는 건드리지 않고, 어깨·기장도 후기로 역산한다 (가짜 데이터)', () => {
   const chart = { L: { shoulder: 48, chest: 108 }, M: { shoulder: 46, chest: 100 } }
   const base = { shoulder: 45.5, chest: 97.5, topLength: 68 }
   const run = (reviews, measured = new Set(), measuresOf = (s) => chart[s]) => reviewBodyEstimate({ values: base, measured, reviews, measuresOf, rules: EASE_RULES })
@@ -5540,16 +5540,16 @@ test('후기 추정: 내 체형과 가장 비슷한 후기 한 건의 역산값�
   assert.equal(r.values.chest, 102)
   assert.equal(r.reviewParts.chest.n, 2)
   assert.equal(r.reviewParts.chest.similarity, 90)
-  assert.equal(r.values.topLength, 68, '기장은 건드리지 않아요')
   const measured = run([{ size: 'L', fit: 'true', similarity: 100 }], new Set(['chest']))
   assert.equal(measured.values.chest, 97.5, '직접 잰 가슴은 그대로')
   assert.ok(!measured.reviewParts.chest)
   // '작아요'는 더 큰 몸으로 역산해요
   assert.ok(run([{ size: 'L', fit: 'small', similarity: 100 }]).values.chest > 102)
-  // 어깨는 후기로 옮기지 않아요 (래글런·드롭숄더는 어깨 실측이 몸 어깨와 달라서)
-  const raglan = run([{ size: 'L', fit: 'true', similarity: 100 }], new Set(), () => ({ shoulder: 38, chest: 108 }))
-  assert.equal(raglan.values.shoulder, 45.5)
-  assert.ok(!raglan.reviewParts.shoulder)
+  // 어깨·기장도 후기로 역산해요: L(어깨 48, 총장 72)을 정사이즈로 샀다면 어깨는 48-3=45, 기장은 72-0=72
+  const all = run([{ size: 'L', fit: 'true', similarity: 100 }], new Set(), () => ({ shoulder: 48, chest: 108, topLength: 72 }))
+  assert.equal(all.values.shoulder, 45)
+  assert.equal(all.values.topLength, 72)
+  assert.ok(all.reviewParts.shoulder && all.reviewParts.topLength)
 })
 
 test('단계형 추천: 키·몸무게만이면 비슷한 체형 후기 2건을 우선하고, 가슴을 직접 재면 실측 비교를 우선한다 (가짜 데이터)', () => {

@@ -57,7 +57,7 @@ export function compareSizes({ chart, bodyValues = {}, measured = [], category, 
       if (v) {
         rows.push({
           part, label: name(part, v.label), unit: v.unit, garment, raw: pageRaw(part), body: show(part, v.body),
-          bodyKind: part === 'inseam' && mine.has('leg') ? 'leg' : isLength ? 'standard' : mine.has(part) ? 'measured' : reviewParts?.[part] ? 'review' : photoParts.includes(part) ? 'photo' : 'estimated',
+          bodyKind: part === 'inseam' && mine.has('leg') ? 'leg' : mine.has(part) ? 'measured' : reviewParts?.[part] ? 'review' : isLength ? 'standard' : photoParts.includes(part) ? 'photo' : 'estimated',
           ease: show(part, v.ease), adjust: show(part, v.adjust || 0), verdict: v.verdict, level: v.level, key: v.key, isLength, basis, note: basis === 'heuristic' ? '휴리스틱 기준' : '',
         })
         hasComparable = true

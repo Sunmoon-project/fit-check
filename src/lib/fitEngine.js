@@ -8,7 +8,7 @@ import { detectReviewOutliers } from './reviewOutliers.js'
 import { resolveLearned, learningStatus, brandKeyOf } from './learnedModel.js'
 import { classifyBrandRegion, regionInputOf, regionLine } from './brandRegion.js'
 import { sizeSystemHint, estimateLetterSize } from './sizeSystems.js'
-import { reviewBodyEstimate, REVIEW_EST_PARTS } from './reviewBodyEstimate.js'
+import { reviewBodyEstimate } from './reviewBodyEstimate.js'
 import { outerKindOf } from './outerKind.js'
 
 // ---------- 신발 허용 구간 (휴리스틱) ----------
@@ -554,7 +554,7 @@ export function generateFitComment(profile, product, calibration = {}, model = n
   const reviewList = screened.kept.map((r) => (r.size ? { ...r, size: canonicalSize(r.size, allowedKeys) } : r))
   const { matched, others } = splitReviews(profile, reviewList)
   // 직접 잰 둘레 치수가 하나라도 있으면 '상세 입력'으로 보고 실측 비교를 우선해요. 없으면 비슷한 체형 후기를 우선해요.
-  const detailed = REVIEW_EST_PARTS.some((p) => measured.has(p))
+  const detailed = ['chest', 'waist', 'hip', 'thigh'].some((p) => measured.has(p)) // 둘레를 직접 쟀을 때만 '상세' 입력으로 봐요
   // 직접 재지 않은 둘레는 비슷한 체형 후기(산 사이즈 + 핏 평가)로 공식 추정값을 보정해요. 신발은 신발 전용 로직을 써요.
   const est = product.category === 'shoes' || !product.sizeChart?.measures
     ? { values: formula.values, reviewParts: {} }
