@@ -5529,28 +5529,25 @@ test('지역·근거 표시: 웹 결과 화면(서버 렌더)에 브랜드 지�
 
 import { reviewBodyEstimate } from '../src/lib/reviewBodyEstimate.js'
 
-test('후기 보정 추정: 비슷한 체형이 산 사이즈·핏 평가로 직접 재지 않은 둘레만 옮기고, 후기가 1건이거나 직접 잰 부위는 그대로 둔다 (가짜 데이터)', () => {
-  const chart = { L: { shoulder: 48, chest: 108 } }
-  const reviews = [{ size: 'L', fit: 'true', similarity: 100 }, { size: 'L', fit: 'true', similarity: 100 }]
+test('후기 추정: 내 체형과 가장 비슷한 후기 한 건의 역산값을 그대로 쓰고, 직접 잰 부위·기장·어깨는 건드리지 않는다 (가짜 데이터)', () => {
+  const chart = { L: { shoulder: 48, chest: 108 }, M: { shoulder: 46, chest: 100 } }
   const base = { shoulder: 45.5, chest: 97.5, topLength: 68 }
-  const r = reviewBodyEstimate({ values: base, measured: new Set(), reviews, measuresOf: (s) => chart[s], rules: EASE_RULES })
-  // 정사이즈 가슴 둘레 여유 (4+10)/2=7 → 역산 101. 공식 97.5(가중 2)와 후기 2건(가중 2) 평균 = 99.25 → 0.5 단위 99.5
-  assert.equal(r.values.chest, 99.5)
+  const run = (reviews, measured = new Set(), measuresOf = (s) => chart[s]) => reviewBodyEstimate({ values: base, measured, reviews, measuresOf, rules: EASE_RULES })
+  // 정사이즈 가슴 둘레 여유 (4+10)/2=7 → L(108) 역산 101. 후기 1건만 있어도 그 값을 써요.
+  assert.equal(run([{ size: 'L', fit: 'true', similarity: 100 }]).values.chest, 101)
+  // 여러 건이면 유사도가 가장 높은 한 건: M(100)-7=93이 아니라 L(108)-7=101 (유사도 90 vs 70)
+  const r = run([{ size: 'M', fit: 'true', similarity: 70 }, { size: 'L', fit: 'true', similarity: 90 }])
+  assert.equal(r.values.chest, 101)
   assert.equal(r.reviewParts.chest.n, 2)
+  assert.equal(r.reviewParts.chest.similarity, 90)
   assert.equal(r.values.topLength, 68, '기장은 건드리지 않아요')
-  const measured = reviewBodyEstimate({ values: base, measured: new Set(['chest']), reviews, measuresOf: (s) => chart[s], rules: EASE_RULES })
+  const measured = run([{ size: 'L', fit: 'true', similarity: 100 }], new Set(['chest']))
   assert.equal(measured.values.chest, 97.5, '직접 잰 가슴은 그대로')
   assert.ok(!measured.reviewParts.chest)
-  const one = reviewBodyEstimate({ values: base, measured: new Set(), reviews: reviews.slice(0, 1), measuresOf: (s) => chart[s], rules: EASE_RULES })
-  assert.deepEqual(one.reviewParts, {}, '후기 1건이면 보정하지 않아요')
   // '작아요'는 더 큰 몸으로 역산해요
-  const small = reviewBodyEstimate({ values: base, measured: new Set(), reviews: reviews.map((x) => ({ ...x, fit: 'small' })), measuresOf: (s) => chart[s], rules: EASE_RULES })
-  assert.ok(small.values.chest > r.values.chest)
-  // 아무리 많아도 공식값에서 4cm 넘게 옮기지 않아요
-  const far = reviewBodyEstimate({ values: base, measured: new Set(), reviews: Array.from({ length: 20 }, () => ({ size: 'L', fit: 'small', similarity: 100 })), measuresOf: (s) => ({ L: { chest: 140 } })[s], rules: EASE_RULES })
-  assert.equal(far.values.chest, 101.5)
+  assert.ok(run([{ size: 'L', fit: 'small', similarity: 100 }]).values.chest > 101)
   // 어깨는 후기로 옮기지 않아요 (래글런·드롭숄더는 어깨 실측이 몸 어깨와 달라서)
-  const raglan = reviewBodyEstimate({ values: base, measured: new Set(), reviews, measuresOf: () => ({ shoulder: 38, chest: 108 }), rules: EASE_RULES })
+  const raglan = run([{ size: 'L', fit: 'true', similarity: 100 }], new Set(), () => ({ shoulder: 38, chest: 108 }))
   assert.equal(raglan.values.shoulder, 45.5)
   assert.ok(!raglan.reviewParts.shoulder)
 })
