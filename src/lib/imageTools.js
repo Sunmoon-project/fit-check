@@ -147,3 +147,15 @@ export async function removeBackground(src, tolerance = 34, maxSide = 720) {
     return { dataUrl: src, removed: false, reason: 'CORS' }
   }
 }
+
+// AI 합성은 사진을 3:4로 늘려서 돌려줘요. 결과를 원래 사진 비율로 다시 맞춰 전후가 같은 비율로 보이게 해요.
+export async function matchAspect(resultSrc, refSrc) {
+  const [res, ref] = await Promise.all([loadImage(resultSrc), loadImage(refSrc)])
+  const want = ref.naturalWidth / ref.naturalHeight
+  if (!want || Math.abs(res.naturalWidth / res.naturalHeight - want) < 0.02) return resultSrc
+  const c = document.createElement('canvas')
+  c.height = res.naturalHeight
+  c.width = Math.round(res.naturalHeight * want)
+  c.getContext('2d').drawImage(res, 0, 0, c.width, c.height)
+  return c.toDataURL('image/jpeg', 0.92)
+}

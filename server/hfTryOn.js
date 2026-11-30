@@ -1,12 +1,15 @@
-// Hugging Face Space(IDM-VTON) 가상 피팅. Gradio HTTP API를 Node 내장 기능(fetch, FormData, Blob)만으로 호출해요.
+// Hugging Face Space(IDM-VTON) 가상 피팅. Gradio HTTP API를 fetch, FormData, Blob만으로 호출해요.
+// 서버(Node 18+)와 모바일 앱의 '입어 보기' 화면(WebView)에서 같은 코드를 써요(hf.space는 다른 출처 요청을 허용해요).
 //   1) GET  {base}/config                     → api_prefix 확인 (Gradio 5는 '/gradio_api', Gradio 4는 없음)
 //   2) POST {base}{prefix}/upload             → data URI 사진을 Space에 올리고 서버 경로를 받음
 //   3) POST {base}{prefix}/call/tryon         → { event_id }
 //   4) GET  {base}{prefix}/call/tryon/{id}    → SSE로 결과(FileData) 수신
 //   5) 결과 이미지를 내려받아 data URI로 돌려줌 (브라우저는 hf.space에 접속하지 않고, 링크 만료도 없음)
 //      결과 주소는 Space 자신의 주소(origin)일 때만 내려받아요. 토큰도 그 주소로만 보내요.
+// 우리 서버에 직접 올린 Leffa(TRYON_URL)를 쓰면 같은 Gradio API를 그 주소로 불러요(토큰·쿼터 제한 없음, 설정은 docs/self-host-tryon.md).
 // 토큰(HF_TOKEN)은 선택이에요. 없어도 무료 ZeroGPU 쿼터로 동작하고, 있으면 하루 쿼터가 늘어나요.
-import { createHash } from 'node:crypto'
+
+import { outerKindOf } from '../src/lib/outerKind.js'
 
 export const DEFAULT_SPACE = 'yisol/IDM-VTON'
 // 같은 IDM-VTON /tryon API를 쓰는 Space 목록 (기본 Space가 잠들었거나 붐빌 때 HF_SPACE로 바꿔 쓸 수 있어요)
@@ -15,7 +18,19 @@ export const KNOWN_SPACES = ['yisol/IDM-VTON', 'John6666/IDM-VTON', 'LPDoctor/ID
 // 공개 IDM-VTON Space의 자동 마스크는 상반신('upper_body')만 칠해요. 그래서 상의·아우터만 지원하고,
 // 하의·원피스는 다리를 그대로 둔 채 상체만 다시 그리게 되므로 받지 않아요.
 export const TRYON_CATEGORIES = ['top', 'outer']
-export const isTryOnSupported = (category) => category == null || TRYON_CATEGORIES.includes(category)
+
+// 쓸 수 있는 무료 모델. Leffa(franciszzj/Leffa, Gradio 5)는 상의·하의·원피스를 모두 지원하고 결과가 더 자연스러운 편이에요.
+// 둘 다 Hugging Face 무료 ZeroGPU Space라 하루 사용량 제한이 있어요. 함수 기본값은 예전과 같은 IDM-VTON이에요.
+export const TRYON_MODELS = {
+  leffa: { label: 'Leffa', space: 'franciszzj/Leffa', categories: ['top', 'outer', 'bottom', 'dress'] },
+  idm: { label: 'IDM-VTON', space: null, categories: TRYON_CATEGORIES },
+}
+export const resolveTryOnModel = (m) => (typeof m === 'string' && Object.hasOwn(TRYON_MODELS, m) ? m : 'idm')
+export const isTryOnSupported = (category, model = 'idm') => category == null || TRYON_MODELS[resolveTryOnModel(model)].categories.includes(category)
+// Leffa 입력: 옷 종류와 그에 맞는 체크포인트 (viton_hd는 상의 전용, dress_code는 상의·하의·원피스)
+// 롱코트·롱패딩처럼 긴 아우터(총장 비율 0.5 이상)는 상체 마스크로 입히면 짧게 합성돼요: 전신 길이 체크포인트('dresses')로 그려요.
+export const isLongOuter = (garmentName) => (outerKindOf(garmentName || '', 'outer')?.ratio ?? 0) >= 0.5
+const LEFFA_GARMENT = { top: ['viton_hd', 'upper_body'], outer: ['viton_hd', 'upper_body'], bottom: ['dress_code', 'lower_body'], dress: ['dress_code', 'dresses'] }
 // 옷 설명은 SDXL의 영어 CLIP 프롬프트("model is wearing ...")로 들어가요. 한글 상품명은 거의 도움이 안 돼서
 // 영어(ASCII) 이름일 때만 쓰고, 아니면 카테고리별 영어 문구를 써요.
 const GARMENT_DESC = { top: 'a top', outer: 'an outer jacket' }
@@ -24,6 +39,16 @@ const DENOISE_STEPS = 30
 const SEED = 42
 const CACHE_MAX = 20
 const LOG_MAX = 300
+
+// 자체 호스팅 주소(TRYON_URL): http(s) 출처만 받아요. 경로·쿼리는 버려요.
+export function selfHostOrigin(url) {
+  try {
+    const u = new URL(String(url || '').trim())
+    return u.protocol === 'https:' || u.protocol === 'http:' ? u.origin : null
+  } catch {
+    return null
+  }
+}
 
 export const isValidSpaceId = (id) => typeof id === 'string' && /^[\w.-]+\/[\w.-]+$/.test(id)
 
@@ -90,7 +115,25 @@ function mapUpstreamError(status, text, hasToken) {
 function parseDataUri(uri) {
   const m = /^data:(image\/[\w.+-]+);base64,(.*)$/s.exec(uri)
   if (!m) return null
-  return { mime: m[1], buffer: Buffer.from(m[2], 'base64') }
+  try {
+    return { mime: m[1], buffer: Uint8Array.from(atob(m[2]), (c) => c.charCodeAt(0)) }
+  } catch {
+    return null
+  }
+}
+
+function toBase64(bytes) {
+  let bin = ''
+  for (let i = 0; i < bytes.length; i += 0x8000) bin += String.fromCharCode(...bytes.subarray(i, i + 0x8000))
+  return btoa(bin)
+}
+
+// 캐시 키. crypto.subtle이 없으면(보안 출처가 아닌 화면) 캐시를 쓰지 않아요.
+async function sha256Hex(text) {
+  const subtle = globalThis.crypto?.subtle
+  if (!subtle) return null
+  const d = await subtle.digest('SHA-256', new TextEncoder().encode(text))
+  return [...new Uint8Array(d)].map((b) => b.toString(16).padStart(2, '0')).join('')
 }
 
 const EXT = { 'image/png': 'png', 'image/jpeg': 'jpg', 'image/jpg': 'jpg', 'image/webp': 'webp' }
@@ -120,19 +163,29 @@ export async function runHfTryOn({
   token = '',
   fetchImpl = fetch,
   signal,
+  model: modelId = 'idm',
+  baseUrl = '', // 자체 호스팅 Leffa 주소(TRYON_URL). 있으면 Leffa를 Hugging Face 대신 이 주소로 불러요.
+  maskImage, // IDM-VTON 전용: 옷을 입힐 자리(흰색)·나머지(검정) 마스크. 주면 자동 마스크 대신 이걸 써요.
 } = {}) {
-  if (!isTryOnSupported(category)) {
-    throw hfError(400, 'UNSUPPORTED', 'AI 합성은 상의·아우터만 지원해요. 무료 IDM-VTON Space는 상반신만 인식해요.')
+  const which = resolveTryOnModel(modelId)
+  if (!isTryOnSupported(category, which)) {
+    throw hfError(400, 'UNSUPPORTED', which === 'leffa'
+      ? 'AI 합성은 상의·아우터·하의·원피스만 지원해요.'
+      : '가상 피팅은 상의·아우터만 할 수 있어요.')
+  }
+  const selfBase = which === 'leffa' ? selfHostOrigin(baseUrl) : null
+  if (which === 'leffa') {
+    space = TRYON_MODELS.leffa.space
+    // 운영자가 HF_SPACE로 고르지 않은 제3자 Space라서 HF_TOKEN을 보내지 않아요 (토큰 노출 방지).
+    token = ''
   }
   const garmentDesc = garmentDescription(category, garmentName)
-  const model = `IDM-VTON (Hugging Face ${space})`
-  const key = createHash('sha256')
-    .update([space, category, garmentDesc, personImage, garmentImage].join('\n'))
-    .digest('hex')
-  const hit = cache.get(key)
+  const model = selfBase ? `${TRYON_MODELS[which].label} (자체 서버)` : `${TRYON_MODELS[which].label} (Hugging Face ${space})`
+  const key = await sha256Hex([which, selfBase || space, category, garmentDesc, personImage, garmentImage, maskImage || '', isLongOuter(garmentName) ? 'long' : ''].join('\n'))
+  const hit = key && cache.get(key)
   if (hit) return { ...hit, cached: true }
 
-  const base = spaceBaseUrl(space)
+  const base = selfBase || spaceBaseUrl(space)
   const auth = token ? { Authorization: `Bearer ${token}` } : {}
   const hasToken = Boolean(token)
 
@@ -180,14 +233,20 @@ export async function runHfTryOn({
   }
   const personFD = await toFileData(personImage, 'person')
   const garmentFD = await toFileData(garmentImage, 'garment')
+  const maskFD = which === 'idm' && maskImage ? await toFileData(maskImage, 'mask') : null
 
-  // 3) 작업 시작 (입력 순서: 사람 ImageEditor, 옷, 옷 설명, 자동 마스크, 자동 크롭, 단계 수, 시드)
-  const callRes = await hf(`${api}/call/tryon`, {
+  // 3) 작업 시작
+  //   IDM-VTON /tryon: 사람 ImageEditor, 옷, 옷 설명, 자동 마스크, 자동 크롭, 단계 수, 시드
+  //   Leffa /leffa_predict_vt: 사람, 옷, 참조 가속, 단계 수, 가이던스, 시드, 체크포인트, 옷 종류, 다시 그리기
+  const endpoint = which === 'leffa' ? 'leffa_predict_vt' : 'tryon'
+  const [vtModel, vtGarment] = category === 'outer' && isLongOuter(garmentName) ? LEFFA_GARMENT.dress : LEFFA_GARMENT[category] || LEFFA_GARMENT.top
+  const data = which === 'leffa'
+    ? [personFD, garmentFD, 'False', DENOISE_STEPS, 2.5, SEED, vtModel, vtGarment, 'False']
+    : [{ background: personFD, layers: maskFD ? [maskFD] : [], composite: null }, garmentFD, garmentDesc, !maskFD, false, DENOISE_STEPS, SEED]
+  const callRes = await hf(`${api}/call/${endpoint}`, {
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify({
-      data: [{ background: personFD, layers: [], composite: null }, garmentFD, garmentDesc, true, false, DENOISE_STEPS, SEED],
-    }),
+    body: JSON.stringify({ data }),
   })
   if (!callRes.ok) throw await failFrom(callRes, 'call')
   const { event_id: eventId } = (await callRes.json().catch(() => null)) || {}
@@ -197,13 +256,17 @@ export async function runHfTryOn({
   }
 
   // 4) 결과 수신 (SSE). 대기열이 길면 여기서 오래 기다려요.
-  const sseRes = await hf(`${api}/call/tryon/${eventId}`, { headers: { Accept: 'text/event-stream' } })
+  const sseRes = await hf(`${api}/call/${endpoint}/${eventId}`, { headers: { Accept: 'text/event-stream' } })
   if (!sseRes.ok) throw await failFrom(sseRes, 'result')
   const events = parseSse(await sseRes.text())
   const errorEvent = events.find((e) => e.event === 'error')
   if (errorEvent) {
     const detail = typeof errorEvent.data === 'string' ? errorEvent.data : JSON.stringify(errorEvent.data)
     logUpstream('Space 오류', detail)
+    // Leffa Space는 토큰 없는 요청을 이유 없이(null) 거절해요 (2026-11 확인). 제3자 Space라 토큰은 보내지 않아요.
+    if (which === 'leffa' && errorEvent.data == null) {
+      throw hfError(502, 'LEFFA_REJECTED', 'Leffa Space가 요청을 거절했어요(로그인하지 않은 요청을 막는 것으로 보여요). IDM-VTON으로 합성해 보세요.')
+    }
     throw mapUpstreamError(200, detail, hasToken)
   }
   const complete = events.find((e) => e.event === 'complete')
@@ -228,6 +291,15 @@ export async function runHfTryOn({
   let r = null
   for (let hop = 0; ; hop++) {
     r = await hf(resultUrl, { redirect: 'manual' })
+    // 브라우저는 리디렉션 주소를 보여 주지 않아요(opaqueredirect): 따라가게 두고 마지막 주소가 Space인지 봐요.
+    if (r.type === 'opaqueredirect') {
+      r = await hf(resultUrl)
+      if (r.url && originOf(r.url) !== base) {
+        logUpstream('결과 리디렉션 거절', r.url)
+        throw downloadFailed()
+      }
+      break
+    }
     if (r.status < 300 || r.status >= 400) break
     const next = r.headers.get('location')
     let nextUrl = null
@@ -248,17 +320,17 @@ export async function runHfTryOn({
   }
   let buf
   try {
-    buf = Buffer.from(await r.arrayBuffer())
+    buf = new Uint8Array(await r.arrayBuffer())
   } catch (e) {
     if (e?.name === 'AbortError') throw e
     logUpstream('결과 다운로드 끊김', e?.message)
     throw downloadFailed()
   }
   const type = (r.headers.get('content-type') || 'image/png').split(';')[0].trim()
-  const image = `data:${type.startsWith('image/') ? type : 'image/png'};base64,${buf.toString('base64')}`
+  const image = `data:${type.startsWith('image/') ? type : 'image/png'};base64,${toBase64(buf)}`
 
   const result = { image, model }
-  cache.set(key, result)
+  if (key) cache.set(key, result)
   if (cache.size > CACHE_MAX) cache.delete(cache.keys().next().value)
   return result
 }

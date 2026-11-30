@@ -2,6 +2,9 @@
 // 확장은 사용자가 누를 때만 JSON을 클립보드에 복사하고, 웹 옷장은 붙여넣거나 고른 파일을 여기서 검사해요.
 // 가져오는 데이터는 믿지 않습니다: 모양·길이·범위를 검사하고, 모르는 키는 버리고, http/https 주소만 남겨요.
 import { CATEGORY_LABEL } from '../data/measurements.js'
+import { cleanChart } from './sizeChartDb.js'
+import { usedWardrobeItem } from './usedAnalyze.js'
+import { productUrlOfReviewPage } from './reviewPages.js'
 import { SHOE_STATUSES, SHOE_UNSUPPORTED_NOTE, SHOE_NO_FOOT_NOTE, resolveShoeSizeMm, shoeGender } from './shoeFit.js'
 
 export const ENVELOPE_APP = 'fitcheck'
@@ -162,7 +165,7 @@ export function sanitizeItem(raw, { now = Date.now() } = {}) {
       category: p.category,
       image: safeUrl(p.image),
       emoji: null,
-      url: safeUrl(p.url) || '',
+      url: productUrlOfReviewPage(safeUrl(p.url)) || safeUrl(p.url) || '', // 후기 전체보기 주소가 와도 상품 메인 주소로 바꿔요
     },
     size,
     measures: outMeasures,
@@ -170,9 +173,19 @@ export function sanitizeItem(raw, { now = Date.now() } = {}) {
     image: null,
     imageKind: null,
     source: 'extension',
+    ...(cleanChart(raw.sizeChart) ? { sizeChart: cleanChart(raw.sizeChart) } : {}),
     reviews,
     ...(status ? { verdictStatus: status, verdictNote: note } : {}),
+    ...(cleanPrices(raw.prices) ? { prices: cleanPrices(raw.prices), priceSeenAt: now } : {}),
   }
+}
+
+// 가격은 숫자만(1천~5천만원) 받아요. 최대 할인가(best)가 없으면 버려요.
+function cleanPrices(p) {
+  if (!p || typeof p !== 'object') return null
+  const n = (v) => (typeof v === 'number' && Number.isFinite(v) && v >= 1000 && v <= 50000000 ? Math.round(v) : null)
+  const out = { list: n(p.list), sale: n(p.sale), coupon: n(p.coupon), first: n(p.first), best: n(p.best) }
+  return out.best ? out : null
 }
 
 // analyzePage 결과(status 'ok')에서 내보낼 봉투를 만듭니다. 항상 sanitizeItem을 거쳐서 가져오기에서 통과하는 모양만 나가요.
@@ -185,7 +198,9 @@ export function buildExportEnvelope(result, { now = Date.now() } = {}) {
       product: { name: result.name, mall: ex.mall, category: ex.category, image: ex.image, url: ex.url },
       size: ex.size,
       measures: ex.measures,
+      sizeChart: ex.sizeChart,
       verdicts: ex.verdicts,
+      prices: result.prices || null,
       reviews: views.map((v) => ({
         nick: v.nick, text: v.text, photos: v.photos, height: v.height, weight: v.weight,
         size: v.size, fitLabel: v.fitLabel, similarity: v.similarity,
@@ -226,4 +241,13 @@ export function addImportedItem(list, item) {
   const rest = (list || []).filter((w) => !same(w))
   const next = prev ? { ...item, id: prev.id, image: prev.image ?? null, imageKind: prev.imageKind ?? null } : item
   return [next, ...rest]
+}
+
+// 중고 분석 결과(status 'used') → 내보낼 봉투. 판매 사이즈·부위별 치수·판정이 있을 때만 만들어요(없으면 null).
+// url은 지금 보는 판매글 주소예요(https만 '상품 보기' 링크로 남고, 판매글 본문은 담지 않아요).
+export function buildUsedExportEnvelope(result, { url = '', profile = null, now = Date.now() } = {}) {
+  const w = usedWardrobeItem(result, { url, profile, now })
+  if (!w) return null
+  const item = sanitizeItem({ product: w.product, size: w.size, measures: w.measures, sizeChart: w.sizeChart, verdicts: w.verdicts, prices: null, reviews: [] }, { now })
+  return item ? { app: ENVELOPE_APP, kind: ENVELOPE_KIND, v: ENVELOPE_VERSION, item } : null
 }

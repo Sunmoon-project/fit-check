@@ -40,7 +40,7 @@ export default function MatchedReviews({ matched, others, excluded = [] }) {
 
       {matched.length === 0 ? (
         <p className="muted small">
-          {total === 0 ? '이 페이지에서 가져온 후기가 없어요.' : '키·몸무게가 비슷한 사람의 후기가 아직 없어요.'}
+          {total === 0 ? '이 페이지에서 가져온 후기가 없어요. 후기를 화면에서 따로 불러오는 쇼핑몰은 크롬 확장으로 분석하면 읽을 수 있어요.' : '키·몸무게가 비슷한 사람의 후기가 아직 없어요.'}
         </p>
       ) : (
         <ul className="review-list">
@@ -64,7 +64,7 @@ export default function MatchedReviews({ matched, others, excluded = [] }) {
       {excluded.length > 0 && (
         <div className="excluded-reviews">
           <h4>제외된 후기 {excluded.length}건</h4>
-          <p className="muted small">이상치로 보여 추천과 체형 유사도 계산에는 쓰지 않았어요. 지우지 않고 사유와 함께 남겨 뒀어요.</p>
+          <p className="muted small">내용이 다른 후기와 너무 달라 추천에는 쓰지 않았어요.</p>
           <ul className="review-list">
             {excluded.map((r, i) => <ReviewItem key={r.id ?? `x${i}`} r={r} showSimilarity={false} />)}
           </ul>

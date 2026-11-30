@@ -5,16 +5,18 @@ import { parseImportText, LIMITS } from '../lib/wardrobeImport.js'
 import { trimNote } from '../lib/storage.js'
 import { SHOE_UNSUPPORTED_NOTE } from '../lib/shoeFit.js'
 import ReviewTab from './ReviewTab.jsx'
+import { EaseGauge, FitDistBar } from './FitVisuals.jsx'
+import { PART_LABEL, EXTRA_PART_LABEL, toSection } from '../data/measurements.js'
 
 const MAX_COMPARE = 4
 
-function Thumb({ item }) {
+export function Thumb({ item }) {
   const src = item.image || item.product.image
   if (!src) return <span className="wd-emoji" aria-hidden>{item.product.emoji || '👕'}</span>
   return <img src={src} alt="" referrerPolicy="no-referrer" />
 }
 
-function VerdictLine({ verdicts, item }) {
+export function VerdictLine({ verdicts, item }) {
   if (!verdicts?.length) {
     // 신발은 사이즈 이름을 mm로 읽지 못하면 이유를 같이 보여줘요 (S/M/L·FREE 등)
     const why = item?.verdictStatus === 'unsupported' ? (item.verdictNote || '판정 없음(사이즈 체계 미지원)') : item?.verdictNote
@@ -28,6 +30,28 @@ function VerdictLine({ verdicts, item }) {
       {verdicts.map((v) => <span key={v.part} className={`v-${v.key}`}>{v.label} {v.verdict}</span>)}
       {item?.verdictStatus === 'converted' && item.verdictNote ? <span className="muted small wd-converted"> · {item.verdictNote}</span> : null}
     </span>
+  )
+}
+
+const LENGTH_KEYS = { topLength: '총장', outerLength: '총장', inseam: '총장', dressLength: '총장' }
+const partName = (k) => PART_LABEL[k] || EXTRA_PART_LABEL[k] || LENGTH_KEYS[k] || k
+
+// 확장(또는 결과 화면)에서 담은 정보 그대로: 부위별 여유 게이지, 그 사이즈 실측, 후기 핏 분포, 리뷰·사진
+function ItemDetail({ item, onClear }) {
+  const measures = item.measures ? Object.entries(item.measures).filter(([, v]) => typeof v === 'number') : []
+  const unit = (k) => (k === 'footLength' || k === 'footWidth' ? 'mm' : 'cm')
+  return (
+    <div className="wd-detail-body">
+      <EaseGauge verdicts={item.verdicts} />
+      {measures.length > 0 && (
+        <div className="wd-measures">
+          <span className="muted small">{item.size} 실측</span>
+          {measures.map(([k, v]) => <span key={k} className="wd-mchip">{partName(k)} <b>{toSection(k, v)}{unit(k)}</b></span>)}
+        </div>
+      )}
+      <FitDistBar reviews={item.reviews} title="담은 후기 핏 평가" />
+      {item.reviews?.length > 0 && <ReviewTab reviews={item.reviews} onClear={onClear} />}
+    </div>
   )
 }
 
@@ -103,7 +127,6 @@ function ImportPanel({ onImport }) {
         <input ref={fileRef} type="file" accept=".json,application/json,text/plain" hidden onChange={onFile} />
       </div>
       {msg && <p className={`small ${msg.error ? 'danger' : ''}`} role="status">{msg.text}</p>}
-      <p className="muted small">닉네임·리뷰 원문·사진 주소는 이 브라우저에만 저장돼요. 서버로 보내지 않아요.</p>
     </details>
   )
 }
@@ -141,11 +164,11 @@ export default function Wardrobe({ items, onDelete, onBack, onImport, onClearRev
 
       {items.length === 0 ? (
         <div className="card">
-          <p className="muted">아직 담은 옷이 없어요. 결과 화면에서 ‘옷장에 담기’를 누르면 사이즈·핏 판정과 합성 이미지가 여기에 저장돼요.</p>
+          <p className="muted">아직 담은 옷이 없어요. 사이즈를 확인한 뒤 ‘옷장에 담기’를 누르면 여기에 모여요.</p>
         </div>
       ) : (
         <>
-          <p className="muted small">최대 {MAX_COMPARE}벌을 골라 나란히 비교할 수 있어요. 이 브라우저에만 저장돼요.</p>
+          <p className="muted small">사진을 눌러 최대 {MAX_COMPARE}벌을 나란히 비교할 수 있어요.</p>
           <ul className="wd-grid">
             {items.map((w) => {
               const peer = peers[w.id]
@@ -168,10 +191,10 @@ export default function Wardrobe({ items, onDelete, onBack, onImport, onClearRev
                       )}
                       <button type="button" className="btn text danger" onClick={() => remove(w.id)}>삭제</button>
                     </div>
-                    {w.reviews?.length > 0 && (
-                      <details className="wd-reviews">
-                        <summary className="small">리뷰 {w.reviews.length}건</summary>
-                        <ReviewTab reviews={w.reviews} onClear={onClearReviews ? () => onClearReviews(w.id) : null} />
+                    {(w.verdicts?.length > 0 || w.measures || w.reviews?.length > 0) && (
+                      <details className="wd-reviews wd-detail">
+                        <summary className="small">자세히 보기{w.reviews?.length ? ` · 리뷰 ${w.reviews.length}건` : ''}</summary>
+                        <ItemDetail item={w} onClear={onClearReviews ? () => onClearReviews(w.id) : null} />
                       </details>
                     )}
                   </div>

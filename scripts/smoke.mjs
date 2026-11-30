@@ -23,12 +23,12 @@ import {
   fitLinear,
 } from './lib/bodyMetrics.mjs'
 import { PRODUCTS } from '../src/data/mockData.js'
-import { parseReviewText, analyzeSizeCharts, stripColumnNumbers } from '../src/lib/productCore.js'
+import { parseReviewText, analyzeSizeCharts, stripColumnNumbers, buildSizeChart } from '../src/lib/productCore.js'
 import { parseProductHtml } from '../server/productParser.js'
 import { setRectProvider, readOptionLabels, parsePage, isProductPage, splitSentences, extractCardView, parseGender } from '../src/lib/pageParser.js'
 import { analyzePage, manualChartRows } from '../src/lib/extAnalyze.js'
 import { collectDiagnostics, diagnosticLines, formatReport, REPORT_MAX } from '../src/lib/diagnose.js'
-import { buildExportEnvelope, parseEnvelopeData, parseImportText, sanitizeItem, addImportedItem, LIMITS as IMPORT_LIMITS } from '../src/lib/wardrobeImport.js'
+import { buildExportEnvelope, buildUsedExportEnvelope, parseEnvelopeData, parseImportText, sanitizeItem, addImportedItem, LIMITS as IMPORT_LIMITS } from '../src/lib/wardrobeImport.js'
 import {
   SYNC_QUEUE_KEY, WEB_APP_ORIGINS, BRIDGE_MATCHES, QUEUE_MAX, QUEUE_TTL_MS, isAllowedPage, postTargetOrigin, isTrustedMessage, enqueue, pruneQueue, removeAcked,
   makeDeliverMessage, makeAckMessage, makeReadyMessage, parseDeliverMessage, parseAckMessage, isReadyMessage, applyDelivery, newQueueId, syncNotice,
@@ -46,19 +46,38 @@ import { join, resolve as resolvePath } from 'node:path'
 import vm from 'node:vm'
 import { build as viteBuild } from 'vite'
 import { findSimilar, describeDiff, categoryGroup, makeWardrobeItem } from '../src/lib/wardrobe.js'
-import { isPrivateIp, decodeHtml } from '../server/safeFetch.js'
-import { checkPostRequest } from '../server/api.js'
+import { isPrivateIp, decodeHtml, safeLookup } from '../server/safeFetch.js'
+import { checkPostRequest, parseAllowedOrigins } from '../server/api.js'
 import {
   parseHeightCm, parseWeightKg, normalizeFit, normalizeRow, normalizeLines,
   confusionMatrix, accuracy, precisionRecall, neighborVotePredictions, trueRateByBucket, evaluate,
 } from './lib/fitMetrics.mjs'
 import { bodySimilarity, splitReviews, matchReviews, BODY_SIM } from '../src/lib/fitEngine.js'
-import { runHfTryOn, parseSse, spaceBaseUrl, isValidSpaceId, clearTryOnCache, garmentDescription, isTryOnSupported, DEFAULT_SPACE } from '../server/hfTryOn.js'
+import { runHfTryOn, parseSse, spaceBaseUrl, isValidSpaceId, clearTryOnCache, garmentDescription, isTryOnSupported, selfHostOrigin, DEFAULT_SPACE } from '../server/hfTryOn.js'
 
 import { toContribution, toBand, toDomain, contributionKey, ALLOWED_DOMAINS, SCHEMA_VERSION } from '../src/lib/contribution.js'
-import { MAX_STEPS, MAX_MS, STALL_LIMIT, STOP_REASONS, AUTO_TARGET, MORE_STEP, shouldStop, isSafeMoreButton, isReviewTab, isInnerScroller, loadTarget, loadResultText, toReportStop } from '../src/lib/reviewLoader.js'
+import { MAX_STEPS, MAX_MS, STALL_LIMIT, STOP_REASONS, AUTO_TARGET, MORE_STEP, shouldStop, isSafeMoreButton, isReviewTab, isInnerScroller, loadTarget, reviewPageLink, loadResultText, toReportStop } from '../src/lib/reviewLoader.js'
 import { CONSENT_SUMMARY, CONSENT_VERSION } from '../src/data/consent.js'
 import { loadConsent, purgeStaleConsent, saveConsent, enqueueContribution, loadContribQueue, recordsForUpload } from '../src/lib/storage.js'
+
+import { toSamples, mergeSamples } from '../src/lib/learnSamples.js'
+import { trainModel, validateModel, resolveLearned, learningStatus, emptyModel, LEARN, LEARN_SCHEMA_VERSION, brandKeyOf } from '../src/lib/learnedModel.js'
+import { LEARN_KEY, localAdapter, chromeAdapter, loadLearning, addSamples, resetLearning, learnFromProduct } from '../src/lib/learnStore.js'
+import { EASE_RULES, classifyEase } from '../src/lib/fitEngine.js'
+import { classifyBrandRegion, regionLine, regionKeyOf, BRAND_REGION_DICT, REGION_SCORE, REGION_HYPOTHESIS_NOTE } from '../src/lib/brandRegion.js'
+import { representativeMeasure, sizeSystemHint, SIZE_SYSTEM_FLAG } from '../src/lib/sizeSystems.js'
+import { createSizeChartDb, SIZE_CHART_DB_KEY, SIZE_CHART_DB_VERSION, normalizeText, normalizeCode, brandKeyOfName, modelSimilarity, modelTokens, chartRecordFromProduct, toEntry } from '../src/lib/sizeChartDb.js'
+
+import { USED_SITES, USED_SITES_NOTE, usedSiteOf, parseListingText, readListing, listingText, isUsedListingPage } from '../src/lib/usedListing.js'
+import { analyzeUsedListing, findChartMatches, usedSearchQuery, usedVerdictFrom, usedWardrobeItem, USED_DB_MIN_SCORE, USED_NO_REVIEW_NOTE } from '../src/lib/usedAnalyze.js'
+import { createImageSearcher, IMAGE_SEARCH_DISABLED_TEXT } from '../src/lib/imageSearch.js'
+import { createLabelReader, LABEL_OCR_DISABLED_TEXT } from '../src/lib/labelOcr.js'
+import {
+  DEMO_NOTE, NO_DATA_MESSAGE, wilson, assignFolds, predictFromEase, withinSizes, sizeOrderOf, eligibleReview, parseEvalInput,
+  summarizeLabels, summarizeSizes, judge, evaluateReviews, evaluateSamples, makeDemoDataset, formatReport as formatEvalReport,
+} from './lib/fitEval.mjs'
+import { runEvalCli } from './lib/evalCli.mjs'
+import { buildLearnExport, EXPORT_KIND } from '../src/lib/learnExport.js'
 
 let passed = 0
 function test(name, fn) {
@@ -100,20 +119,23 @@ test('estimateBody: BODY_FIELDS 전부 반환, 직접 입력 우선', () => {
   assert.ok(!measured.has('waist'))
 })
 
-test('partVerdicts: 가슴 여유 10 → 적당, -2 → 작을 수 있음', () => {
-  const ok = partVerdicts({ chest: 100 }, { chest: 110 }, 'top')
-  assert.equal(ok.length, 1)
-  assert.equal(ok[0].ease, 10)
-  assert.equal(ok[0].verdict, '적당')
-  const small = partVerdicts({ chest: 100 }, { chest: 98 }, 'top')
-  assert.equal(small[0].verdict, '작을 수 있음')
-  assert.equal(small[0].level, 0)
+test('partVerdicts: 단면 기준 판정 — -1 미만 작을 수 있음, -1~2 타이트, 2~3 적당, 4~5 넉넉, 6 이상 매우 넉넉 (둘레 부위는 2배로 계산)', () => {
+  const chest = (g) => partVerdicts({ chest: 100 }, { chest: g }, 'top')[0]
+  assert.equal(chest(106).ease, 6) // 둘레 +6 = 단면 +3
+  assert.deepEqual([97, 98, 102, 104, 106, 109.8, 110, 115, 116].map((g) => chest(g).verdict), ['작을 수 있음', '타이트', '타이트', '적당', '적당', '넉넉', '넉넉', '매우 넉넉', '매우 넉넉'])
+  assert.equal(chest(97).level, 0)
+  const sh = (g) => partVerdicts({ shoulder: 45 }, { shoulder: g }, 'top')[0].verdict
+  assert.deepEqual([43.9, 44, 46, 47, 48, 49, 50, 51, 53].map(sh), ['작을 수 있음', '타이트', '타이트', '적당', '적당', '넉넉', '넉넉', '매우 넉넉', '매우 넉넉'])
 })
 
-test('partVerdicts: 보정 오프셋이 기준을 옮김', () => {
-  // 가슴 여유 7은 기본 '적당'(6~14), 오프셋 +2면 기준 8~16이라 '타이트'
-  const v = partVerdicts({ chest: 100 }, { chest: 107 }, 'top', { chest: { offset: 2 } })
-  assert.equal(v[0].verdict, '타이트')
+test('partVerdicts: 판정 라벨은 보이는 여유 cm 그대로, 보정 오프셋은 라벨을 옮기지 않음', () => {
+  // 가슴 둘레 여유 5는 '적당'(4~10). 오프셋이 있어도 라벨은 그대로예요(오프셋은 추천 사이즈 점수에만 써요).
+  assert.equal(partVerdicts({ chest: 100 }, { chest: 105 }, 'top')[0].verdict, '적당')
+  const v = partVerdicts({ chest: 100 }, { chest: 105 }, 'top', { chest: { offset: 2 } })
+  assert.equal(v[0].verdict, '적당')
+  // 사용자가 본 경우: 단면 여유 +5.8(둘레 +11.6)은 겹쳐 입을 옷·브랜드 보정이 커도 '넉넉'
+  const o = partVerdicts({ chest: 105.6 }, { chest: 117.2 }, 'outer', {}, { offset: 8, rules: {} })[0]
+  assert.equal(o.verdict, '넉넉')
 })
 
 test('recommendSize: 데모 상의에서 사이즈표에 있는 사이즈 반환', () => {
@@ -133,6 +155,17 @@ test('generateFitComment: 모든 데모 상품에서 동작', () => {
     assert.ok(r.headline && r.body, p.name)
     assert.ok(Array.isArray(r.matched) && Array.isArray(r.otherReviews))
   }
+})
+
+test('generateFitComment: 실제 치수가 작게 나오는 가게 — 가장 큰 사이즈도 작으면 후기가 받쳐도 확신하지 않고 알려 줘요', () => {
+  const measures = { S: { shoulder: 36, chest: 80 }, M: { shoulder: 38, chest: 84 }, L: { shoulder: 40, chest: 88 }, XL: { shoulder: 42, chest: 92 } }
+  const rv = (id) => ({ id, nick: `n${id}`, rating: 4, text: '', height: 175, weight: 70, size: 'XL', fit: 'small' })
+  const product = { url: 'https://example.com/p/small', source: 'live', name: '작게 나오는 셔츠', category: 'top', sizeChart: { unit: 'cm', measures }, reviews: [rv(1), rv(2), rv(3)], notes: [] }
+  const r = generateFitComment(profile, product)
+  assert.equal(r.recommendedSize, 'XL')
+  assert.equal(r.confidence, 'low')
+  assert.match(r.headline, /도 작을 수 있어요/)
+  assert.match(r.note, /가장 큰 사이즈도/)
 })
 
 test('generateFitComment: 키·몸무게·사이즈 없는 후기도 처리', () => {
@@ -260,6 +293,15 @@ test('isPrivateIp: 내부망·IPv4-mapped IPv6 차단, 공인 주소 허용', ()
   }
 })
 
+await atest('safeLookup(DNS 리바인딩 방지): 접속 순간 내부 IP면 거부하고, 실제 요청이 이 lookup을 쓴다', async () => {
+  const run = (opts) => new Promise((r) => safeLookup('localhost', opts, (e, a) => r(e ? e.code : a)))
+  assert.equal(await run({}), 'BLOCKED')
+  assert.equal(await run({ all: true }), 'BLOCKED')
+  const code = readFileSync(new URL('../server/safeFetch.js', import.meta.url), 'utf8')
+  assert.ok(/lookup:\s*safeLookup/.test(code), 'request()가 safeLookup으로 접속해야 해요')
+  assert.ok(!/\bfetch\(/.test(code), '전역 fetch는 lookup을 고정하지 못해서 쓰지 않아요')
+})
+
 test('decodeHtml: Content-Type·meta charset으로 EUC-KR 해석', () => {
   const euckr = Buffer.from([0xc7, 0xd1, 0xb1, 0xdb]) // '한글'
   assert.equal(decodeHtml(euckr, 'text/html; charset=EUC-KR'), '한글')
@@ -277,6 +319,17 @@ test('checkPostRequest: JSON + 같은 출처만 허용', () => {
   assert.equal(checkPostRequest({ host }).status, 415)
   assert.equal(checkPostRequest({ host, 'content-type': 'application/json', origin: 'https://evil.example' }).status, 403)
   assert.equal(checkPostRequest({ host, 'content-type': 'application/json', origin: 'null' }).status, 403)
+})
+
+test('checkPostRequest: ALLOWED_ORIGINS에 적은 출처(모바일 앱)만 추가로 허용', () => {
+  const host = 'api.example.com'
+  const allowed = parseAllowedOrigins('https://localhost, capacitor://localhost/ ,')
+  assert.deepEqual(allowed, ['https://localhost', 'capacitor://localhost'])
+  assert.equal(checkPostRequest({ host, 'content-type': 'application/json', origin: 'https://localhost' }, allowed), null)
+  assert.equal(checkPostRequest({ host, 'content-type': 'application/json', origin: 'capacitor://localhost' }, allowed), null)
+  assert.equal(checkPostRequest({ host, 'content-type': 'application/json', origin: 'https://evil.example' }, allowed).status, 403)
+  assert.equal(checkPostRequest({ host, 'content-type': 'application/json', origin: 'https://localhost' }).status, 403)
+  assert.equal(checkPostRequest({ host, 'content-type': 'text/plain', origin: 'https://localhost' }, allowed).status, 415)
 })
 
 // ---- Hugging Face IDM-VTON (가짜 fetch로 Gradio 흐름 검사) ----
@@ -1368,7 +1421,8 @@ test('확장 manifest: MV3, 최소 권한, 광범위 호스트 권한·원격 �
   assert.deepEqual(checkManifest(EXT_MANIFEST), [])
   assert.deepEqual([...EXT_MANIFEST.permissions].sort(), ['activeTab', 'scripting', 'storage'])
   assert.equal(EXT_MANIFEST.host_permissions, undefined)
-  assert.ok(EXT_MANIFEST.content_scripts[0].matches.length <= 5)
+  // 쇼핑몰마다 한 줄씩 늘어나요. 너무 넓은 주소는 checkManifest가 따로 막아요.
+  assert.ok(EXT_MANIFEST.content_scripts[0].matches.length <= 12)
   assert.equal(EXT_MANIFEST.background, undefined, 'service worker 없음')
 })
 
@@ -1424,7 +1478,7 @@ test('content.js: 더보기 후보는 button으로 좁고, 중단은 대기를 �
   assert.ok(!src.includes('javascript:'))
   assert.ok(src.includes(`querySelectorAll('button, [role="button"]')`))
   assert.ok(src.includes('quietWait(STEP_QUIET_MS, STEP_WAIT_MS, state)') && src.includes('loader.wake()'))
-  assert.ok(src.includes('count, total, target }') && !src.includes('total: null'))
+  assert.ok(src.includes('count, total, target,') && !src.includes('total: null'))
   assert.ok(src.includes(`behavior: 'instant'`))
 })
 
@@ -1488,7 +1542,17 @@ test('reviewLoader: 자동은 30건까지, 더 불러오기는 누를 때마다 
   assert.equal(AUTO_TARGET, 30)
   assert.equal(MORE_STEP, 10)
   assert.equal(loadTarget(11, 'auto'), 30)
+  assert.equal(loadTarget(34, 'auto'), 44, '화면 요소가 이미 30을 넘으면 10건 더')
+  assert.equal(loadTarget(20, 'page'), 100)
   assert.equal(loadTarget(11, 'more'), 21)
+  {
+    const h = 'https://shop.com/p/1'
+    assert.equal(reviewPageLink('후기 전체보기', '/review/1', h), 'https://shop.com/review/1')
+    assert.equal(reviewPageLink('리뷰 (1,234) 전체보기', '/r', h), 'https://shop.com/r')
+    assert.equal(reviewPageLink('후기 전체보기', 'https://other.com/r', h), null, '다른 사이트로 가는 링크는 안 열어요')
+    assert.equal(reviewPageLink('구매하기', '/buy', h), null)
+    assert.equal(reviewPageLink('리뷰 더보기', '/p/1', h), null, '같은 주소면 따로 열 필요 없어요')
+  }
   assert.equal(loadTarget(30, 'more'), 40)
   assert.equal(loadTarget(null, 'more'), 10)
 })
@@ -1544,7 +1608,7 @@ test('diagnose: 리뷰 불러오기 멈춘 이유(시간 한도·중단)가 리�
 })
 
 // 확장 content.js를 임시 폴더에 IIFE로 빌드해 가짜 DOM(node:vm)에서 fab 클릭(run) 경로를 실행합니다. 실제 무신사·크롬이 아니에요.
-async function runContentInFakeDom(pageHtml = null, extra = {}, measurements = {}) {
+async function runContentInFakeDom(pageHtml = null, extra = {}, measurements = {}, learnStore = null) {
   const root = resolvePath(import.meta.dirname, '..')
   const outDir = mkdtempSync(join(tmpdir(), 'fitcheck-content-'))
   try {
@@ -1595,7 +1659,13 @@ async function runContentInFakeDom(pageHtml = null, extra = {}, measurements = {
       ...extra,
       chrome: {
         runtime: { getManifest: () => ({ version: '0.0.0' }), onMessage: { addListener: (f) => { listeners.msg = f } } },
-        storage: { local: { get: (k, cb) => cb({ fitcheckProfile: profile }), set: (...a) => { storageCalls.push(['set', a]); a.find((x) => typeof x === 'function')?.() }, remove: (...a) => storageCalls.push(['remove', a]), clear: (...a) => storageCalls.push(['clear', a]) } },
+        // learnStore(Map)를 주면 학습값 키만 실제로 저장·삭제하는 가짜 chrome.storage.local이 돼요 (JSON 왕복으로 복사). 없으면 예전과 같아요.
+        storage: { local: {
+          get: (k, cb) => cb({ fitcheckProfile: profile, ...(learnStore ? Object.fromEntries([...learnStore].map(([key, v]) => [key, JSON.parse(v)])) : {}) }),
+          set: (...a) => { storageCalls.push(['set', a]); if (learnStore && a[0] && typeof a[0] === 'object') for (const [key, v] of Object.entries(a[0])) learnStore.set(key, JSON.stringify(v)); a.find((x) => typeof x === 'function')?.() },
+          remove: (...a) => { storageCalls.push(['remove', a]); if (learnStore && typeof a[0] === 'string') learnStore.delete(a[0]); a.find((x) => typeof x === 'function')?.() },
+          clear: (...a) => storageCalls.push(['clear', a]),
+        } },
       },
     }
     sandbox.window = Object.assign(sandbox.window, sandbox)
@@ -1649,7 +1719,7 @@ test('가짜 HTML: 분석 결과에 리뷰 원문(읽은 키·몸무게·사이�
   assert.equal(v.flipped, false)
   assert.ok(v.rows.some((row) => row.label === v.recommended), '추천 사이즈 행이 표 안에 있어야 해요')
   const chest = v.rows[0].cells[2] // 가슴 52 -> 단면으로 보고 둘레 104로 환산
-  assert.deepEqual([chest.raw, chest.value, chest.converted], ['52', 104, true])
+  assert.deepEqual([chest.raw, chest.value, chest.converted], ['52', 52, false])
   const len = v.rows[0].cells[0]
   assert.deepEqual([len.raw, len.converted], ['67', false])
 })
@@ -1659,7 +1729,7 @@ test('가짜 HTML: 뒤집어 읽은 사이즈표는 chartView.flipped와 원문 
   assert.equal(r.chartView.flipped, true)
   assert.deepEqual(r.chartView.headers, ['총장', '어깨너비', '가슴단면', '소매길이'])
   assert.equal(r.chartView.rows[0].shown, '0 (S)')
-  assert.equal(r.chartView.rows[0].cells[2].converted, true)
+  assert.equal(r.chartView.rows[0].cells[2].converted, false) // 단면 표는 단면 그대로 보여줘요
 })
 
 test('가짜 HTML: 사이즈표를 못 읽으면 chartView는 null이고 리뷰 원문은 그대로 있다', () => {
@@ -1687,7 +1757,7 @@ await atest('content.js(가짜 DOM, vm): 리뷰 원문·사이즈표 구역이 �
   assert.ok(has('리뷰 원문 (비슷한 체형'), '리뷰 구역 제목')
   assert.ok(has('읽은 사이즈표 (페이지 그대로)'), '사이즈표 구역 제목')
   assert.ok(has('(추천)'), '추천 행 표시')
-  assert.ok(texts.some((t) => /^→ \d/.test(t)), '환산값 표시')
+  assert.ok(!texts.some((t) => /^→ \d/.test(t)), '단면 표는 환산 없이 그대로 보여줘요')
   assert.ok(has('키 175cm') && has('몸무게 70kg') && has('구매 사이즈 1 (M)') && has('핏 평가 잘 맞아요'))
   // 긴 리뷰는 미리보기 + 더보기
   const preview = LONG_REVIEW.replace(/\s+/g, ' ').trim().slice(0, 120)
@@ -1716,13 +1786,12 @@ await atest('content.js(가짜 DOM, vm): 카드 문구가 줄었고 오래된 �
   const all = texts.join('\n')
   for (const stale of ['자동으로 스크롤하지 않아요', '이 페이지에 불러와진 리뷰만 읽어요', '최종 선택은', '정확도를 측정한 값이 아니에요. 참고용', '이 브라우저 밖으로 나가지 않아요'])
     assert.ok(!all.includes(stale), stale)
-  // 필수 고지는 한 줄에 합쳐서 한 번만
-  assert.equal(texts.filter((t) => t.includes('확신도는 정확도를 측정한 값이 아니에요')).length, 1)
-  assert.equal(texts.filter((t) => t.includes('참고용이에요')).length, 1)
-  // 기본으로 보이는 영역(fold 바깥)의 문장 수는 적다: card 직계 자식은 헤더, 분류줄, 사이즈, 근거 한 줄, 고지 한 줄, fold뿐
+  // 확신도 배지가 '(참고용)'을 말하므로 같은 뜻의 고지 줄은 따로 두지 않아요 (사용자 요청: 불필요한 글 줄이기)
+  assert.equal(texts.filter((t) => t.includes('확신도는 정확도를 측정한 값이 아니에요')).length, 0)
+  // 기본으로 보이는 영역(fold 바깥)의 문장 수는 적다: card 직계 자식은 헤더, 상품(사진·이름), 분류줄, 사이즈, 근거 한 줄, fold뿐
   // 리뷰 자동 불러오기 진행 카드가 먼저 그려지므로, 마지막에 그린 결과 카드를 봐요.
   const card = created.findLast((e) => e.className.split(' ').includes('card'))
-  assert.deepEqual(card.children.map((c) => c.className.split(' ')[0]), ['row', 'row', 'size', 'sum', 'tiny', 'fold'])
+  assert.deepEqual(card.children.map((c) => c.className.split(' ')[0]), ['row', 'prd', 'row', 'size', 'fold'])
   // 최소화하면 fold가 숨겨지는 클래스가 붙고, 다시 누르면 풀린다
   const mini = created.findLast((e) => e.tagName === 'BUTTON' && e.textContent === '−')
   mini._l.click()
@@ -1736,7 +1805,7 @@ await atest('content.js(가짜 DOM, vm): 카드 문구가 줄었고 오래된 �
 
 test('content.js 소스: 카드 최대 높이·내부 스크롤·최소화 스타일이 있다', () => {
   const src = readFileSync(new URL('../extension/content.js', import.meta.url), 'utf8')
-  assert.ok(/\.card\{[^}]*max-height:min\(80vh,560px\)[^}]*overflow-y:auto/.test(src))
+  assert.ok(/\.card\{[^}]*max-height:min\(80vh,560px[^}]*overflow-y:auto/.test(src))
   assert.ok(src.includes('.card.min .fold{display:none}'))
 })
 
@@ -2274,22 +2343,22 @@ await atest('content.js(가짜 DOM, vm): 리뷰 탭 4개와 사진 모아보기,
   const { texts, created } = await runContentInFakeDom(RB_FULL)
   assert.ok(!texts.some((t) => t.includes('분석 중 문제가 생겼어요')))
   const tabs = created.filter((e) => e.className.split(' ').includes('rtab'))
-  assert.deepEqual(tabs.map((t) => t.textContent), ['비슷한 체형', '전체 리뷰', '사진 모아보기', '체형 비교'])
+  assert.deepEqual(tabs.map((t) => t.textContent), ['비슷한 체형', '전체 리뷰', '사진 모아보기'])
   assert.equal(created.find((e) => e.children.includes(tabs[0]))?.className, 'rtabs', '리뷰 탭 목록은 사이즈 알약 탭(tabs)과 다른 클래스')
   assert.ok(tabs.every((t) => !t.className.split(' ').includes('tab')), '리뷰 탭은 사이즈 알약 탭(tab) 클래스를 같이 쓰지 않아요')
   const panel = created.find((e) => e.className === 'tp')
   assert.ok(panel, '스크롤 패널')
   tabs[1]._l.click()
-  assert.deepEqual(tabs.map((t) => t.className), ['rtab', 'rtab on', 'rtab', 'rtab'], '누른 리뷰 탭만 rtab on')
+  assert.deepEqual(tabs.map((t) => t.className), ['rtab', 'rtab on', 'rtab'], '누른 리뷰 탭만 rtab on')
   assert.ok(panel.children.length > 0, '리뷰 탭을 누른 뒤 패널이 비어 있지 않아요')
   tabs[2]._l.click()
+  for (let i = 0; i < 5; i++) await new Promise((r) => setTimeout(r, 0)) // 착용 사진 고르기(비동기)를 기다려요
   const imgs = created.filter((e) => e.tagName === 'IMG' && e.className === 'ph big')
   assert.ok(imgs.length >= 1 && imgs.every((i) => i.src.startsWith('https://') && i.referrerPolicy === 'no-referrer' && i.loading === 'lazy'))
   assert.ok(!created.some((e) => e.tagName === 'IMG' && /^(javascript|data):/i.test(e.src || '')))
   const send = created.find((e) => e.tagName === 'BUTTON' && e.textContent === '내 옷장으로 보내기')
   assert.ok(send, '보내기 버튼')
-  const NOTE = '3일 안에 웹을 열지 않으면 대기열에서 지워져요. file://로 연 웹은 크롬 확장 설정에서 ‘파일 URL에 대한 액세스 허용’을 켜야 자동으로 받아요.'
-  assert.ok(texts.includes(NOTE), '안내문은 정확히 두 문장')
+  assert.ok(!texts.some((t) => t.includes('3일 안에') || t.includes('localhost:5173')), '보내기 안내문·개발 서버 링크는 없어요')
   assert.ok(!texts.some((t) => t.includes('닉네임·리뷰 원문') || t.includes('서버로 보내지 않고')), '앞 문장 삭제')
   const more = created.find((e) => e.tagName === 'BUTTON' && e.textContent === '리뷰 더 불러오기')
   const stopBtn = created.findLast((e) => e.tagName === 'BUTTON' && e.textContent === '중단')
@@ -2367,7 +2436,7 @@ await atest('content.js(가짜 DOM, vm): 보내기를 누르면 변환된 항목
   const dump = JSON.stringify(queue)
   assert.ok(!dump.includes('"height":175') || !dump.includes('preferredFit'), '체형 정보 없음')
   assert.ok(!dump.includes('preferredFit') && !dump.includes('footLength'))
-  assert.ok(created.some((e) => e.tagName === 'A' && e.href === 'http://localhost:5173/' && e.rel === 'noopener noreferrer'), '웹 열기 링크')
+  assert.ok(!created.some((e) => e.tagName === 'A' && /개발 서버/.test(e.textContent)), '개발 서버 웹 열기 링크는 없어요')
 })
 
 test('content.js 소스: 보내기는 클릭 핸들러 안에서만 만들고 네트워크 호출을 쓰지 않는다', () => {
@@ -2440,102 +2509,6 @@ test('가짜 데이터: 체형 차이가 커질수록 유사도는 줄어들기�
     prev = sim
   }
   assert.equal(prev, 0)
-})
-
-
-// ---- 체형 비교 (직접 만든 가짜 데이터와 가짜 DOM이에요. 실제 무신사·크롬에서 확인한 것이 아니에요) ----
-import { compareBody, countUpValue, similarityTier, TIER_LABEL, diffText, buySizeText } from '../src/lib/similarityBreakdown.js'
-
-test('가짜 데이터: compareBody는 성별 같음/다름/모름과 키 없는 후기를 구분한다', () => {
-  const me = { gender: 'male', height: 175, weight: 70 }
-  assert.equal(compareBody(me, { gender: 'male', height: 175, weight: 70 }).gender.state, 'same')
-  assert.equal(compareBody(me, { gender: 'female', height: 175, weight: 70 }).gender.state, 'diff')
-  assert.equal(compareBody(me, { gender: null, height: 175, weight: 70 }).gender.state, 'unknown')
-  assert.equal(compareBody({ ...me, gender: null }, { gender: 'male', height: 175, weight: 70 }).gender.state, 'unknown')
-  const none = compareBody(me, { gender: 'male', height: null, weight: 70 })
-  assert.equal(none.similarity, null)
-  assert.equal(none.height.fill, 0)
-  const near = compareBody(me, { gender: 'male', height: 177, weight: 72 })
-  assert.deepEqual([near.height.diff, near.weight.diff], [2, 2])
-  assert.ok(near.height.fill > near.weight.fill && near.weight.fill < 1)
-})
-
-test('가짜 데이터: compareBody의 유사도는 bodySimilarity와 같은 숫자다', () => {
-  const me = { gender: 'female', height: 165, weight: 55 }
-  for (const r of [{ height: 165, weight: 55, gender: 'female' }, { height: 170, weight: 62, gender: null }, { height: 160, weight: 50, gender: 'male' }]) {
-    assert.equal(compareBody(me, r).similarity, bodySimilarity(me, r))
-  }
-})
-
-test('countUpValue: 0에서 시작해 목표에서 끝나고 줄어들지 않으며 범위를 벗어나지 않는다', () => {
-  assert.equal(countUpValue(0, 900, 87), 0)
-  assert.equal(countUpValue(900, 900, 87), 87)
-  assert.equal(countUpValue(5000, 900, 87), 87)
-  assert.equal(countUpValue(-10, 900, 87), 0)
-  assert.equal(countUpValue(100, 0, 87), 87)
-  assert.equal(countUpValue(100, 900, -5), 0)
-  let prev = -1
-  for (let t = 0; t <= 1000; t += 10) {
-    const v = countUpValue(t, 900, 87)
-    assert.ok(Number.isInteger(v) && v >= prev && v <= 87)
-    prev = v
-  }
-})
-
-const CMP_HTML = () => VIEW_HTML(chartTable(OPTION_LIST_LABELS()))
-const findCompareTab = (created) => created.find((e) => e.tagName === 'BUTTON' && e.textContent === '체형 비교')
-const fillWidths = (created) => created.filter((e) => e.className === 'cbf').map((e) => e.style.width)
-
-function fakeRaf() {
-  const calls = { raf: 0, cancel: 0 }
-  let t = 0
-  return {
-    calls,
-    requestAnimationFrame: (f) => { calls.raf += 1; t += 450; return setTimeout(() => f(t), 0) },
-    cancelAnimationFrame: () => { calls.cancel += 1 },
-  }
-}
-
-await atest('content.js(가짜 DOM, vm): 체형 비교 탭이 그려지고 숫자가 올라가며 끝난다 (움직임 허용)', async () => {
-  const raf = fakeRaf()
-  const { created, texts } = await runContentInFakeDom(CMP_HTML(), { matchMedia: () => ({ matches: false }), requestAnimationFrame: raf.requestAnimationFrame, cancelAnimationFrame: raf.cancelAnimationFrame })
-  const tab = findCompareTab(created)
-  assert.ok(tab, '체형 비교 탭이 있어야 해요')
-  tab._l.click()
-  await new Promise((r) => setTimeout(r, 100))
-  assert.ok(raf.calls.raf > 0, 'requestAnimationFrame을 써요')
-  assert.ok(created.some((e) => e.className === 'cpct' && /^\d+%$/.test(e.textContent) && e.textContent !== '0%'), '끝나면 최종 값이어야 해요')
-  assert.ok(fillWidths(created).length >= 2 && fillWidths(created).every((w) => /%$/.test(w)))
-  assert.ok(!texts.some((t) => t.includes('분석 중 문제가 생겼어요')))
-})
-
-await atest('content.js(가짜 DOM, vm): 움직임 줄이기이면 requestAnimationFrame 없이 최종 값을 바로 보여준다', async () => {
-  const raf = fakeRaf()
-  const { created } = await runContentInFakeDom(CMP_HTML(), { matchMedia: () => ({ matches: true }), requestAnimationFrame: raf.requestAnimationFrame, cancelAnimationFrame: raf.cancelAnimationFrame })
-  findCompareTab(created)._l.click()
-  await new Promise((r) => setTimeout(r, 50))
-  assert.equal(raf.calls.raf, 0)
-  const pct = created.filter((e) => e.className === 'cpct')
-  assert.ok(pct.length > 0 && pct.some((e) => e.textContent !== '0%'))
-  assert.ok(fillWidths(created).some((w) => w !== '0%'))
-})
-
-await atest('content.js(가짜 DOM, vm): matchMedia가 없어도 오류 없이 최종 값을 보여준다', async () => {
-  const { created, texts } = await runContentInFakeDom(CMP_HTML())
-  findCompareTab(created)._l.click()
-  await new Promise((r) => setTimeout(r, 50))
-  assert.ok(created.some((e) => e.className === 'cpct'))
-  assert.ok(!texts.some((t) => t.includes('분석 중 문제가 생겼어요')))
-})
-
-test('content.js: 체형 비교는 innerHTML을 쓰지 않고 aria-live가 없으며 전역 검사를 통과한다', () => {
-  const src = readFileSync(new URL('../extension/content.js', import.meta.url), 'utf8')
-  assert.ok(!/innerHTML|outerHTML|insertAdjacentHTML/.test(src.replace(/\/\/.*$/gm, '').replace(/set innerHTML/g, '')))
-  assert.ok(!src.includes('aria-live'))
-  assert.ok(src.includes('prefers-reduced-motion: reduce'))
-  assert.deepEqual(findUndeclared(src), [])
-  const web = readFileSync(new URL('../src/components/SimilarityCompare.jsx', import.meta.url), 'utf8')
-  assert.ok(!web.includes('aria-live') && web.includes('prefers-reduced-motion'))
 })
 
 
@@ -2842,13 +2815,15 @@ await atest('브리지(가짜 window): 허용 목록에 없는 페이지에서�
   }
 })
 
-test('빌드된 웹 앱 소스: 자동 가져오기 연결과 알림이 App에 있고, 확장 → 웹 메시지에 체형 정보 필드가 없다', () => {
+test('빌드된 웹 앱 소스: 자동 가져오기 연결과 알림이 App에 있고, 확장 → 웹 메시지에 체형 정보 필드가 없다(체형은 웹 → 확장만)', () => {
   const app = readFileSync(new URL('../src/App.jsx', import.meta.url), 'utf8')
   assert.ok(app.includes('connectExtensionSync') && app.includes('applyDelivery') && app.includes('sync-notice'))
   const sync = readFileSync(new URL('../src/lib/wardrobeSync.js', import.meta.url), 'utf8')
   assert.ok(!/preferredFit|footLength|loadProfile|EXT_PROFILE_KEY/.test(sync))
   const bridge = readFileSync(new URL('../extension/bridge.js', import.meta.url), 'utf8')
-  assert.ok(!/EXT_PROFILE_KEY|fitcheckProfile|innerHTML|eval\(/.test(bridge))
+  // 체형은 웹 → 확장 한 방향만: 브리지는 체형을 읽지 않고(get 없음), buildProfile을 거친 값만 써요.
+  assert.ok(!/get\(\s*EXT_PROFILE_KEY|fitcheckProfile|innerHTML|eval\(/.test(bridge))
+  assert.ok(/buildProfile\(incoming\)/.test(bridge) && /set\(\{ \[EXT_PROFILE_KEY\]: profile \}\)/.test(bridge))
   assert.ok(!bridge.includes("'*'"), 'targetOrigin 결정은 postTargetOrigin 한 곳')
 })
 
@@ -2930,57 +2905,6 @@ test('리뷰 신발 사이즈: 265mm 구매, 270 신어요, 구매옵션 화이�
   }
   for (const text of ['굽 30mm 편해요', '평소 250 신어요', '두 켤레 샀어요 250 260']) assert.equal(parseReviewText(text, labels).size, null, text)
   assert.equal(parseReviewText('300 신어요', labels).size, null, '표에 없는 사이즈')
-})
-
-await atest('content.js(가짜 DOM, vm): 체형 비교는 키·몸무게를 한 묶음으로 보이고 유사도 막대는 후기마다 하나뿐이다', async () => {
-  const { created } = await runContentInFakeDom(CMP_HTML())
-  findCompareTab(created)._l.click()
-  await new Promise((r) => setTimeout(r, 50))
-  const rows = created.filter((e) => e.className === 'cr')
-  assert.ok(rows.length >= 2)
-  const mecard = created.filter((e) => e.className === 'mecard')
-  assert.equal(mecard.length, 1, '탭 맨 위 큰 내 체형 카드 하나')
-  assert.ok(created.filter((e) => e.className === 'men').every((e) => /^\d+$/.test(e.textContent)) && created.filter((e) => e.className === 'men').length === 2, '키·몸무게 큰 숫자')
-  assert.ok(!created.some((e) => e.className === 'tiny' && /^내 체형:/.test(e.textContent)), '작은 한 줄 제거')
-  const groups = created.filter((e) => e.className === 'cgrp')
-  assert.equal(groups.length, rows.length, '후기마다 키·몸무게 묶음 하나')
-  assert.ok(groups.every((g) => g.children.length === 1), '후기 체형 한 칸만')
-  const labels = created.filter((e) => e.className === 'ccl').map((e) => e.textContent)
-  assert.equal(labels.length, rows.length)
-  assert.ok(labels.every((t) => t === '후기 체형'), '내 값 칸(나) 없이 후기 체형만')
-  assert.ok(created.filter((e) => e.className === 'ccv').every((e) => /^\d+cm · \d+kg$/.test(e.textContent)), '후기 키·몸무게 값')
-  const buys = created.filter((e) => e.className === 'cbuy')
-  assert.equal(buys.length, rows.length, '후기마다 구매 사이즈 한 줄')
-  assert.ok(buys.every((e) => /^(구매 .+|사이즈 못 읽음)$/.test(e.textContent)), '구매 사이즈 문구')
-  assert.equal(created.filter((e) => e.className === 'cbf').length, rows.length, '퍼센트 막대는 후기마다 하나')
-  assert.equal(created.filter((e) => /^cb (high|mid|low)$/.test(e.className)).length, rows.length, '구간 색 클래스')
-  assert.ok(created.every((e) => e.className !== 'cbl' || e.children.length === 2))
-})
-
-test('가짜 데이터: buySizeText는 원문 라벨을 그대로 쓰고 못 읽으면 안내한다', () => {
-  assert.equal(buySizeText('2 (L)'), '구매 2 (L)')
-  assert.equal(buySizeText('L'), '구매 L')
-  assert.equal(buySizeText('  2   (L) '), '구매 2 (L)')
-  for (const v of [null, undefined, '', '   ', 5]) assert.equal(buySizeText(v), '사이즈 못 읽음')
-  assert.equal(buySizeText('가'.repeat(100)), `구매 ${'가'.repeat(40)}`)
-  const web = readFileSync(new URL('../src/components/SimilarityCompare.jsx', import.meta.url), 'utf8')
-  assert.ok(web.includes('buySizeText(size)') && web.includes('size={r.size}'), '웹도 구매 사이즈 표시')
-})
-
-test('체형 비교: 유사도 구간과 차이 문구 (순수 함수, 가짜 값)', () => {
-  assert.equal(similarityTier(BODY_SIM.threshold), 'high')
-  assert.equal(similarityTier(BODY_SIM.threshold - 1), 'mid')
-  assert.equal(similarityTier(BODY_SIM.threshold / 2), 'mid')
-  assert.equal(similarityTier(BODY_SIM.threshold / 2 - 1), 'low')
-  assert.equal(similarityTier(null), 'low')
-  const c = compareBody({ gender: 'male', height: 175, weight: 70 }, { gender: 'male', height: 172, weight: 68 })
-  assert.equal(diffText(c), '키 3cm · 몸무게 2kg 차이')
-  assert.equal(diffText({ height: { diff: null }, weight: { diff: 1 } }), null)
-  assert.ok(Object.keys(TIER_LABEL).length === 3)
-  const web = readFileSync(new URL('../src/components/SimilarityCompare.jsx', import.meta.url), 'utf8')
-  assert.ok(web.includes('<BodyPair') && web.includes('<SimBar') && !web.includes('<Bar '), '웹도 묶음 + 막대 하나')
-  assert.ok(!web.includes('c.height.me') && !web.includes('c.weight.me'), '웹도 내 값 칸 없음')
-  assert.ok(web.includes('me-card') && web.includes('me-num') && !web.includes('내 체형: {'), '웹도 큰 내 체형 카드')
 })
 
 test('사이즈표 회귀 방지: 95/100·S/M 같은 묶음 옵션은 표 줄 이름을 바꾸지 않고, 옵션만으로 의류를 신발로 만들지 않는다 (가짜 표)', () => {
@@ -3157,7 +3081,7 @@ test('색 대비: 제목·막대 색이 흰/연회색 배경에서 기준(글자
 test('가짜 HTML: 머리글 동의어 변형이 같은 부위로 읽히고 단면은 둘레로, 길이는 그대로 읽는다', () => {
   const cases = [
     ['전체길이', 'topLength', 70, 70], ['기장', 'topLength', 70, 70], ['어깨', 'shoulder', 48, 48], ['가슴단면', 'chest', 54, 108], ['가슴둘레', 'chest', 108, 108],
-    ['품', 'chest', 55, 110], ['화장', 'arm', 60, 60], ['팔길이', 'arm', 60, 60], ['소매통', 'sleeveWidth', 20, 40], ['암홀', 'sleeveWidth', 24, 48], ['소매단면', 'sleeveWidth', 18, 36],
+    ['품', 'chest', 55, 110], ['팔길이', 'arm', 60, 60], ['소매통', 'sleeveWidth', 20, 40], ['암홀', 'sleeveWidth', 24, 48], ['소매단면', 'sleeveWidth', 18, 36],
     ['허리둘레', 'waist', 76, 76], ['힙', 'hip', 98, 98], ['엉덩이단면', 'hip', 50, 100], ['허벅지', 'thigh', 60, 60], ['밑위길이', 'rise', 29, 29],
     ['밑단단면', 'hem', 20, 40], ['무릎단면', 'knee', 22, 44],
   ]
@@ -3165,6 +3089,15 @@ test('가짜 HTML: 머리글 동의어 변형이 같은 부위로 읽히고 단�
     const page = sysPage('티셔츠', ['사이즈', head], [['S', raw], ['M', raw + 1]])
     assert.equal(page.sizeChart?.measures?.S?.[key], expect, `${head} -> ${key}`)
   }
+})
+
+test('가짜 HTML: 화장(목 중심~소매 끝)은 어깨 절반을 빼 팔길이로 바꾸고, 어깨가 없으면 팔길이로 쓰지 않는다', () => {
+  const withShoulder = sysPage('셔츠', ['사이즈', '어깨', '화장'], [['M', 46, 84], ['L', 48, 86]])
+  assert.equal(withShoulder.sizeChart.measures.M.arm, 61)
+  assert.equal(withShoulder.sizeChart.measures.L.arm, 62)
+  const noShoulder = sysPage('셔츠', ['사이즈', '가슴단면', '화장'], [['M', 55, 84], ['L', 57, 86]])
+  assert.equal(noShoulder.sizeChart.measures.M.arm, undefined)
+  assert.equal(noShoulder.sizeChart.measures.M.chest, 110)
 })
 
 test('가짜 HTML: 하의 허리단면·허벅지단면·밑위·밑단·총장 + 인치 28~34는 둘레로 바꾸고 밑위·밑단을 따로 읽는다', () => {
@@ -3241,10 +3174,11 @@ test('sizeCompare: 사이즈별 내 치수·옷 실측·여유·판정을 만들
   const cmp = compareSizes({ chart: page.sizeChart, bodyValues: body.values, measured: body.measured, category: 'bottom' })
   assert.deepEqual(cmp.sizes.map((x) => x.size), ['28', '32'])
   const rows = Object.fromEntries(cmp.sizes[0].rows.map((r) => [r.part, r]))
-  assert.equal(rows.waist.garment, 74)
-  assert.equal(rows.waist.body, 76)
+  // 허리는 단면으로 보여줘요: 옷 37(표 그대로), 내 38(직접 잰 둘레 76의 절반), 여유 -1
+  assert.equal(rows.waist.garment, 37)
+  assert.equal(rows.waist.body, 38)
   assert.equal(rows.waist.bodyKind, 'measured')
-  assert.equal(rows.waist.ease, -2)
+  assert.equal(rows.waist.ease, -1)
   assert.ok(rows.waist.verdict)
   assert.equal(rows.thigh.bodyKind, 'estimated')
   assert.equal(rows.inseam.bodyKind, 'standard')
@@ -3255,7 +3189,7 @@ test('sizeCompare: 사이즈별 내 치수·옷 실측·여유·판정을 만들
     assert.equal(rows[part].note, MEASURE_ONLY_LABEL)
   }
   assert.deepEqual(cmp.measureOnlyParts.sort(), ['hem', 'rise'])
-  assert.equal(rows.hem.garment, 36)
+  assert.equal(rows.hem.garment, 18)
   // 기존 판정과 같아요
   assert.equal(rows.waist.verdict, partVerdicts(body.values, page.sizeChart.measures['28'], 'bottom').find((v) => v.part === 'waist').verdict)
   assert.deepEqual(compareSizes({ chart: null }), { sizes: [], measureOnlyParts: [], hasComparable: false })
@@ -3275,7 +3209,7 @@ await atest('가짜 HTML + vm: 확장 카드에 사이즈 탭과 내 치수/옷 
   const tabs = allTabs.slice(-4)
   assert.ok(tabs.some((t) => t.className.includes('on')))
   assert.ok(texts.includes('실측만 표시(비교 기준 없음)'), '밑위·밑단은 비교 기준이 없다고 표시')
-  assert.ok(texts.includes('밑위') && texts.includes('밑단') && texts.includes('허리'))
+  assert.ok(texts.includes('밑위') && texts.includes('밑단 단면') && texts.includes('허리 단면'))
   // 탭을 누르면 그 사이즈의 표가 보여요
   const panels = created.filter((e) => e.tagName === 'DIV' && e.className === 'tw' && e.children[0]?.tagName === 'TABLE' && e.children[0].children[0]?.children[1]?._text === '내 치수')
   assert.ok(panels.length >= 4)
@@ -3363,17 +3297,12 @@ test('확장 분석: 사이즈표가 있으면 sizeSummary가 ok, 없으면 none
   assert.equal(nochart.sizeSummary.status, 'none')
 })
 
-await atest('content.js(가짜 DOM, vm): 사이즈표 요약 블록과 자세히 보기가 나오고 누르면 비교 구역이 열린다', async () => {
+await atest('content.js(가짜 DOM, vm): 사이즈표 요약 대신 사이즈표 비교가 접히지 않고 바로 나온다', async () => {
   const { texts, created } = await runContentInFakeDom(VIEW_HTML(chartTable(OPTION_LIST_LABELS())))
   assert.ok(!texts.some((t) => t.includes('분석 중 문제가 생겼어요')))
-  assert.ok(texts.includes('사이즈표 요약'))
-  assert.ok(texts.some((t) => /실측 .*\d+cm/.test(t) && t.length < 80), '추천 사이즈 실측 한 줄')
-  const more = created.find((e) => e.className === 'lnk' && e.textContent === '자세히 보기')
-  assert.ok(more, '자세히 보기 링크')
-  const cp = created.find((e) => e.tagName === 'DETAILS' && e.children[0]?.textContent?.startsWith('사이즈표 비교'))
-  cp.open = false
-  more._l.click()
-  assert.equal(cp.open, true)
+  assert.ok(texts.includes('사이즈표 비교 (내 치수 vs 옷 실측)') && !texts.includes('사이즈표 요약'))
+  assert.ok(created.some((e) => e.className === 'cpnow'), '요약 자리에 비교표')
+  assert.ok(!created.some((e) => e.tagName === 'DETAILS' && e.children[0]?.textContent?.startsWith('사이즈표 비교')), '접는 구역으로 또 넣지 않아요')
 })
 
 await atest('content.js(가짜 DOM, vm): 표를 못 읽으면 안내와 사이즈표 직접 입력 링크가 나온다', async () => {
@@ -3463,10 +3392,10 @@ test('가짜 HTML(무신사 스크린샷 구조): 읽은 표로 추천·요약·
   assert.ok(!r.sizeSummary.sizes.some((x) => ['67', '69', '71'].includes(x)))
 })
 
-await atest('content.js(가짜 DOM, vm): 가짜 HTML(무신사 스크린샷 구조) 표는 못 읽었다는 안내 없이 요약이 나온다', async () => {
+await atest('content.js(가짜 DOM, vm): 가짜 HTML(무신사 스크린샷 구조) 표는 못 읽었다는 안내 없이 비교표가 나온다', async () => {
   const { texts } = await runContentInFakeDom(msHtml('span'))
   assert.ok(!texts.some((t) => t.includes('분석 중 문제가 생겼어요')))
-  assert.ok(texts.includes('사이즈표 요약'))
+  assert.ok(texts.includes('사이즈표 비교 (내 치수 vs 옷 실측)'))
   assert.ok(!texts.includes(NO_CHART_MESSAGE))
 })
 
@@ -3787,11 +3716,11 @@ const NO_FROM_TO = (texts) => !texts.some((t) => /건에서 .*건으로/.test(t)
 await atest('content.js(가짜 DOM, vm): 내 사이즈 찾기는 리뷰를 30건까지 자동으로 불러오고 진행 건수와 결과 한 줄을 보여준다', async () => {
   const { doc, clicks } = loadPage(11)
   const { texts, created } = await runContentInFakeDom(doc)
-  assert.equal(clicks.more, 2, '11 -> 21 -> 31건, 30건을 넘으면 멈춰요')
+  assert.equal(clicks.more, 9, '11 -> 31건(자동) -> 101건(더 모으기), 100건을 넘으면 멈춰요')
   assert.equal(clicks.buy, 0, '구매하기는 누르지 않아요')
-  assert.ok(texts.includes('불러온 리뷰 11건') && texts.includes('불러온 리뷰 31건'), '진행 건수')
+  assert.ok(texts.includes('불러온 리뷰 11건') && texts.includes('불러온 리뷰 31건') && texts.includes('불러온 리뷰 101건'), '진행 건수')
   assert.ok(created.some((e) => e.tagName === 'BUTTON' && e.textContent === '중단'), '자동 불러오기 중에도 중단 버튼')
-  assert.ok(texts.includes('리뷰 20건을 더 불러왔어요(총 31건)'), texts.filter((t) => t.includes('불러')).join('|'))
+  assert.ok(!texts.includes('리뷰 90건을 더 불러왔어요(총 101건)'), '불러오기 결과 안내 문장은 카드에 두지 않아요')
   assert.ok(NO_FROM_TO(texts))
 })
 
@@ -3800,11 +3729,11 @@ await atest('content.js(가짜 DOM, vm): 리뷰 더 불러오기는 누를 때�
   const { texts, created } = await runContentInFakeDom(doc)
   const moreBtn = () => created.filter((e) => e.tagName === 'BUTTON' && e.textContent === '리뷰 더 불러오기').at(-1)
   await moreBtn()._l.click()
-  assert.equal(clicks.more, 3, '한 번 누르면 더보기 한 번(10건)')
-  assert.ok(texts.includes('리뷰 10건을 더 불러왔어요(총 41건)'), texts.filter((t) => t.includes('불러')).join('|'))
+  assert.equal(clicks.more, 10, '한 번 누르면 더보기 한 번(10건)')
+  assert.ok(!texts.includes('리뷰 10건을 더 불러왔어요(총 111건)'), '불러오기 결과 안내 문장은 카드에 두지 않아요')
   await moreBtn()._l.click()
-  assert.equal(clicks.more, 4)
-  assert.ok(texts.includes('리뷰 10건을 더 불러왔어요(총 51건)'))
+  assert.equal(clicks.more, 11)
+  assert.ok(!texts.includes('리뷰 10건을 더 불러왔어요(총 121건)'), '불러오기 결과 안내 문장은 카드에 두지 않아요')
   assert.equal(clicks.buy, 0)
   assert.ok(NO_FROM_TO(texts))
 })
@@ -3815,18 +3744,19 @@ await atest('content.js(가짜 DOM, vm): 더보기가 없어 늘지 않으면 "N
   assert.equal(clicks.tab, 1, '아직 안 열린 role="tab" 스냅·후기 탭만 한 번 눌러요')
   assert.equal(clicks.buy, 0)
   const msg = '리뷰를 더 불러오지 못했어요(현재 11건) — 리뷰 탭을 열고 다시 눌러 주세요'
-  assert.ok(texts.includes(msg), texts.filter((t) => t.includes('불러')).join('|'))
+  assert.ok(!texts.includes(msg), '불러오기 결과 안내 문장은 카드에 두지 않아요')
   const moreBtn = created.filter((e) => e.tagName === 'BUTTON' && e.textContent === '리뷰 더 불러오기').at(-1)
   await moreBtn._l.click()
-  assert.equal(texts.filter((t) => t === msg).length, 2, '더 불러오기를 눌러도 같은 안내')
+  assert.equal(texts.filter((t) => t === msg).length, 0)
   assert.ok(NO_FROM_TO(texts))
 })
 
-await atest('content.js(가짜 DOM, vm): 리뷰가 이미 30건 이상이면 자동으로 불러오지 않는다', async () => {
+await atest('content.js(가짜 DOM, vm): 리뷰가 30건 이상이면 30건 자동 단계는 건너뛰고 100건까지 더 모은다', async () => {
   const { doc, clicks } = loadPage(31)
   const { texts } = await runContentInFakeDom(doc)
-  assert.equal(clicks.more, 0)
-  assert.ok(!texts.some((t) => t.startsWith('불러온 리뷰')))
+  assert.equal(clicks.more, 7, '31 -> 101건')
+  assert.equal(clicks.buy, 0)
+  assert.ok(!texts.includes('리뷰 70건을 더 불러왔어요(총 101건)'), '불러오기 결과 안내 문장은 카드에 두지 않아요')
 })
 
 // ---------- 신발 리뷰 수정 ----------
@@ -4193,33 +4123,6 @@ test('웹 렌더: CategoryPicker - 안내 한 줄과 신발로 되돌리는 버�
   assert.equal(render(WEB.CategoryPicker, { product: { category: 'top', categoryConfidence: 'high' }, onPick: noop }), '')
 })
 
-test('웹 렌더: SizeSummary - 사이즈 칩, 추천 표시, 실측, 표가 없을 때 안내', () => {
-  const clothing = { ...PRODUCTS['https://shop-a.example.com/goods/12345'] }
-  const result = generateFitComment(profile, clothing, {})
-  const compare = compareSizes({ chart: clothing.sizeChart, bodyValues: bodyValuesForProfile(profile).values, measured: result.measured, category: 'top', calibration: {} })
-  const html = render(WEB.SizeSummary, { compare, recommendedSize: result.recommendedSize, category: 'top' })
-  const txt = textOf(html)
-  assert.ok(txt.includes('사이즈표 요약'))
-  assert.equal((html.match(/class="ss-chip( on)?"/g) || []).length, 3)
-  assert.ok(html.includes('ss-chip on') && txt.includes(`${result.recommendedSize} 추천`))
-  assert.ok(txt.includes(`${result.recommendedSize} 실측`) && txt.includes('cm'))
-  const none = textOf(render(WEB.SizeSummary, { compare: { sizes: [] }, recommendedSize: null, category: 'top' }))
-  assert.ok(none.includes(NO_CHART_MESSAGE) && none.includes('아래 사이즈표를 확인해 주세요'))
-})
-
-test('웹 렌더: SimilarityCompare - 후기 체형이 있을 때만 카드를 그리고 접힌 상태 구조', () => {
-  const reviews = [
-    { id: 1, nick: '구매자A', height: 176, weight: 72, gender: 'male', size: 'L' },
-    { id: 2, nick: '구매자B', height: null, weight: null, size: 'M' },
-  ]
-  const html = render(WEB.SimilarityCompare, { profile, reviews })
-  const txt = textOf(html)
-  assert.ok(html.includes('card tone-compare') && txt.includes('체형 비교') && txt.includes('내 체형과 비교하기'))
-  assert.ok(html.includes('aria-expanded="false"') && html.includes('aria-controls="sim-compare-panel"'))
-  assert.ok(!html.includes('sim-compare-panel"') || !html.includes('id="sim-compare-panel"'), '접힌 상태에서는 본문이 없다')
-  assert.equal(render(WEB.SimilarityCompare, { profile, reviews: [reviews[1]] }), '', '체형 후기가 없으면 그리지 않는다')
-})
-
 test('웹 렌더: Wardrobe - 지원하지 않는 신발 사이즈는 이유를 보여주고, mm 신발과 옷은 판정을 보여준다', () => {
   const mk = (size, extra = {}) => makeWardrobeItem({
     product: { name: '러닝화', mall: 'shop', category: 'shoes', url: `https://shop.example/s-${size}`, sizeChart: { measures: { [size]: { length: 1 } } } },
@@ -4242,13 +4145,13 @@ test('웹 렌더: Wardrobe - 지원하지 않는 신발 사이즈는 이유를 �
   assert.ok(textOf(render(WEB.Wardrobe, { items: [], onDelete: noop, onBack: noop })).includes('아직 담은 옷이 없어요'))
 })
 
-test('웹 렌더: ResultView(옷) - 요약·체형 비교·사이즈표가 나오고 신발 비교는 없다', () => {
+test('웹 렌더: ResultView(옷) - 사이즈표 비교·사이즈표가 나오고 신발 비교는 없다', () => {
   const clothing = { ...PRODUCTS['https://shop-a.example.com/goods/12345'], source: 'demo' }
   const html = render(WEB.ResultView, { product: clothing, profile, calibration: {}, feedbackCount: 0, onFeedback: noop, onRestart: noop, wardrobe: [], onSaveWardrobe: noop })
   const txt = textOf(html)
   assert.ok(txt.includes(clothing.name) && txt.includes('A몰') && txt.includes('데모'))
-  assert.ok(txt.includes('사이즈표 요약'))
-  assert.ok(txt.includes('체형 비교'), '옷은 체형 비교가 있다')
+  assert.ok(txt.includes('사이즈표 비교') && !txt.includes('사이즈표 요약'))
+  assert.ok(!txt.includes('체형 비교'), '체형 비교 카드는 없앴어요')
   assert.ok(!html.includes('shoe-compare') && !txt.includes('신발 사이즈 비교'))
   assert.ok(/옷장에 담기 \((S|M|L)\)/.test(txt) && txt.includes('다른 옷 찾기'))
 })
@@ -5068,6 +4971,1840 @@ test('이상치: 웹 결과 화면(서버 렌더)에 제외된 후기가 사유�
   assert.ok(/전체 7건/.test(txt), '전체 건수에는 제외된 후기도 센다')
   const plain = textOf(render(WEB.ResultView, { product: clothing, profile, calibration: {}, feedbackCount: 0, onFeedback: noop, onRestart: noop, wardrobe: [], onSaveWardrobe: noop }))
   assert.ok(!plain.includes('제외된 후기') && !plain.includes('제외됨('))
+})
+
+// ---- 후기 학습 (FEAT-002): 가짜 데이터만 씁니다. 실제 쇼핑몰·실측 정확도 확인이 아니에요 ----
+const LRN_CHART = {
+  measures: {
+    S: { shoulder: 44, chest: 95, arm: 60 },
+    M: { shoulder: 46, chest: 105, arm: 61 },
+    L: { shoulder: 48, chest: 120, arm: 62 },
+  },
+}
+const LRN_BODIES = [[172, 68], [174, 70], [175, 70], [176, 72], [178, 74]]
+// M(가슴 여유 4~10cm)을 산 10명은 '작아요', L(여유 19~25cm)을 산 10명은 '잘 맞아요'. 닉네임·본문·사진은 개인정보 검사용 표식이에요.
+const lrnReviews = () => [
+  ...LRN_BODIES.flatMap(([h, w], i) => [0, 1].map((k) => ({ id: `m${i}${k}`, nick: `닉네임M${i}${k}`, gender: 'male', height: h, weight: w, size: 'M', fit: 'small', text: `SECRETTEXT-M-${i}-${k}`, view: { photos: [`https://img.example/p-m${i}${k}.jpg`], body: `SECRETBODY-M-${i}-${k}` } }))),
+  ...LRN_BODIES.flatMap(([h, w], i) => [0, 1].map((k) => ({ id: `l${i}${k}`, nick: `닉네임L${i}${k}`, gender: 'male', height: h, weight: w, size: 'L', fit: 'true', text: `SECRETTEXT-L-${i}-${k}`, view: { photos: [`https://img.example/p-l${i}${k}.jpg`], body: `SECRETBODY-L-${i}-${k}` } }))),
+]
+const lrnProduct = (extra = {}) => ({ name: '학습용 가짜 상품', category: 'top', sizeChart: LRN_CHART, reviews: lrnReviews(), optionLabels: ['S', 'M', 'L'], url: 'https://www.musinsa.com/products/1', ...extra })
+const memAdapter = (map = new Map(), limit = Infinity) => ({
+  async get(k) { return map.has(k) ? JSON.parse(map.get(k)) : null },
+  async set(k, v) { const t = JSON.stringify(v); if (t.length > limit) return false; map.set(k, t); return true },
+  async remove(k) { map.delete(k) },
+})
+// 직접 만든 샘플: 라벨 small/true/large별 가슴 여유분
+const synth = (cat, brand, label, n, chest, day = 20000, tag = '') => Array.from({ length: n }, (_, i) => ({ id: `${cat}-${brand}-${label}-${tag}${i}`, cat, brand, label, w: 1, e: { chest }, d: day }))
+const chestVerdictKey = (r, size) => r.perSize.find((p) => p.size === size).verdicts.find((v) => v.part === 'chest').key
+
+test('학습: 후기가 샘플로 바뀌고 개인 식별 정보(닉네임·본문·사진·키·몸무게)는 담기지 않는다', () => {
+  const samples = toSamples(lrnProduct())
+  assert.equal(samples.length, 20)
+  assert.deepEqual(Object.keys(samples[0]).sort(), ['brand', 'cat', 'd', 'e', 'id', 'label', 'w'])
+  assert.equal(samples[0].cat, 'top')
+  assert.equal(samples[0].brand, 'musinsa.com')
+  assert.equal(samples.filter((x) => x.label === 'small').length, 10)
+  assert.ok(samples.every((x) => x.w === 1 && Object.values(x.e).every((v) => Number.isInteger(v * 2))), '가중치 1, 여유분은 0.5cm 단위')
+  const json = JSON.stringify(samples)
+  for (const bad of ['닉네임', 'SECRETTEXT', 'SECRETBODY', 'img.example', '학습용 가짜 상품', 'musinsa.com/products', 'height', 'weight', 'gender', 'size']) assert.ok(!json.includes(bad), `${bad} 없음`)
+  assert.equal(new Set(samples.map((x) => x.id)).size, 20, '중복 방지 id는 후기마다 다르다')
+  assert.deepEqual(toSamples({ ...lrnProduct(), category: 'shoes' }), [], '신발은 만들지 않는다')
+  assert.deepEqual(toSamples({ ...lrnProduct(), sizeChart: null }), [], '사이즈표가 없으면 만들지 않는다')
+})
+
+test('학습: 이상치로 제외된 후기는 샘플이 되지 않고, 가중치 낮춘 후기는 labelWeight를 쓴다', () => {
+  const base = lrnProduct()
+  const bad = { gender: 'male', height: 300, weight: 70, size: 'M', fit: 'small', text: '불가능한 키' }
+  const contra = { gender: 'male', height: 175, weight: 70, size: 'M', fit: 'small', text: '어깨는 작아요 기장은 커요' }
+  assert.equal(toSamples({ ...base, reviews: [...base.reviews, bad, contra] }).length, 20, '제외된 후기 2건은 쓰지 않는다')
+  // M 사이즈 비슷한 체형 다수가 '작아요'인데 혼자 '커요'인 후기: 제외는 아니고 가중치만 줄어든다
+  const odd = { id: 'odd', gender: 'male', height: 175, weight: 70, size: 'M', fit: 'large', text: '라벨 이상치' }
+  const withOdd = toSamples({ ...base, reviews: [...base.reviews, odd] })
+  assert.equal(withOdd.length, 21)
+  assert.deepEqual(withOdd.filter((x) => x.w !== 1).map((x) => [x.label, x.w]), [['large', 0.4]])
+})
+
+test('학습: 표본 0건이면 prior 그대로, 라벨당 3건 미만이면 유지, 표본이 늘수록 prior에서 더 멀어지고 한계를 넘지 않는다', () => {
+  assert.deepEqual(trainModel([], EASE_RULES).categories, {})
+  assert.equal(resolveLearned(trainModel([], EASE_RULES), 'top').applied, false)
+  const few2 = [...synth('top', null, 'small', 2, 12), ...synth('top', null, 'true', 2, 20)]
+  assert.deepEqual(trainModel(few2, EASE_RULES).categories.top.rules, {}, '라벨당 2건은 추정하지 않는다')
+  const snug = (n) => trainModel([...synth('top', null, 'small', n, 8), ...synth('top', null, 'true', n, 14)], EASE_RULES).categories.top.rules.chest.snug
+  const [s3, s10, s100] = [snug(3), snug(10), snug(100)]
+  assert.ok(s3 > EASE_RULES.chest.snug && s3 < s10 && s10 < s100, `${s3} < ${s10} < ${s100}`)
+  assert.ok(s100 <= EASE_RULES.chest.snug + LEARN.maxShift, '이동 한계')
+  const rule = trainModel([...synth('top', null, 'small', 10, 8), ...synth('top', null, 'true', 10, 14)], EASE_RULES).categories.top.rules.chest
+  assert.ok(rule.tight < rule.snug && rule.snug < rule.regular && rule.regular < rule.relaxed, '경계 순서 유지')
+  assert.equal(EASE_RULES.chest.snug, 4, 'EASE_RULES 원본은 바뀌지 않는다')
+})
+
+test('학습: 견고 통계 - 라벨 묶음의 극단값 한 건이 경계를 크게 흔들지 않는다', () => {
+  const clean = [...synth('top', null, 'small', 9, 12), ...synth('top', null, 'true', 9, 20)]
+  const dirty = [...clean, { ...synth('top', null, 'small', 1, 90, 20000, 'x')[0] }]
+  const a = trainModel(clean, EASE_RULES).categories.top.rules.chest.snug
+  const b = trainModel(dirty, EASE_RULES).categories.top.rules.chest.snug
+  assert.ok(Math.abs(a - b) < 0.3, `${a} vs ${b}`)
+})
+
+test('학습: 브랜드 오프셋은 표본 수로 축소되고, 표본이 모자란 브랜드는 0이다', () => {
+  const rows = (n, brand) => synth('top', brand, 'small', n, 14, 20000, brand)
+  const m = trainModel([...rows(3, 'few'), ...rows(30, 'many'), ...rows(2, 'tiny')], EASE_RULES)
+  const b = m.brands.top
+  assert.ok(b.many.offset > b.few.offset && b.few.offset > 0, `${b.many.offset} > ${b.few.offset} > 0`)
+  assert.ok(b.many.offset <= LEARN.maxBrandOffset)
+  assert.equal(b.tiny, undefined, '2건은 오프셋을 만들지 않는다')
+  assert.equal(resolveLearned(m, 'top', 'tiny').offset, 0)
+  assert.equal(resolveLearned(m, 'top', 'many').offset, b.many.offset)
+  // 같은 여유분에서 '작아요'가 몰리면(오프셋 +) 같은 여유분이 더 타이트하게 판정된다
+  assert.ok(classifyEase('chest', 10, b.many.offset).level < classifyEase('chest', 10, 0).level) // 둘레 +10 = 적당·넉넉 경계
+})
+
+test('학습: 스키마 버전이 다른 학습값 묶음은 쓰이지 않고, 저장된 다른 버전은 폐기된다', async () => {
+  const m = trainModel([...synth('top', null, 'small', 10, 12), ...synth('top', null, 'true', 10, 20)], EASE_RULES)
+  assert.ok(validateModel(m))
+  assert.equal(validateModel({ ...m, schemaVersion: LEARN_SCHEMA_VERSION + 1 }), null)
+  assert.equal(resolveLearned({ ...m, schemaVersion: 0 }, 'top'), null)
+  const baseline = generateFitComment(profile, lrnProduct())
+  const stale = generateFitComment(profile, lrnProduct(), {}, { ...m, schemaVersion: 0 })
+  assert.deepEqual(stale, baseline, '버전이 다른 묶음은 무시하고 기존 결과와 같다')
+  // 저장소: 샘플 스키마가 다르면 전부 폐기
+  const map = new Map([[LEARN_KEY, JSON.stringify({ schemaVersion: 0, samples: synth('top', null, 'small', 5, 12), model: m })]])
+  const st = await loadLearning(memAdapter(map))
+  assert.deepEqual([st.samples.length, st.model], [0, null])
+  assert.ok(!map.has(LEARN_KEY), '폐기하면 저장소에서도 지운다')
+  // 모델만 다른 버전이면 샘플로 다시 만든다
+  const map2 = new Map([[LEARN_KEY, JSON.stringify({ schemaVersion: LEARN_SCHEMA_VERSION, samples: [...synth('top', null, 'small', 10, 12), ...synth('top', null, 'true', 10, 20)], model: { ...m, schemaVersion: 0 } })]])
+  const st2 = await loadLearning(memAdapter(map2))
+  assert.equal(st2.samples.length, 20)
+  assert.ok(st2.model.categories.top.rules.chest, '샘플로 다시 학습')
+})
+
+await atest('학습 저장: 중복 후기는 한 번만 쌓이고, 저장 내용에 개인 식별 정보가 없다', async () => {
+  const map = new Map()
+  const ad = memAdapter(map)
+  const r1 = await learnFromProduct(ad, lrnProduct())
+  assert.deepEqual([r1.added, r1.total], [20, 20])
+  const r2 = await learnFromProduct(ad, lrnProduct())
+  assert.deepEqual([r2.added, r2.total], [0, 20], '같은 상품을 다시 분석해도 늘지 않는다')
+  const stored = map.get(LEARN_KEY)
+  for (const bad of ['닉네임', 'SECRETTEXT', 'SECRETBODY', 'img.example', '학습용 가짜 상품']) assert.ok(!stored.includes(bad), `${bad} 저장 안 됨`)
+  assert.equal(JSON.parse(stored).schemaVersion, LEARN_SCHEMA_VERSION)
+  await resetLearning(ad)
+  assert.equal((await loadLearning(ad)).samples.length, 0, '초기화하면 샘플이 없다')
+  assert.equal(map.size, 0)
+})
+
+await atest('학습 저장: 샘플 상한을 넘으면 오래된 샘플부터 버리고, 용량이 모자라면 줄여서 저장한다', async () => {
+  const ad = memAdapter()
+  const old = synth('top', null, 'small', 300, 12, 100, 'old')
+  const mid = synth('top', null, 'true', 300, 20, 200, 'new')
+  await addSamples(ad, old)
+  const r = await addSamples(ad, mid)
+  assert.equal(r.samples.length, LEARN.maxSamples)
+  assert.equal(r.dropped, 100)
+  assert.ok(r.samples.every((x) => x.d === 200 || x.id.includes('old')))
+  assert.equal(r.samples.filter((x) => x.d === 100).length, 200, '날짜가 오래된 것부터 100건 빠졌다')
+  assert.equal(mergeSamples([{ id: 'a', d: 1 }], [{ id: 'a', d: 2 }, { id: 'b', d: 3 }], 10).samples.length, 2, '같은 id는 합쳐진다')
+  // 저장소 용량 제한(쓰기 실패)이 있으면 절반으로 줄여 다시 시도
+  const tiny = memAdapter(new Map(), 30000)
+  const big = synth('top', null, 'small', 300, 12, 300, 'q')
+  const t = await addSamples(tiny, big)
+  assert.ok(t.saved && t.samples.length < 300 && t.samples.length > 0, `저장됨 ${t.samples.length}`)
+  assert.ok(t.dropped > 0)
+  // 글자 수 상한
+  const sized = await addSamples(memAdapter(), Array.from({ length: 400 }, (_, i) => ({ id: `z${i}`, cat: 'top', brand: null, label: i % 2 ? 'small' : 'true', w: 1, e: { shoulder: 1.5, chest: 12, waist: 8, hip: 9, thigh: 7, arm: 2, topLength: 2, outerLength: 2, inseam: 2, dressLength: 2, pad: 'x'.repeat(300) }, d: i })))
+  assert.ok(JSON.stringify(sized).length <= LEARN.maxBytes + 2000 && sized.samples.length < 400, '글자 수 상한')
+})
+
+await atest('학습 저장: localStorage 어댑터와 chrome.storage.local 어댑터가 같은 함수로 같은 결과를 낸다', async () => {
+  const ls = new Map()
+  const localLike = { getItem: (k) => (ls.has(k) ? ls.get(k) : null), setItem: (k, v) => void ls.set(k, String(v)), removeItem: (k) => void ls.delete(k) }
+  const cs = new Map()
+  const area = {
+    get: (k, cb) => cb(cs.has(k) ? { [k]: JSON.parse(cs.get(k)) } : {}),
+    set: (o, cb) => { for (const [k, v] of Object.entries(o)) cs.set(k, JSON.stringify(v)); cb() },
+    remove: (k, cb) => { cs.delete(k); cb() },
+  }
+  const a = localAdapter(localLike)
+  const b = chromeAdapter(area, {})
+  const ra = await learnFromProduct(a, lrnProduct())
+  const rb = await learnFromProduct(b, lrnProduct())
+  assert.deepEqual(ra, rb)
+  assert.equal(ls.get(LEARN_KEY), cs.get(LEARN_KEY), '저장 내용이 같다')
+  await resetLearning(a)
+  await resetLearning(b)
+  assert.deepEqual([ls.size, cs.size], [0, 0])
+  // 쓰기 실패(용량 초과)는 예외 없이 false
+  assert.equal(await localAdapter({ setItem() { throw new Error('quota') } }).set('k', 1), false)
+})
+
+await atest('학습 판정: 학습값이 없으면 기존 결과와 같고, 있으면 같은 여유분의 판정이 달라진다', async () => {
+  const product = lrnProduct()
+  const baseline = generateFitComment(profile, product, {})
+  assert.deepEqual(generateFitComment(profile, product, {}, null), baseline)
+  assert.deepEqual(generateFitComment(profile, product, {}, emptyModel()), baseline, '빈 묶음도 같다')
+  assert.equal('learning' in baseline, false)
+  const ad = memAdapter()
+  const { model } = await learnFromProduct(ad, product)
+  const learned = generateFitComment(profile, product, {}, model)
+  const keyOf = (r) => r.perSize.find((p) => p.size === 'M').verdicts.find((v) => v.part === 'chest')
+  assert.equal(chestVerdictKey(baseline, 'M'), 'regular')
+  assert.equal(chestVerdictKey(learned, 'M'), 'tight', '같은 여유분(+7.5cm)이 학습값으로 더 타이트하게 판정')
+  assert.equal(keyOf(baseline).ease, keyOf(learned).ease, '여유분 계산 자체는 같다')
+  assert.equal(learned.learning.used, true)
+  assert.equal(learned.learning.text, '학습값 사용 중(샘플 20건)')
+  assert.ok(learned.note.includes('이 브라우저에 모은 후기'))
+  // 다른 종류의 학습값은 이 상품에 적용되지 않는다
+  const other = generateFitComment(profile, { ...product, category: 'bottom' }, {}, model)
+  assert.equal(other.learning.used, false)
+  assert.deepEqual(other.perSize.map((p) => p.score), generateFitComment(profile, { ...product, category: 'bottom' }, {}).perSize.map((p) => p.score))
+  // 브랜드 오프셋: 같은 종류라도 브랜드 오프셋이 있는 브랜드만 달라진다
+  const bm = trainModel([...synth('top', 'brand-a', 'small', 20, 14, 20000, 'a'), ...synth('top', 'brand-b', 'true', 20, 8, 20000, 'b')], EASE_RULES)
+  const withBrand = (brand) => generateFitComment(profile, lrnProduct({ url: '', brand }), {}, bm)
+  assert.notEqual(withBrand('brand-a').perSize.map((p) => p.score).join(), withBrand('brand-c').perSize.map((p) => p.score).join(), '브랜드 오프셋이 점수에 반영')
+  assert.equal(brandKeyOf({ brand: ' Brand A ' }), 'branda')
+})
+
+test('학습 표시: 학습값이 있을 때만 상태 한 줄이 나온다', () => {
+  assert.equal(learningStatus(null, 'top'), null)
+  assert.equal(learningStatus(emptyModel(), 'top'), null)
+  const m = trainModel([...synth('top', null, 'small', 10, 12), ...synth('top', null, 'true', 10, 20)], EASE_RULES)
+  assert.equal(learningStatus(m, 'top').text, '학습값 사용 중(샘플 20건)')
+  assert.ok(learningStatus(m, 'bottom').text.startsWith('학습값 모으는 중'))
+})
+
+await atest('학습 표시: 확장 카드(가짜 DOM, vm)는 학습값으로 분석하지만 관리 칸은 보이지 않는다', async () => {
+  const html = VIEW_HTML(chartTable(OPTION_LIST_LABELS()))
+  const first = analyzePage(fakeDocument(html), 'https://shop.example/products/1', buildProfile({ gender: 'male', height: '175', weight: '70', preferredFit: 'regular' }).profile, '0.1.0')
+  assert.equal(first.status, 'ok')
+  assert.equal(first.learning, null, '학습값이 없으면 표시도 없다')
+  const cat = first.category
+  const samples = [...synth(cat, null, 'small', 10, 12), ...synth(cat, null, 'true', 10, 20)]
+  const store = new Map([[LEARN_KEY, JSON.stringify({ schemaVersion: LEARN_SCHEMA_VERSION, samples, model: trainModel(samples, EASE_RULES) })]])
+  const { texts, created } = await runContentInFakeDom(html, {}, {}, store)
+  assert.ok(!texts.some((t) => t.includes('분석 중 문제가 생겼어요')))
+  // 학습값은 그대로 쓰지만 관리 칸(사용 중 표시·초기화 버튼)은 사용자에게 보이지 않아요.
+  assert.ok(!texts.some((t) => t.includes('학습값 사용 중')) && !created.some((e) => e.textContent === '학습값 초기화'))
+})
+
+test('학습 표시: 웹 결과 화면(서버 렌더)에 학습값 사용 중 표시와 초기화 버튼이 있고, 없으면 나오지 않는다', () => {
+  const clothing = { ...PRODUCTS['https://shop-a.example.com/goods/12345'], source: 'demo' }
+  const samples = [...synth(clothing.category, null, 'small', 10, 12), ...synth(clothing.category, null, 'true', 10, 20)]
+  const props = { product: clothing, profile, calibration: {}, feedbackCount: 0, onFeedback: noop, onRestart: noop, wardrobe: [], onSaveWardrobe: noop }
+  const withModel = textOf(render(WEB.ResultView, { ...props, learningModel: trainModel(samples, EASE_RULES), onResetLearning: noop }))
+  assert.ok(withModel.includes('학습값 사용 중(샘플 20건)') && withModel.includes('학습값 초기화') && withModel.includes('이 브라우저에만 저장돼요'))
+  const without = textOf(render(WEB.ResultView, props))
+  assert.ok(!without.includes('학습값'))
+})
+
+
+// ---- 사이즈표 모음 DB (전부 직접 만든 가짜 데이터예요. 실제 쇼핑몰 데이터가 아니고 검색 점수의 정확도는 측정하지 않았어요) ----
+const chartMemAdapter = (initial = {}) => {
+  const m = new Map(Object.entries(initial).map(([k, v]) => [k, JSON.stringify(v)]))
+  return {
+    m,
+    async get(k) { return m.has(k) ? JSON.parse(m.get(k)) : null },
+    async set(k, v) { m.set(k, JSON.stringify(v)); return true },
+    async remove(k) { m.delete(k) },
+  }
+}
+const CHART = { unit: 'cm', headers: ['사이즈', '가슴단면'], rows: [['S', 50], ['M', 53]], measures: { S: { chest: 100 }, M: { chest: 106 } } }
+const rec = (o = {}) => ({ brand: 'Nike', model: 'Nike Club Fleece Hoodie 후드 티셔츠', code: 'BV2654-010', category: 'top', gender: 'male', url: 'https://shop.example/p/1?utm=a#x', sizeChart: CHART, ...o })
+
+test('사이즈표 DB: 정규화(대소문자·공백·특수문자)와 브랜드 별칭(한글/영문)', () => {
+  assert.equal(normalizeText('  Club-Fleece_HOODIE!! '), 'club fleece hoodie')
+  assert.equal(normalizeCode(' bv2654-010 '), 'BV2654010')
+  assert.equal(brandKeyOfName('나이키'), brandKeyOfName('NIKE'))
+  assert.equal(brandKeyOfName('뉴발란스'), brandKeyOfName('New  Balance'))
+  assert.equal(brandKeyOfName('The North Face'), brandKeyOfName('노스페이스'))
+  assert.notEqual(brandKeyOfName('나이키'), brandKeyOfName('아디다스'))
+  assert.equal(brandKeyOfName(''), null)
+  assert.ok(modelSimilarity(modelTokens('후드 티셔츠'), modelTokens('후드  티셔츠!')) === 1)
+  assert.equal(modelSimilarity(modelTokens('모델 1000'), modelTokens('모델 2000')), 0.5, '숫자 토큰은 같아야만 겹쳐요')
+})
+
+await atest('사이즈표 DB: 한글 브랜드로 저장하고 영문 별칭으로 찾는다 (점수·근거 포함)', async () => {
+  const db = createSizeChartDb(chartMemAdapter())
+  await db.put(rec({ brand: '나이키' }))
+  const r = await db.search({ brand: 'nike', model: 'club fleece hoodie' })
+  assert.equal(r.length, 1)
+  assert.ok(r[0].score >= 60 && r[0].score < 90)
+  assert.ok(r[0].reasons.some((x) => x.includes('브랜드 일치')) && r[0].reasons.some((x) => x.includes('모델명 유사도')))
+  assert.deepEqual(r[0].entry.sizeChart.rows, CHART.rows)
+  assert.deepEqual(await db.search({}), [], '질의가 비면 빈 배열')
+})
+
+await atest('사이즈표 DB: 품번 정확 일치가 최고 점수, 유사 모델명은 그보다 낮다', async () => {
+  const db = createSizeChartDb(chartMemAdapter())
+  await db.put(rec({ url: 'https://shop.example/p/1' }))
+  await db.put(rec({ model: 'Nike Club Fleece Hoodie Black', code: 'ZZ9999-001', url: 'https://shop.example/p/2' }))
+  await db.put(rec({ brand: 'Adidas', model: '삼선 트랙 팬츠', code: 'AD1234', category: 'bottom', url: 'https://shop.example/p/3' }))
+  const byCode = await db.search({ code: 'bv2654 010' })
+  assert.equal(byCode.length, 1)
+  assert.ok(byCode[0].score >= 90 && byCode[0].reasons[0] === '품번 정확 일치')
+  const byModel = await db.search({ brand: '나이키', model: 'Nike Club Fleece Hoodie Black', category: 'top', gender: 'male' })
+  assert.equal(byModel[0].entry.code, 'ZZ9999-001', '모델명이 더 가까운 쪽이 먼저')
+  assert.ok(byModel.length === 2 && byModel[0].score > byModel[1].score)
+  const both = await db.search({ brand: 'nike', model: 'Nike Club Fleece Hoodie Black', code: 'BV2654-010' })
+  assert.equal(both[0].entry.code, 'BV2654-010', '품번 일치가 모델명 일치보다 앞')
+  assert.ok(both[0].score > both[1].score)
+  assert.ok(!(await db.search({ brand: 'nike', model: 'Club Fleece Hoodie' })).some((x) => x.entry.brandKey === brandKeyOfName('adidas')), '다른 브랜드·모델은 후보에서 빠짐')
+})
+
+await atest('사이즈표 DB: 카테고리·성별이 다르면 점수가 내려간다', async () => {
+  const db = createSizeChartDb(chartMemAdapter())
+  await db.put(rec({ url: 'https://shop.example/p/1', code: '' }))
+  const q = { brand: 'nike', model: 'Club Fleece Hoodie' }
+  const base = (await db.search({ ...q, category: 'top', gender: 'male' }))[0].score
+  const catBad = await db.search({ ...q, category: 'shoes', gender: 'male' })
+  const genBad = await db.search({ ...q, category: 'top', gender: 'female' })
+  assert.ok(catBad[0].score <= base - 30, `카테고리 불일치 ${catBad[0].score} vs ${base}`)
+  assert.ok(genBad[0].score <= base - 20, `성별 불일치 ${genBad[0].score} vs ${base}`)
+  assert.ok(catBad[0].reasons.some((x) => x.includes('카테고리 불일치')) && genBad[0].reasons.some((x) => x.includes('성별 불일치')))
+  // 품번이 맞아도 카테고리·성별이 다르면 같은 품번의 일치 상품보다 낮다
+  await db.put(rec({ url: 'https://shop.example/p/9', code: 'KEEP-123', category: 'shoes', gender: 'female' }))
+  const c = await db.search({ code: 'KEEP-123', category: 'top', gender: 'male' })
+  assert.ok(c[0].score >= 90 && c[0].score < 100)
+})
+
+await atest('사이즈표 DB: 같은 상품(주소 또는 브랜드+품번)은 중복 저장하지 않고 갱신한다', async () => {
+  const db = createSizeChartDb(chartMemAdapter())
+  const a = await db.put(rec(), 1000)
+  assert.deepEqual([a.saved, a.updated], [true, false])
+  // 같은 주소(쿼리·해시만 다름) -> 갱신
+  const b = await db.put(rec({ url: 'https://shop.example/p/1?other=1', sizeChart: { ...CHART, rows: [['S', 51], ['M', 54], ['L', 57]] } }), 2000)
+  assert.deepEqual([b.saved, b.updated, b.total], [true, true, 1])
+  // 주소가 달라도 브랜드(별칭)+품번이 같으면 같은 상품
+  const c = await db.put(rec({ brand: '나이키', url: 'https://other.example/x', code: 'bv2654 010' }), 3000)
+  assert.deepEqual([c.updated, c.total], [true, 1])
+  const l = await db.list()
+  assert.equal(l.length, 1)
+  assert.equal(l[0].updatedAt, 3000)
+  assert.equal(l[0].url, 'https://other.example/x', '주소는 쿼리 없이 저장')
+  // 다른 상품은 따로
+  await db.put(rec({ url: 'https://shop.example/p/2', code: 'OTHER1' }), 4000)
+  assert.equal((await db.list()).length, 2)
+})
+
+await atest('사이즈표 DB: 건수·글자 수 상한을 넘으면 오래 갱신되지 않은 항목부터 정리한다', async () => {
+  const db = createSizeChartDb(chartMemAdapter(), { limits: { maxEntries: 5 } })
+  for (let i = 0; i < 8; i++) await db.put(rec({ url: `https://shop.example/p/${i}`, code: `C${i}XYZ`, model: `모델 ${i}` }), 1000 + i)
+  const l = await db.list()
+  assert.equal(l.length, 5)
+  assert.deepEqual(l.map((e) => e.code), ['C7XYZ', 'C6XYZ', 'C5XYZ', 'C4XYZ', 'C3XYZ'], '가장 오래된 3건이 빠짐')
+  const small = createSizeChartDb(chartMemAdapter(), { limits: { maxBytes: 1500 } })
+  for (let i = 0; i < 10; i++) await small.put(rec({ url: `https://shop.example/p/${i}`, code: `C${i}XYZ` }), 1000 + i)
+  const sl = await small.list()
+  assert.ok(sl.length >= 1 && sl.length < 10 && sl[0].code === 'C9XYZ')
+})
+
+await atest('사이즈표 DB: 스키마 버전이 다르면 폐기하고, 비우기는 저장값을 지운다', async () => {
+  const ad = chartMemAdapter({ [SIZE_CHART_DB_KEY]: { schemaVersion: SIZE_CHART_DB_VERSION + 1, entries: [{ id: 'x', sizeChart: CHART, model: 'old' }] } })
+  const db = createSizeChartDb(ad)
+  assert.deepEqual(await db.list(), [])
+  assert.equal(ad.m.has(SIZE_CHART_DB_KEY), false, '버전이 다른 값은 저장소에서도 지움')
+  await db.put(rec())
+  assert.equal(ad.m.has(SIZE_CHART_DB_KEY), true)
+  await db.clear()
+  assert.equal(ad.m.has(SIZE_CHART_DB_KEY), false)
+  assert.deepEqual(await db.search({ brand: 'nike', model: 'hoodie' }), [])
+})
+
+await atest('사이즈표 DB: 어댑터만 바꿔도 같은 인터페이스로 동작한다 (localStorage / chrome.storage / 직접 만든 어댑터)', async () => {
+  const mem = new Map()
+  const ls = localAdapter({ getItem: (k) => mem.get(k) ?? null, setItem: (k, v) => void mem.set(k, v), removeItem: (k) => void mem.delete(k) })
+  const area = { d: {}, get(k, cb) { cb({ [k]: this.d[k] }) }, set(o, cb) { Object.assign(this.d, JSON.parse(JSON.stringify(o))); cb() }, remove(k, cb) { delete this.d[k]; cb() } }
+  const custom = (() => { const calls = []; const a = chartMemAdapter(); return { calls, get: (k) => (calls.push('get'), a.get(k)), set: (k, v) => (calls.push('set'), a.set(k, v)), remove: (k) => (calls.push('remove'), a.remove(k)) } })()
+  for (const adapter of [ls, chromeAdapter(area, {}), custom]) {
+    const db = createSizeChartDb(adapter)
+    assert.deepEqual(Object.keys(db).sort(), ['clear', 'list', 'put', 'search'])
+    assert.equal((await db.put(rec())).saved, true)
+    assert.equal((await db.search({ code: 'BV2654-010' }))[0].score >= 90, true)
+    await db.clear()
+    assert.equal((await db.list()).length, 0)
+  }
+  assert.ok(mem.size === 0 && !('x' in area.d) && custom.calls.includes('set'))
+})
+
+test('사이즈표 DB: 사이즈표가 없거나 상품 단서가 없으면 저장 입력이 되지 않고, 후기·체형 필드는 버린다', () => {
+  assert.equal(chartRecordFromProduct({ name: 'x', category: 'top', sizeChart: null }), null)
+  assert.equal(toEntry(rec({ sizeChart: { rows: [] } })), null)
+  assert.equal(toEntry({ sizeChart: CHART }), null, '주소·품번·모델명이 없음')
+  const withExtra = chartRecordFromProduct({ name: '재킷', category: 'outer', url: 'https://shop.example/p/5', reviews: [{ text: 'SECRETREVIEW' }], height: 175, sizeChart: CHART, targetGender: { gender: 'male' } })
+  const e = toEntry({ ...withExtra, reviews: [{ text: 'SECRETREVIEW' }], profile: { height: 175 } })
+  const json = JSON.stringify(e)
+  assert.ok(!json.includes('SECRETREVIEW') && !json.includes('175') && !/reviews|profile/.test(json))
+  assert.equal(e.gender, 'male')
+})
+
+test('가짜 HTML: JSON-LD Product의 브랜드와 품번을 사이즈표 모음용으로 읽는다 (학습의 brand와는 별개)', () => {
+  const ld = '<script type="application/ld+json">{"@type":"Product","name":"x","brand":{"name":"스투시"},"mpn":"ST-1234"}</script>'
+  const p = parsePage(fakeDocument(wrapBody(ld + chartTable(OPTION_LIST_LABELS()))), 'https://shop.example/products/7')
+  assert.deepEqual([p.chartBrand, p.chartCode], ['스투시', 'ST-1234'])
+  assert.equal(p.brand, undefined)
+  const none = parsePage(fakeDocument(wrapBody(chartTable(OPTION_LIST_LABELS()))), 'https://shop.example/products/7')
+  assert.deepEqual([none.chartBrand, none.chartCode], ['', ''])
+})
+
+await atest('사이즈표 DB: 확장(가짜 DOM, vm)이 사이즈표를 읽은 상품만 저장하고 후기 글은 저장하지 않는다', async () => {
+  const html = VIEW_HTML(chartTable(OPTION_LIST_LABELS()))
+  const store = new Map()
+  const { texts, created } = await runContentInFakeDom(html, {}, {}, store)
+  assert.ok(!texts.some((t) => t.includes('분석 중 문제가 생겼어요')))
+  assert.ok(store.has(SIZE_CHART_DB_KEY), '사이즈표를 읽었으니 저장')
+  const saved = JSON.parse(store.get(SIZE_CHART_DB_KEY))
+  assert.equal(saved.schemaVersion, SIZE_CHART_DB_VERSION)
+  assert.equal(saved.entries.length, 1)
+  assert.deepEqual(saved.entries[0].sizeChart.headers.slice(1), ['총장', '어깨', '가슴', '소매'])
+  const raw = store.get(SIZE_CHART_DB_KEY)
+  for (const piece of ['ZQOTHER', '소재가 부드럽고', 'onerror', '"height"', '"weight"']) assert.ok(!raw.includes(piece), piece)
+  assert.ok(!created.some((e) => e.textContent === '사이즈표 모음 비우기'), '관리 버튼은 카드에 보이지 않아요(웹 사이즈표 탭에서 관리)')
+  // 사이즈표를 못 읽은 상품은 저장하지 않고 버튼도 없다
+  const noChartStore = new Map()
+  const nc = await runContentInFakeDom(wrapBody(NOCHART_HTML), {}, {}, noChartStore)
+  assert.equal(noChartStore.has(SIZE_CHART_DB_KEY), false)
+  assert.ok(!nc.created.some((e) => e.textContent === '사이즈표 모음 비우기'))
+})
+
+test('사이즈표 DB: 웹 화면(서버 렌더)에 목록·점수 근거·저장 위치 안내·비우기 버튼이 있다', async () => {
+  const db = createSizeChartDb(chartMemAdapter())
+  await db.put(rec({ brand: '나이키' }), 1000)
+  const entries = await db.list()
+  const html = render(WEB.SizeChartLibrary, { db, initialEntries: entries, onBack: noop })
+  const text = textOf(html)
+  assert.ok(text.includes('사이즈표 모음 1') && text.includes('Nike Club Fleece Hoodie') && text.includes('BV2654-010'))
+  assert.ok(text.includes('사이즈표 모음 비우기') && text.includes('검색'))
+  assert.ok(!text.includes('아직 저장된 사이즈표가 없어요'))
+  const empty = textOf(render(WEB.SizeChartLibrary, { db, initialEntries: [], onBack: noop }))
+  assert.ok(empty.includes('아직 저장된 사이즈표가 없어요'))
+  assert.ok(/<button[^>]*disabled[^>]*>사이즈표 모음 비우기/.test(render(WEB.SizeChartLibrary, { db, initialEntries: [], onBack: noop })))
+})
+
+// ---- 브랜드 지역 · 사이즈 체계 · 지역 오프셋 · 자세한 근거 (모두 직접 만든 가짜 입력이에요. 실제 사이트/규격 원문 확인이나 정확도 측정이 아니에요) ----
+test('브랜드 지역: 근거별로 점수를 합산하고, 근거가 없거나 엇갈리면 unknown', () => {
+  const kinds = (r) => r.evidence.map((e) => e.kind)
+  const dict = classifyBrandRegion({ brand: '유니클로' })
+  assert.deepEqual([dict.region, kinds(dict)], ['jp', ['brandDict']])
+  assert.equal(dict.estimated, true)
+  assert.equal(classifyBrandRegion({ name: 'Nike Club Fleece Hoodie' }).region, 'us', '브랜드 칸이 비면 상품명 앞쪽 별칭')
+  assert.equal(classifyBrandRegion({ originLabel: '일본 브랜드' }).region, 'jp')
+  assert.equal(classifyBrandRegion({ optionLabels: ['US 8', 'US 9'] }).region, 'us')
+  assert.equal(classifyBrandRegion({ optionLabels: ['JP 26', 'JP 27'] }).region, 'jp')
+  assert.equal(classifyBrandRegion({ optionLabels: ['EU 40', 'EU 41'] }).region, 'eu')
+  assert.equal(classifyBrandRegion({ optionLabels: ['250', '260', '270'] }).evidence[0].kind, 'sizeNotation')
+  assert.equal(classifyBrandRegion({ priceCurrency: 'jpy', url: 'https://shop.example/p/1' }).evidence[0].kind, 'currency')
+  const both = classifyBrandRegion({ priceCurrency: 'JPY', url: 'https://item.example.co.jp/p/1' })
+  assert.deepEqual([both.region, both.scores.jp], ['jp', REGION_SCORE.currency + REGION_SCORE.domain])
+  assert.equal(classifyBrandRegion({ priceText: '12,000엔' }).evidence[0].region, 'jp')
+  // 합산: 브랜드 사전(미국 3) + 사이즈 표기(미국 2) → 미국, 근거 2개
+  const sum = classifyBrandRegion({ brand: 'Nike', optionLabels: ['US 9'] })
+  assert.deepEqual([sum.region, sum.scores.us, sum.evidence.length, sum.confidence], ['us', 5, 2, 'high'])
+  // 근거 없음 / 약한 근거 하나(도메인만) / 동점 → unknown
+  const none = classifyBrandRegion({ brand: '무명브랜드', name: '아무 상품', url: 'https://shop.example/p/1' })
+  assert.deepEqual([none.region, none.evidence.length], ['unknown', 0])
+  assert.equal(classifyBrandRegion({}).region, 'unknown')
+  assert.equal(classifyBrandRegion({ url: 'https://shop.example.co.kr/p/1' }).region, 'unknown', '도메인만으로는 판단하지 않아요')
+  assert.equal(classifyBrandRegion({ brand: 'Nike', originLabel: '일본 브랜드' }).region, 'jp', '쇼핑몰 표시가 사전보다 높은 점수')
+  assert.equal(classifyBrandRegion({ brand: 'Nike', priceCurrency: 'JPY', optionLabels: ['JP 26'], originLabel: '' }).region, 'unknown', '3점 대 3점이면 판단하지 않아요')
+  // 사전의 모든 항목은 추정 표시를 달고 있어요
+  assert.ok(Object.values(BRAND_REGION_DICT).every((v) => v.estimated === true))
+})
+
+test('브랜드 지역: 화면 한 줄에 (추정)과 근거가 들어가고, 키는 판단 못 하면 null', () => {
+  const line = regionLine(classifyBrandRegion({ brand: '유니클로', url: 'https://www.uniqlo.co.jp/p/1' }))
+  assert.ok(line.startsWith('브랜드 지역: 일본(추정) 근거: ') && line.includes('브랜드 사전(추정)') && line.includes('도메인'), line)
+  assert.ok(regionLine(classifyBrandRegion({})).includes('알 수 없음'))
+  assert.equal(regionKeyOf({ brand: 'Nike' }), 'us')
+  assert.equal(regionKeyOf({ brand: '무명' }), null)
+  assert.ok(REGION_HYPOTHESIS_NOTE.includes('검증 전 가설') && !/\d+\s*cm/.test(REGION_HYPOTHESIS_NOTE), '가설 문구에 고정 수치가 없다')
+})
+
+test('사이즈 체계 변환표: 모든 값에 근사/출처 확인 필요 플래그가 있고, 없는 값은 만들지 않는다', () => {
+  const kr = representativeMeasure({ category: 'top', gender: 'male', label: '100' })
+  assert.deepEqual(kr.measures, { chest: 100 })
+  assert.deepEqual([kr.approximate, kr.needsSource, kr.flag], [true, true, SIZE_SYSTEM_FLAG])
+  assert.equal(SIZE_SYSTEM_FLAG, '근사/출처 확인 필요')
+  assert.equal(representativeMeasure({ category: 'top', gender: null, label: '100' }), null, '성별을 모르면 숫자 호칭을 풀지 않는다')
+  assert.equal(representativeMeasure({ category: 'top', gender: 'female', label: '100' }), null)
+  assert.equal(representativeMeasure({ category: 'top', gender: 'male', label: 'M' }), null, '알파벳은 근거를 확인하지 못해 비워 둔다')
+  assert.equal(representativeMeasure({ category: 'top', gender: 'male', label: '97' }), null)
+  assert.deepEqual(representativeMeasure({ category: 'bottom', label: '30' }).measures, { waist: 76.2 })
+  assert.deepEqual(representativeMeasure({ category: 'shoes', label: '260' }).measures, { footLength: 260 })
+  assert.ok([representativeMeasure({ category: 'bottom', label: '30' }), representativeMeasure({ category: 'shoes', label: '260' })].every((m) => m.approximate && m.needsSource && m.flag === SIZE_SYSTEM_FLAG))
+  const hint = sizeSystemHint({ category: 'top', gender: 'male', optionLabels: ['95', '100', '100', 'XL'] })
+  assert.deepEqual(hint.lines.length, 2)
+  assert.ok(hint.title.includes(SIZE_SYSTEM_FLAG) && hint.note.includes('추천 계산에는 쓰지 않았어요'))
+  assert.equal(sizeSystemHint({ category: 'top', gender: 'male', optionLabels: ['S', 'M'] }), null)
+  assert.ok(readFileSync(resolvePath(import.meta.dirname, '../docs/사이즈체계_출처확인.md'), 'utf8').includes('확인 TODO'), '출처 확인 문서가 있다')
+})
+
+test('지역 오프셋: 같은 지역 표본이 충분하면 모델에 쌓이고, 부족하면 0, 브랜드 오프셋이 있으면 브랜드가 우선', () => {
+  const reg = (region, n, tag, label = 'small') => Array.from({ length: n }, (_, i) => ({ id: `r-${region}-${tag}${i}`, cat: 'top', brand: `${tag}${i % 10}`, region, label, w: 1, e: { chest: 10 }, d: 20000 }))
+  const few = trainModel(reg('us', LEARN.regionMin - 1, 'f'), EASE_RULES)
+  assert.equal(few.regions, undefined, '표본이 모자라면 지역 오프셋을 만들지 않는다')
+  assert.equal(resolveLearned(few, 'top', null, 'us').offset, 0)
+  const some = trainModel(reg('us', 10, 'a'), EASE_RULES)
+  const many = trainModel(reg('us', 60, 'b'), EASE_RULES)
+  const o10 = some.regions.top.us.offset
+  const o60 = many.regions.top.us.offset
+  assert.ok(o10 > 0 && o60 > o10 && o60 <= LEARN.maxRegionOffset, `0 < ${o10} < ${o60} <= ${LEARN.maxRegionOffset}`)
+  const r = resolveLearned(many, 'top', 'nobrand', 'us')
+  assert.deepEqual([r.offset, r.offsetSource, r.regionSamples], [o60, 'region', 60])
+  assert.deepEqual([resolveLearned(many, 'top', null, 'jp').offset, resolveLearned(many, 'top', null, null).offset], [0, 0], '다른 지역·지역 모름은 보정 0')
+  assert.equal(resolveLearned(many, 'bottom', null, 'us').offset, 0, '다른 종류에는 적용 안 됨')
+  // 브랜드 오프셋(3건 이상 브랜드)이 있으면 지역 값을 더하지 않고 브랜드 값을 쓴다
+  const mixed = trainModel([...reg('us', 30, 'c'), ...synth('top', 'zbrand', 'true', 6, 8, 20000, 'zb').map((x) => ({ ...x, region: 'us' }))], EASE_RULES)
+  const m = resolveLearned(mixed, 'top', 'zbrand', 'us')
+  assert.equal(m.offset, m.brandOffset)
+  assert.notEqual(m.offset, m.regionOffset)
+  assert.ok(m.regionOffset > 0, '지역 값은 따로 계산돼 있다')
+  // 지역을 모르는 샘플은 지역 집계에 들어가지 않는다
+  assert.equal(trainModel(synth('top', 'q', 'small', 30, 14), EASE_RULES).regions, undefined)
+})
+
+await atest('지역 오프셋: 샘플에 지역이 담기고, 지역 학습값이 같은 지역 상품의 판정만 바꾼다 (되돌리면 실패)', async () => {
+  const withNike = toSamples(lrnProduct({ brand: 'Nike' }))
+  assert.ok(withNike.length > 0 && withNike.every((x) => x.region === 'us'))
+  assert.ok(toSamples(lrnProduct()).every((x) => !('region' in x)), '지역을 모르면 담지 않는다')
+  const model = trainModel(Array.from({ length: 40 }, (_, i) => ({ id: `u${i}`, cat: 'top', brand: `b${i % 20}`, region: 'us', label: 'small', w: 1, e: { chest: 16 }, d: 20000 })), EASE_RULES)
+  const us = generateFitComment(profile, lrnProduct({ brand: 'Nike', url: '' }), {}, model)
+  const none = generateFitComment(profile, lrnProduct({ brand: '무명', url: 'https://shop.example/p/1' }), {}, model)
+  const baseline = generateFitComment(profile, lrnProduct({ brand: 'Nike', url: '' }), {}, null)
+  assert.equal(us.evidence.offsetSource, 'region')
+  assert.ok(us.evidence.offsetValue > 0)
+  assert.equal(none.evidence.offsetSource, null)
+  assert.equal(none.evidence.offsetValue, 0)
+  assert.notEqual(us.perSize.map((p) => p.score).join(), none.perSize.map((p) => p.score).join(), '같은 지역 상품만 점수가 달라진다')
+  assert.equal(baseline.evidence.offsetSource, null)
+  assert.equal(us.regionInfo.region, 'us')
+})
+
+await atest('자세한 근거 줄: 후기 건수·제외, 학습값 샘플 수, 브랜드/지역 보정, 부위별 여유분, 브랜드 지역이 나오고 정확도처럼 보이는 문구는 없다', async () => {
+  const model = trainModel([...synth('top', null, 'small', 10, 12), ...synth('top', null, 'true', 10, 20)], EASE_RULES)
+  const base = lrnProduct()
+  const bad = { gender: 'male', height: 300, weight: 70, size: 'M', fit: 'small', text: '불가능한 키' }
+  const r = generateFitComment(profile, { ...base, brand: 'Nike', reviews: [...base.reviews, bad] }, {}, model)
+  const d = describeEvidence(r.evidence, r.confidence).details
+  const all = d.join('\n')
+  assert.ok(d.some((l) => l.startsWith('후기 근거: 불러온 후기 21건 중 이상치 제외 1건')), all)
+  assert.ok(d.includes('학습값: 사용(이 종류 샘플 20건, 이 브라우저에 모은 후기 기준)'), all)
+  assert.ok(d.some((l) => l.startsWith('브랜드·지역 보정: 없음(0cm')), all)
+  assert.ok(d.some((l) => l.startsWith('브랜드 지역: 미국(추정) 근거: ')), all)
+  assert.ok(d.some((l) => l.startsWith('부위별 여유분 판정: ') && /가슴 \+?-?\d/.test(l)), all)
+  assert.ok(!d.some((x) => x.includes('센 값이고')), '반복 고지 줄은 빼요')
+  assert.ok(!/정확도 \d|\d+\s*%\s*정확/.test(all))
+  // 학습값이 없으면 학습 줄은 나오지 않고 후기·부위·지역 줄은 나온다
+  const plain = describeEvidence(generateFitComment(profile, base, {}, null).evidence, 'low').details.join('\n')
+  assert.ok(plain.includes('후기 근거') && plain.includes('부위별 여유분 판정') && !plain.includes('학습값'))
+  assert.deepEqual(describeEvidence({}, 'low').details, [])
+})
+
+await atest('지역·근거 표시: 확장 카드(가짜 DOM, vm)에 브랜드 지역(추정)과 자세한 근거가 나오고, 사이즈표가 없으면 변환표 참고값이 플래그와 함께 나온다', async () => {
+  const ld = '<script type="application/ld+json">{"@type":"Product","name":"x","brand":{"name":"나이키"},"offers":{"priceCurrency":"USD"}}</script>'
+  const { texts } = await runContentInFakeDom(wrapBody(ld + VIEW_HTML(chartTable(OPTION_LIST_LABELS()))))
+  assert.ok(!texts.some((t) => t.includes('분석 중 문제가 생겼어요')))
+  assert.ok(texts.includes('브랜드 지역') && texts.some((t) => t.startsWith('미국(추정) 근거: ') && t.includes('브랜드 사전(추정)') && t.includes('통화 USD')), '지역 근거 줄')
+  assert.ok(texts.includes('추천에 쓰인 근거 (자세히)'))
+  assert.ok(texts.includes('후기 근거') && texts.some((t) => t.startsWith('불러온 후기 ')))
+  assert.ok(texts.includes('부위별 여유분 판정'))
+  assert.ok(!texts.some((t) => t.includes('검증 전 가설')), '가설 긴 안내는 카드에서 뺐어요(지역 줄의 "(추정)"으로 충분)')
+  const unknown = await runContentInFakeDom(VIEW_HTML(chartTable(OPTION_LIST_LABELS())))
+  assert.ok(unknown.texts.some((t) => t.startsWith('알 수 없음')), '근거가 없으면 알 수 없음')
+  // 판단 결과 자체는 analyzePage에도 담겨요
+  const out = analyzePage(fakeDocument(wrapBody(ld + VIEW_HTML(chartTable(OPTION_LIST_LABELS())))), 'https://shop.example/products/1', buildProfile({ gender: 'male', height: '175', weight: '70', preferredFit: 'regular' }).profile, '0.1.0')
+  assert.equal(out.regionInfo.region, 'us')
+  assert.ok(out.details.length >= 3)
+})
+
+test('지역·근거 표시: 웹 결과 화면(서버 렌더)에 브랜드 지역(추정)·자세한 근거·가설 안내가 나오고, 사이즈표가 없으면 변환표 참고값이 나온다', () => {
+  const clothing = { ...PRODUCTS['https://shop-a.example.com/goods/12345'], source: 'demo', brand: 'Nike' }
+  const props = { product: clothing, profile, calibration: {}, feedbackCount: 0, onFeedback: noop, onRestart: noop, wardrobe: [], onSaveWardrobe: noop }
+  const text = textOf(render(WEB.ResultView, props))
+  assert.ok(text.includes('브랜드 지역: 미국(추정) 근거: 브랜드 사전(추정): 미국'), '지역 줄')
+  assert.ok(text.includes('후기 근거: 불러온 후기') && text.includes('부위별 여유분 판정:'))
+  assert.ok(!text.includes('검증 전 가설'), '가설 긴 안내는 결과 화면에서 뺐어요')
+  const noChart = textOf(render(WEB.FitComment, { result: generateFitComment(profile, { name: '셔츠', category: 'top', optionLabels: ['95', '100'], reviews: [], sizeChart: null, targetGender: { gender: 'male' } }, {}, null) }))
+  assert.ok(noChart.includes('사이즈 표기 참고값(근사/출처 확인 필요)') && noChart.includes('100 → 가슴둘레 호칭 약 100cm'))
+})
+
+import { reviewBodyEstimate } from '../src/lib/reviewBodyEstimate.js'
+
+test('후기 추정: 내 체형과 가장 비슷한 후기 한 건의 역산값을 그대로 쓰고, 직접 잰 부위는 건드리지 않고, 어깨·기장도 후기로 역산한다 (가짜 데이터)', () => {
+  const chart = { L: { shoulder: 48, chest: 108 }, M: { shoulder: 46, chest: 100 } }
+  const base = { shoulder: 45.5, chest: 97.5, topLength: 68 }
+  const run = (reviews, measured = new Set(), measuresOf = (s) => chart[s]) => reviewBodyEstimate({ values: base, measured, reviews, measuresOf, rules: EASE_RULES })
+  // 정사이즈 가슴 둘레 여유 (4+8)/2=6 → L(108) 역산 102. 후기 1건만 있어도 그 값을 써요.
+  assert.equal(run([{ size: 'L', fit: 'true', similarity: 100 }]).values.chest, 102)
+  // 여러 건이면 유사도가 가장 높은 한 건: M(100)-6=94이 아니라 L(108)-6=102 (유사도 90 vs 70)
+  const r = run([{ size: 'M', fit: 'true', similarity: 70 }, { size: 'L', fit: 'true', similarity: 90 }])
+  assert.equal(r.values.chest, 102)
+  assert.equal(r.reviewParts.chest.n, 2)
+  assert.equal(r.reviewParts.chest.similarity, 90)
+  const measured = run([{ size: 'L', fit: 'true', similarity: 100 }], new Set(['chest']))
+  assert.equal(measured.values.chest, 97.5, '직접 잰 가슴은 그대로')
+  assert.ok(!measured.reviewParts.chest)
+  // '작아요'는 더 큰 몸으로 역산해요
+  assert.ok(run([{ size: 'L', fit: 'small', similarity: 100 }]).values.chest > 102)
+  // 어깨·기장도 후기로 역산해요: L(어깨 48, 총장 72)을 정사이즈로 샀다면 어깨는 48-3=45, 기장은 72-0=72
+  const all = run([{ size: 'L', fit: 'true', similarity: 100 }], new Set(), () => ({ shoulder: 48, chest: 108, topLength: 72 }))
+  assert.equal(all.values.shoulder, 45)
+  assert.equal(all.values.topLength, 72)
+  assert.ok(all.reviewParts.shoulder && all.reviewParts.topLength)
+})
+
+test('단계형 추천: 키·몸무게만이면 비슷한 체형 후기 2건을 우선하고, 가슴을 직접 재면 실측 비교를 우선한다 (가짜 데이터)', () => {
+  const product = {
+    name: '스웻셔츠', mall: 'shop', category: 'top',
+    sizeChart: { measures: { M: { shoulder: 47, chest: 104 }, L: { shoulder: 49, chest: 112 } } },
+    reviews: [
+      { id: 1, nick: 'a', rating: 5, text: '정사이즈', gender: 'male', height: 175, weight: 70, size: 'L', fit: 'true' },
+      { id: 2, nick: 'b', rating: 5, text: '정사이즈', gender: 'male', height: 176, weight: 70, size: 'L', fit: 'true' },
+    ],
+    notes: [],
+  }
+  const simple = { gender: 'male', height: 175, weight: 70, preferredFit: 'regular', usual: { top: '', bottom: '' }, measurements: {} }
+  const r = generateFitComment(simple, product)
+  assert.equal(r.detailed, false)
+  assert.equal(r.recommendedSize, 'L', '키·몸무게만이면 후기 우선')
+  assert.ok(r.reviewParts.chest, '가슴은 후기로 보정')
+  assert.ok(r.note.includes('비슷한 체형 후기를 우선'))
+  const cmp = compareSizes({ chart: product.sizeChart, bodyValues: r.bodyValues, measured: r.measured, category: 'top', reviewParts: r.reviewParts })
+  assert.equal(cmp.sizes[0].rows.find((x) => x.part === 'chest').bodyKind, 'review', '비교 표에 (후기 추정)')
+  const det = generateFitComment({ ...simple, measurements: { chest: 96 } }, product)
+  assert.equal(det.detailed, true)
+  assert.equal(det.recommendedSize, 'M', '가슴을 재면 실측 비교 우선')
+  assert.equal(det.bodyValues.chest, 96)
+})
+
+
+// ---- 중고 판매글 분석 (번개장터·후르츠패밀리). 아래 글·HTML은 전부 직접 만든 가짜예요. 실제 사이트에서 확인한 것이 아니에요 ----
+const usedProfile = buildProfile({ gender: 'male', height: '175', weight: '70', preferredFit: 'regular' }).profile
+const U_TITLE = '[M] 나이키 Club Fleece Hoodie 후드 티셔츠'
+
+test('중고 판매글 파서: 오버사이즈 어깨(68)와 어깨선 기준이 아닌 소매 길이(89=화장)도 읽는다', () => {
+  const r = parseListingText('Maison Margiela 소매 배색 포인트 니트\n총장(상의)\n56 cm\n어깨 너비\n68 cm\n가슴 단면\n64 cm\n소매 길이\n89 cm', { title: 'Maison Margiela 소매 배색 포인트 니트' })
+  assert.equal(r.counts.droppedCount, 0)
+  assert.ok(r.counts.measureCount === 4, JSON.stringify(r.counts))
+})
+
+test('옷장 상품 보기 주소: 후기 전체보기에서 보내도 상품 메인 주소로 저장된다', () => {
+  const env = (url) => sanitizeItem({ product: { name: '니트', mall: 'musinsa.com', category: 'top', url }, size: 'M', measures: { chest: 100 }, verdicts: [] })
+  assert.equal(env('https://www.musinsa.com/review/goods/1234567?sort=new').product.url, 'https://www.musinsa.com/products/1234567')
+  assert.equal(env('https://www.musinsa.com/products/1234567').product.url, 'https://www.musinsa.com/products/1234567')
+})
+
+test('서버가 사이즈표를 못 읽은 상품: 직접 붙여넣은 사이즈표로 판정한다', () => {
+  const chart = buildSizeChart(manualChartRows('어깨 가슴 총장', 'M 46 106 68\nL 48 112 70\n잘못된 줄'), 'top')
+  assert.ok(chart && chart.rows.length === 2)
+  const base = { url: 'https://shop.example/p/9', source: 'live', name: '셔츠', category: 'top', sizeChart: null, reviews: [], notes: [] }
+  const before = generateFitComment(profile, base)
+  const after = generateFitComment(profile, { ...base, sizeChart: chart })
+  assert.equal(before.perSize.length, 0)
+  assert.ok(after.perSize.length === 2 && ['M', 'L'].includes(after.recommendedSize))
+  assert.deepEqual(manualChartRows('어깨 가슴', 'M 1'), []) // 개수가 안 맞는 줄은 버려요
+})
+
+test('사이즈표 열 이름: 총길이·상의길이·옷길이도 옷 총장으로 읽어 어깨·가슴·팔길이와 함께 반영한다', () => {
+  for (const h of ['총길이', '총 길이', '상의길이', '옷길이', '총기장', '총장']) {
+    const c = buildSizeChart([[['사이즈', '어깨', '가슴', '팔길이', h], ['M', '57', '58', '62', '71'], ['L', '59', '60', '63', '73']]], 'top')
+    assert.deepEqual(c.measures.M, { shoulder: 57, chest: 116, arm: 62, topLength: 71 }, h)
+  }
+})
+
+test('후기 전체보기 주소(쿼리 포함)는 상품 메인 주소로 바뀐다', () => {
+  assert.equal(productUrlOfReviewPage('https://www.musinsa.com/review/goods/996501?gf=A'), 'https://www.musinsa.com/products/996501')
+  assert.equal(productUrlOfReviewPage('https://www.musinsa.com/products/996501'), null)
+})
+
+test('판정 보정: 브랜드 오프셋은 폭 부위에만, 80cm 넘는 소매는 화장으로 환산', () => {
+  const body = { chest: 105.6, topLength: 73.8, arm: 62 }
+  const m = { chest: 122, topLength: 68.5, arm: 62 }
+  const plain = partVerdicts(body, m, 'top', {}, null)
+  const shifted = partVerdicts(body, m, 'top', {}, { offset: 8, rules: {} })
+  const by = (r, k) => r.find((x) => x.part === k)
+  assert.equal(by(shifted, 'topLength').verdict, by(plain, 'topLength').verdict, '브랜드 오프셋이 기장 판정을 밀면 안 돼요')
+  assert.equal(by(shifted, 'arm').level, by(plain, 'arm').level)
+  assert.equal(by(shifted, 'chest').verdict, by(plain, 'chest').verdict, '보정이 라벨을 밀면 안 돼요')
+  const c = buildSizeChart([[['사이즈', '어깨', '가슴', '소매길이'], ['M', '50', '61', '91']]], 'top')
+  assert.equal(c.measures.M.arm, 66, '91 - 어깨 50/2')
+})
+
+test('중고 가격 비교: 새 상품 최저가와 견준 문장', () => {
+  assert.match(usedVsNewText(60000, 100000), /약 40% 저렴/)
+  assert.match(usedVsNewText(120000, 100000), /비싸요/)
+  assert.equal(usedVsNewText(0, 100000), '')
+})
+
+test('중고 분석 → 옷장 항목: 판매 사이즈·실측·판정이 담기고, 주소가 없으면 겹치지 않는 가짜 주소, 판정 없거나 신발이면 담지 않는다', () => {
+  const prof = { gender: 'male', height: 175, weight: 70, preferredFit: 'regular', shape: {} }
+  const r = analyzeUsedListing({ title: '[L] 나이키 후드티', text: '[L] 나이키 후드티\n가슴단면 55 총장 70 어깨 47 소매 60', photos: ['https://img.example/a.jpg'] }, prof)
+  const a = usedWardrobeItem(r, { profile: prof, now: 1 })
+  const b = usedWardrobeItem(r, { profile: prof, now: 2 })
+  assert.equal(a.size, 'L')
+  assert.equal(a.product.category, 'top')
+  assert.equal(a.measures.chest, 110)
+  assert.ok(a.verdicts.length >= 3 && a.verdicts.every((v) => v.key && v.label && v.verdict))
+  assert.ok(a.product.url.startsWith('used:') && a.product.url !== b.product.url)
+  assert.equal(a.product.image, 'https://img.example/a.jpg')
+  assert.equal(usedWardrobeItem(r, { url: 'https://m.bunjang.co.kr/products/1' }).product.url, 'https://m.bunjang.co.kr/products/1')
+  assert.ok(usedWardrobeItem(r, { url: 'javascript:alert(1)' }).product.url.startsWith('used:'))
+  assert.equal(usedWardrobeItem(analyzeUsedListing({ title: '그냥 옷', text: '그냥 옷' }, prof)), null)
+  assert.equal(JSON.stringify(a).includes('나이키 후드티\n'), false) // 판매글 본문은 저장하지 않아요
+  const env = buildUsedExportEnvelope(r, { url: 'https://m.bunjang.co.kr/products/1' })
+  assert.equal(env.item.size, 'L')
+  assert.equal(env.item.product.url, 'https://m.bunjang.co.kr/products/1')
+  assert.equal(parseImportText(JSON.stringify(env)).ok, true) // 웹 옷장 가져오기를 통과해요
+})
+
+test('중고 판매글 파서: 사이즈 표기(알파벳·숫자·FREE·신발 mm·허리 인치)와 브랜드·모델·품번을 읽는다', () => {
+  const a = parseListingText('사이즈: L\n품번: BV2654-010', { title: '나이키 Club Fleece 후드 L' })
+  assert.deepEqual(a.sizes.map((x) => x.label), ['L'])
+  assert.equal(a.brand.key, 'nike')
+  assert.equal(a.code, 'BV2654-010')
+  assert.ok(a.model.includes('Club Fleece') && !/\bL$/.test(a.model))
+  assert.deepEqual(parseListingText('셔츠 100사이즈').sizes.map((x) => [x.label, x.kind]), [['100', 'kr-top']])
+  assert.deepEqual(parseListingText('프리사이즈 FREE size 가디건').sizes.map((x) => x.label), ['FREE'])
+  const shoe = parseListingText('뉴발란스 530 270mm 새상품', { title: '뉴발란스 530 270' })
+  assert.equal(shoe.category, 'shoes')
+  assert.ok(shoe.sizes.some((x) => x.label === '270' && x.kind === 'mm'))
+  const jeans = parseListingText('리바이스 501 청바지 W32 허리 40 허벅지 30')
+  assert.ok(jeans.sizes.some((x) => x.label === '32' && x.kind === 'inch') && jeans.category === 'bottom')
+  assert.ok(!parseListingText('S급 상태 좋아요 직거래').sizes.length, 'S급은 사이즈가 아니라 상태')
+  assert.equal(parseListingText('번호: 없음').code, '')
+})
+
+test('중고 판매글 파서: 실측 줄(가슴·총장·어깨·소매), 단면이면 ×2, cm 생략, 둘레는 그대로', () => {
+  const p = parseListingText('가슴단면 55cm 총장 70 어깨 47 소매 60', { title: '후드 티셔츠' }).measuresBySize.default
+  assert.equal(p.chest.cm, 110)
+  assert.equal(p.chest.kind, 'section')
+  assert.equal(p.topLength.cm, 70, 'cm 생략도 읽어요')
+  assert.equal(p.shoulder.cm, 47)
+  assert.equal(p.arm.cm, 60)
+  const circ = parseListingText('가슴둘레 108 어깨 46', { title: '셔츠' }).measuresBySize.default
+  assert.equal(circ.chest.cm, 108)
+  assert.equal(circ.chest.kind, 'circ')
+  const trail = parseListingText('가슴 55(단면) 총장 70', { title: '티셔츠' }).measuresBySize.default
+  assert.equal(trail.chest.cm, 110, '뒤에 붙은 (단면)도 인식')
+  const bare = parseListingText('단면 55 총장 70', { title: '맨투맨' }).measuresBySize.default
+  assert.equal(bare.chest.cm, 110)
+  assert.equal(bare.chest.inferred, true, '부위 없는 단면은 가슴으로 짐작한 값이라 표시')
+  const bottom = parseListingText('허리 40 밑위 30 허벅지 30 총장 100', { title: '청바지' }).measuresBySize.default
+  assert.equal(bottom.waist.cm, 80)
+  assert.equal(bottom.thigh.cm, 60)
+  assert.equal(bottom.rise.cm, 30)
+  assert.equal(bottom.inseam.cm, 100)
+  assert.equal(parseListingText('허리 30인치', { title: '청바지' }).measuresBySize.default.waist.cm, 76.2)
+})
+
+test('중고 판매글 파서: 비현실적인 값은 버리고 단면/둘레가 애매한 값도 버리며 건수를 센다', () => {
+  const r = parseListingText('가슴 5 어깨 200 소매 999 총장 3 허리 72 가슴단면 55', { title: '티셔츠' })
+  const d = r.measuresBySize.default
+  assert.deepEqual(Object.keys(d).sort(), ['chest', 'waist'].sort())
+  assert.equal(d.chest.cm, 110)
+  assert.equal(d.waist.cm, 72, '72는 허리 둘레로만 가능한 값')
+  assert.ok(r.counts.droppedCount >= 4)
+  const amb = parseListingText('가슴 72', { title: '티셔츠' })
+  assert.deepEqual(amb.measuresBySize, {}, '72는 단면(×2=144)일 수도 둘레일 수도 있어 쓰지 않아요')
+  assert.equal(amb.counts.ambiguousCount, 1)
+  assert.deepEqual(parseListingText('상품 가격 100 제품 55', { title: '티셔츠' }).measuresBySize, {}, '상품·제품의 "품"은 가슴으로 읽지 않아요')
+})
+
+test('중고 판매글 파서: 사이즈별 실측(M: …, L: …)은 사이즈별로 나눠 읽는다', () => {
+  const r = parseListingText('M 가슴 55 총장 70\nL 가슴 58 총장 72', { title: '후드 티셔츠' })
+  assert.deepEqual(r.namedSizes, ['M', 'L'])
+  assert.equal(r.measuresBySize.M.chest.cm, 110)
+  assert.equal(r.measuresBySize.L.chest.cm, 116)
+  assert.equal(r.measuresBySize.L.topLength.cm, 72)
+})
+
+const dbWith = async (...recs) => {
+  const db = createSizeChartDb(chartMemAdapter())
+  for (const r of recs) await db.put(r)
+  return db
+}
+
+test('중고 분석 판정 규칙: 핵심 부위가 없으면 판정하지 않고, 선호 핏에 따라 타이트/넉넉을 다르게 본다', () => {
+  assert.equal(usedVerdictFrom([], 'regular'), null)
+  assert.equal(usedVerdictFrom([{ part: 'topLength', level: 0 }], 'regular'), null, '총장만으로는 판정 안 함')
+  assert.equal(usedVerdictFrom([{ part: 'chest', level: 0 }], 'regular'), 'small')
+  assert.equal(usedVerdictFrom([{ part: 'chest', level: 1 }], 'regular'), 'small')
+  assert.equal(usedVerdictFrom([{ part: 'chest', level: 1 }], 'slim'), 'fit')
+  assert.equal(usedVerdictFrom([{ part: 'chest', level: 4 }], 'regular'), 'large')
+  assert.equal(usedVerdictFrom([{ part: 'chest', level: 4 }], 'relaxed'), 'fit')
+  assert.equal(usedVerdictFrom([{ part: 'chest', level: 2 }, { part: 'shoulder', level: 3 }], 'regular'), 'fit')
+})
+
+await atest('중고 분석 우선순위 1: 판매글 실측이 있으면 사이즈표 DB가 있어도 실측을 쓴다 (후기 없음 카드)', async () => {
+  const db = await dbWith(rec({ brand: '나이키', model: 'Nike Club Fleece Hoodie 후드 티셔츠', sizeChart: { ...CHART, measures: { S: { chest: 80 }, M: { chest: 82 } } } }))
+  const listing = { title: U_TITLE, text: `${U_TITLE}\n품번 BV2654-010\n가슴단면 51 총장 70 어깨 47 소매 60` }
+  const matches = await findChartMatches(db, usedSearchQuery(listing))
+  assert.ok(matches[0].score >= 90, '품번이 같아 DB 후보도 있음')
+  const r = analyzeUsedListing(listing, usedProfile, { chartMatches: matches })
+  assert.equal(r.status, 'used')
+  assert.equal(r.basis, 'listing')
+  assert.equal(r.verdict, 'fit')
+  assert.equal(r.verdictLabel, '맞음')
+  assert.equal(r.approx, false)
+  assert.ok(['low', 'medium'].includes(r.confidence), '확신도 높음은 주지 않아요')
+  assert.equal(r.confidence, 'medium')
+  assert.equal(r.noReviewNote, USED_NO_REVIEW_NOTE)
+  assert.equal(r.priority.find((x) => x.id === 'chart-db').state, 'skipped')
+  assert.ok(r.details.some((l) => l.startsWith('판매글에서 읽은 실측: 가슴 51 · ')), '단면 그대로(환산 표시 없음)')
+  assert.ok(r.details.some((l) => l.startsWith('가슴: 옷 51cm − 내 ')), '단면으로 보여줘요')
+  assert.ok(r.reasons.includes(USED_NO_REVIEW_NOTE))
+  // 작은 실측이면 '작음', 큰 실측이면 '큼'
+  assert.equal(analyzeUsedListing({ title: '티셔츠', text: '티셔츠 가슴단면 44 어깨 40' }, usedProfile).verdictLabel, '작음')
+  assert.equal(analyzeUsedListing({ title: '티셔츠', text: '티셔츠 가슴단면 66 어깨 58' }, usedProfile).verdictLabel, '큼')
+})
+
+await atest('중고 분석 우선순위 2: 판매글 실측이 없고 DB 점수가 기준 이상이면 DB 사이즈표를 쓰고 근사로 표시한다', async () => {
+  const db = await dbWith(rec({ brand: '나이키', model: 'Nike Club Fleece Hoodie 후드 티셔츠' }))
+  const listing = { title: U_TITLE, text: `${U_TITLE}\n품번 BV2654-010\n상태 좋아요` }
+  const r = analyzeUsedListing(listing, usedProfile, { chartMatches: await findChartMatches(db, usedSearchQuery(listing)) })
+  assert.equal(r.basis, 'chart-db')
+  assert.equal(r.approx, true)
+  assert.equal(r.verdictLabel, '맞음', 'M 가슴 106 vs 내 97.5')
+  assert.ok(r.basisLabel.includes('근사'))
+  assert.ok(r.details.some((l) => l.startsWith('사이즈표 DB(근사/추정): 점수 ') && l.includes('품번 정확 일치')))
+  assert.equal(r.priority.find((x) => x.id === 'listing').state, 'none')
+  // 점수가 기준 아래면 쓰지 않아요
+  const weak = [{ score: USED_DB_MIN_SCORE - 1, reasons: ['모델명 유사도 40%(+24)'], entry: { id: 'x', brand: 'a', model: 'b', category: 'top', sizeChart: CHART } }]
+  const r2 = analyzeUsedListing({ title: U_TITLE, text: U_TITLE }, usedProfile, { chartMatches: weak })
+  assert.notEqual(r2.basis, 'chart-db')
+  assert.ok(r2.priority.find((x) => x.id === 'chart-db').text.includes('기준'))
+  // 판매 사이즈를 모르면 DB 기준 추천 사이즈만 알려주고 판정은 하지 않아요
+  const r3 = analyzeUsedListing({ title: '나이키 Club Fleece Hoodie 후드 티셔츠', text: '나이키 Club Fleece Hoodie 후드 티셔츠 품번 BV2654-010' }, usedProfile, { chartMatches: await findChartMatches(db, usedSearchQuery({ title: '나이키 Club Fleece Hoodie 후드 티셔츠', text: '나이키 Club Fleece Hoodie 후드 티셔츠 품번 BV2654-010' })) })
+  assert.equal(r3.verdict, null)
+  assert.ok(r3.recommended)
+  assert.equal(r3.confidence, 'low')
+})
+
+test('중고 분석 우선순위 3: 실측도 DB도 없으면 사이즈 표기 기본값으로만 가늠하고 확신도는 낮음·근사/추정으로 표시한다', () => {
+  const r = analyzeUsedListing({ title: '뉴발란스 530 270', text: '뉴발란스 530 270mm 사이즈' }, usedProfile)
+  assert.equal(r.basis, 'default')
+  assert.equal(r.approx, true)
+  assert.equal(r.confidence, 'low')
+  assert.equal(r.verdictLabel, '맞음')
+  assert.ok(r.details.some((l) => l.startsWith('사이즈 표기 참고값(근사/출처 확인 필요)')))
+  assert.ok(r.details.some((l) => l.startsWith('브랜드 지역: 미국(추정)')))
+  const small = analyzeUsedListing({ title: '뉴발란스 530 250', text: '뉴발란스 530 250mm' }, usedProfile)
+  assert.equal(small.verdictLabel, '작음')
+  const big = analyzeUsedListing({ title: '뉴발란스 530 290', text: '뉴발란스 530 290mm' }, usedProfile)
+  assert.equal(big.verdictLabel, '큼')
+  // 국내 호칭(95/100/105)은 미국 브랜드로 추정되면 쓰지 않고, 근거가 없으면 판정하지 않아요
+  assert.equal(analyzeUsedListing({ title: '나이키 후드티 100', text: '나이키 후드티 100사이즈' }, usedProfile).basis, 'none')
+  const kr = analyzeUsedListing({ title: '무신사 스탠다드 셔츠 100', text: '셔츠 100사이즈 남성' }, usedProfile)
+  assert.equal(kr.basis, 'default')
+  const none = analyzeUsedListing({ title: '후드티', text: '후드티 상태 좋아요' }, usedProfile)
+  assert.equal(none.basis, 'none')
+  assert.equal(none.verdict, null)
+  assert.equal(none.verdictLabel, null)
+  assert.ok(none.headline.includes('근거가 부족'))
+})
+
+const BUNJANG_HTML = `<html><head><meta property="og:title" content="[L] 나이키 후드 티셔츠 ">
+<meta property="og:description" content="새상품 직거래 가능"><meta property="og:image" content="https://img.example.com/a.jpg"></head>
+<body><div class="product-description"><p>가슴단면 51</p><p>총장 70 어깨 47 소매 60</p></div><div class="comments">댓글 영역</div>
+<img src="https://img.example.com/b.jpg"><img src="data:image/png;base64,AAA"><img src="http://insecure.example/c.jpg"></body></html>`
+const FRUITS_HTML = `<html><head><script type="application/ld+json">{"@type":"Product","name":"Stussy 스투시 후드 M","description":"M 사이즈\\n가슴 단면 56 총장 71","image":["https://cdn.example.com/f1.jpg"],"offers":{"price":"85000","priceCurrency":"KRW"}}</script></head><body><h1>Stussy 후드</h1></body></html>`
+
+test('중고 판매글 읽기: 번개장터·후르츠패밀리 주소를 알아보고, og 태그·JSON-LD·본문 영역에서 제목·본문·가격·사진을 읽는다 (가짜 HTML)', () => {
+  assert.equal(usedSiteOf('https://m.bunjang.co.kr/products/1').id, 'bunjang')
+  assert.equal(usedSiteOf('https://bunjang.co.kr/products/1').id, 'bunjang')
+  assert.equal(usedSiteOf('https://www.fruitsfamily.com/products/1').id, 'fruitsfamily')
+  assert.equal(usedSiteOf('https://www.musinsa.com/products/1'), null)
+  assert.equal(usedSiteOf('https://evil-bunjang.co.kr.example.com/'), null, '비슷한 이름의 다른 도메인은 거부')
+  assert.ok(USED_SITES_NOTE.includes('추정') && USED_SITES_NOTE.includes('확인하지 못했어요'))
+  const b = readListing(fakeDocument(BUNJANG_HTML))
+  assert.equal(b.title, '[L] 나이키 후드 티셔츠')
+  assert.equal(b.description, '새상품 직거래 가능')
+  assert.ok(b.bodyText.includes('가슴단면 51') && b.bodyText.includes('총장 70'))
+  assert.ok(!b.bodyText.includes('댓글'))
+  assert.deepEqual(b.photos, ['https://img.example.com/a.jpg', 'https://img.example.com/b.jpg'], 'https 사진만, data:·http는 버림')
+  const f = readListing(fakeDocument(FRUITS_HTML))
+  assert.equal(f.title, 'Stussy 스투시 후드 M')
+  assert.equal(f.price.amount, 85000)
+  assert.equal(f.price.currency, 'KRW')
+  assert.deepEqual(f.photos, ['https://cdn.example.com/f1.jpg'])
+  assert.ok(listingText(f).includes('가슴 단면 56'))
+  assert.equal(isUsedListingPage(fakeDocument(BUNJANG_HTML), 'https://m.bunjang.co.kr/products/1'), true)
+  assert.equal(isUsedListingPage(fakeDocument(BUNJANG_HTML), 'https://shop.example/p/1'), false)
+  assert.equal(isUsedListingPage(fakeDocument('<html><body>x</body></html>'), 'https://m.bunjang.co.kr/'), false, '제목이 없으면 판매글로 보지 않아요')
+})
+
+test('중고 판매글: analyzePage가 중고 사이트 주소면 판매글 결과 카드를 만들고, 진단에는 건수만 담는다', () => {
+  const out = analyzePage(fakeDocument(BUNJANG_HTML), 'https://m.bunjang.co.kr/products/1', usedProfile, '0.1.0')
+  assert.equal(out.status, 'used')
+  assert.equal(out.site.name, '번개장터')
+  assert.equal(out.basis, 'listing')
+  assert.equal(out.verdictLabel, '맞음')
+  assert.equal(out.reviewViews, undefined, '후기 구역 없음')
+  assert.deepEqual(out.counts, { measureCount: 4, sizeCount: 1, droppedCount: 0, ambiguousCount: 0, photoCount: 2 })
+  const report = formatReport(out.diagnostics)
+  assert.ok(report.includes('중고 판매글 읽기: 실측 4개, 사이즈 표기 1개, 버린 값 0개, 사진 2개, 사용한 근거 판매글 실측, 알려진 중고 사이트 주소 예'))
+  for (const secret of ['나이키', '후드', '가슴단면', 'img.example.com', '직거래']) assert.ok(!report.includes(secret), `리포트에 판매글 글이 없어야 해요: ${secret}`)
+  // 읽을 글이 없으면 no-data(진단 포함, 리뷰 불러오기 대상 아님 표시)
+  const empty = analyzePage(fakeDocument('<html><body>x</body></html>'), 'https://fruitsfamily.com/x', usedProfile, '0.1.0')
+  assert.equal(empty.status, 'no-data')
+  assert.equal(empty.usedSite, true)
+  assert.ok(formatReport(empty.diagnostics).includes('사용한 근거 없음'))
+  // 중고 사이트가 아닌 주소에서는 기존 흐름 그대로
+  assert.notEqual(analyzePage(fakeDocument(BUNJANG_HTML), 'https://shop.example/p/1', usedProfile, '0.1.0').status, 'used')
+  // 중고 분석이 아닐 때 진단 리포트에는 중고 줄이 없다
+  assert.ok(!formatReport(collectDiagnostics(fakeDocument(BUNJANG_HTML), 'https://shop.example/p/1', '0.1.0')).includes('중고 판매글 읽기'))
+})
+
+await atest('중고 판매글 content.js(가짜 DOM, vm): 번개장터·후르츠패밀리 가짜 HTML이 결과 카드로 그려지고 후기 불러오기는 하지 않는다', async () => {
+  const b = await runContentInFakeDom(BUNJANG_HTML, { location: { href: 'https://m.bunjang.co.kr/products/1' } })
+  assert.ok(!b.texts.some((t) => t.includes('분석 중 문제가 생겼어요')), b.texts.join('|'))
+  assert.ok(b.texts.includes('맞음'), '판정 글자')
+  assert.ok(b.texts.some((t) => t.includes('후기 없이 계산했어요')))
+  assert.ok(b.texts.some((t) => t.startsWith('근거: 판매글 실측')))
+  assert.ok(b.texts.includes('판매글에서 읽은 실측') && b.texts.some((t) => t.startsWith('가슴 51') && !t.includes('둘레')))
+  assert.ok(b.texts.includes('문제가 있나요? 진단 리포트'))
+  assert.ok(!b.texts.some((t) => t.includes('리뷰 불러오는 중')), '중고 판매글은 후기 불러오기를 하지 않아요')
+  assert.ok(!b.texts.some((t) => t.includes('리뷰 원문')))
+  const f = await runContentInFakeDom(FRUITS_HTML, { location: { href: 'https://www.fruitsfamily.com/products/9' } })
+  assert.ok(f.texts.includes('맞음') || f.texts.includes('작음') || f.texts.includes('큼'))
+  assert.ok(f.texts.some((t) => t.startsWith('후르츠패밀리')) || f.texts.some((t) => t.includes('후르츠패밀리')))
+  assert.ok(!f.texts.some((t) => t.includes('분석 중 문제가 생겼어요')))
+  // 같은 HTML이라도 중고 사이트 주소가 아니면 중고 카드가 아니에요
+  const other = await runContentInFakeDom(BUNJANG_HTML)
+  assert.ok(!other.texts.some((t) => t.includes('후기 없이 계산했어요')))
+})
+
+await atest('중고 판매글 content.js(가짜 DOM, vm): 이 브라우저의 사이즈표 모음에 비슷한 상품이 있으면 DB 근거로 쓴다', async () => {
+  const store = new Map([[SIZE_CHART_DB_KEY, JSON.stringify({ schemaVersion: SIZE_CHART_DB_VERSION, entries: [toEntry(rec({ brand: '나이키', model: 'Nike Club Fleece Hoodie 후드 티셔츠' }))].map((e) => ({ ...e, id: 'e1' })) })]])
+  const html = `<html><head><meta property="og:title" content="[M] 나이키 Club Fleece Hoodie 후드 티셔츠"><meta property="og:description" content="품번 BV2654-010 새상품"></head><body></body></html>`
+  const { texts } = await runContentInFakeDom(html, { location: { href: 'https://bunjang.co.kr/products/5' } }, {}, store)
+  assert.ok(texts.some((t) => t.startsWith('근거: 사이즈표 DB(근사) (근사/추정)')), texts.filter((t) => t.includes('근거')).join('|'))
+  assert.ok(texts.includes('사이즈표 DB(근사/추정)') && texts.some((t) => t.startsWith('점수 ')))
+})
+
+await atest('중고 판매글 웹: 중고 상품 분석 화면이 후기 없는 결과와 우선순위 근거를 보여주고, 꺼진 기능(사진 찾기)과 개발용 안내는 숨기며 App에 연결돼 있다', async () => {
+  const result = analyzeUsedListing({ title: U_TITLE, text: `${U_TITLE}\n가슴단면 51 총장 70 어깨 47` }, usedProfile)
+  const html = render(WEB.UsedListing, { profile: usedProfile, db: null, imageSearcher: createImageSearcher(null), onBack: noop, initialResult: result })
+  const text = textOf(html)
+  assert.ok(text.includes('중고 상품 분석') && text.includes('중고 판매글'))
+  assert.ok(text.includes('맞음') && text.includes('근거: 판매글 실측'))
+  assert.ok(text.includes(USED_NO_REVIEW_NOTE) && text.includes('근거 우선순위: ① 판매글 실측'))
+  assert.ok(!text.includes(IMAGE_SEARCH_DISABLED_TEXT) && !text.includes(LABEL_OCR_DISABLED_TEXT) && !text.includes('확인하지 못했어요'), '사용자 화면에 준비 중·미확인 안내 없음')
+  assert.ok(!/aria-label="사진 주소"/.test(html), '공급자가 없으면 사진 찾기 칸 자체를 숨겨요')
+  const noResult = textOf(render(WEB.UsedListing, { profile: usedProfile, db: null, imageSearcher: createImageSearcher(null), onBack: noop }))
+  assert.ok(!noResult.includes('추천 이유'))
+  const app = readFileSync(new URL('../src/App.jsx', import.meta.url), 'utf8')
+  assert.ok(app.includes('<UsedListing') && app.includes('중고 상품 분석') && app.includes('createImageSearcher(null)'))
+})
+
+test('중고 판매글 manifest: 번개장터·후르츠패밀리가 content_scripts matches에 있고 검사를 통과한다 (도메인은 추정)', () => {
+  const m = EXT_MANIFEST.content_scripts.find((c) => c.js.includes('content.js')).matches
+  for (const x of ['*://bunjang.co.kr/*', '*://www.bunjang.co.kr/*', '*://m.bunjang.co.kr/*', '*://fruitsfamily.com/*', '*://www.fruitsfamily.com/*']) assert.ok(m.includes(x), x)
+  assert.deepEqual(checkManifest(EXT_MANIFEST), [])
+  for (const s of USED_SITES) for (const h of s.hosts) assert.ok(m.includes(`*://${h}/*`), `${h}가 usedListing 사이트 목록과 manifest에 둘 다 있어야 해요`)
+  const build = readFileSync(new URL('./buildExtension.mjs', import.meta.url), 'utf8')
+  assert.ok(build.includes('번개장터') && build.includes('추정'), '도메인이 추정이라는 설명이 빌드 스크립트에 있어요')
+})
+
+await atest('사진 역검색·라벨 글자 인식 자리: 기본은 비활성이고, 공급자를 꽂으면 후보가 사이즈표 DB 검색에 쓰인다 (가짜 공급자)', async () => {
+  const off = createImageSearcher(null)
+  assert.equal(off.enabled, false)
+  assert.deepEqual(await off.search(['https://a.example/1.jpg']), { status: 'disabled', candidates: [], message: IMAGE_SEARCH_DISABLED_TEXT })
+  const calls = []
+  const fake = createImageSearcher({ async searchByImage(arg) { calls.push(arg); return [{ brand: '나이키', model: 'Nike Club Fleece Hoodie 후드 티셔츠', code: 'BV2654-010', extra: 'x'.repeat(500) }, {}] } })
+  const found = await fake.search(['https://a.example/1.jpg', 'http://insecure.example/2.jpg', 'https://a.example/1.jpg'])
+  assert.deepEqual(calls[0].urls, ['https://a.example/1.jpg'], 'https 중복 없는 주소만 공급자에 보내요')
+  assert.equal(found.status, 'ok')
+  assert.equal(found.candidates.length, 1)
+  assert.deepEqual(Object.keys(found.candidates[0]).sort(), ['brand', 'code', 'model'])
+  assert.equal((await fake.search([])).status, 'no-photo')
+  assert.equal((await createImageSearcher({ searchByImage: async () => { throw new Error('x') } }).search(['https://a.example/1.jpg'])).status, 'error')
+  // 글에는 단서가 없고 사진 후보만 있어도 DB에서 찾고 '사진 검색 후보'로 표시해요
+  const db = await dbWith(rec({ brand: '나이키', model: 'Nike Club Fleece Hoodie 후드 티셔츠' }))
+  const listing = { title: '후드티 M', text: '후드티 M 사이즈' }
+  assert.equal((await findChartMatches(db, usedSearchQuery(listing))).length, 0)
+  const matches = await findChartMatches(db, usedSearchQuery(listing), found.candidates)
+  assert.equal(matches[0].viaPhoto, true)
+  const r = analyzeUsedListing(listing, usedProfile, { chartMatches: matches })
+  assert.equal(r.basis, 'chart-db')
+  assert.ok(r.details.some((l) => l.includes('사진 검색 후보로 찾음')))
+  // 라벨 글자 인식
+  const reader = createLabelReader(null)
+  assert.equal(reader.enabled, false)
+  assert.equal((await reader.read('https://a.example/tag.jpg')).status, 'disabled')
+  const on = createLabelReader({ textFromImage: async () => 'SIZE M\nSTYLE NO BV2654-010' })
+  const read = await on.read('https://a.example/tag.jpg')
+  assert.equal(read.status, 'ok')
+  assert.deepEqual(read.fields.sizes, ['M'])
+  assert.equal(read.fields.code, 'BV2654-010')
+  assert.equal((await createLabelReader({ textFromImage: async () => '' }).read('x')).status, 'empty')
+  assert.equal((await createLabelReader({ textFromImage: async () => { throw new Error('x') } }).read('x')).status, 'error')
+})
+
+test('중고 판매글: 읽기·분석 모듈은 네트워크를 쓰지 않는다 (소스 검사)', () => {
+  for (const f of ['usedListing.js', 'usedAnalyze.js', 'imageSearch.js', 'labelOcr.js']) {
+    const src = readFileSync(new URL(`../src/lib/${f}`, import.meta.url), 'utf8')
+    assert.ok(!/\b(fetch|XMLHttpRequest|sendBeacon|WebSocket)\b\s*\(/.test(src), f)
+  }
+})
+
+// ---- 성공 기준 지표 측정 (eval:fit). 전부 직접 만든 가짜·합성 데이터이고, 실제 정확도를 잰 것이 아니에요 ----
+const recs = (spec) => spec.flatMap(([n, actual, predicted, high]) => Array.from({ length: n }, () => ({ actual, predicted, high, priorPredicted: 'true', priorHigh: false, learnedApplied: true })))
+
+test('평가 지표: Wilson 구간은 알려진 값과 맞고 경계(0건, 전부 적중)를 처리한다', () => {
+  const w = wilson(9, 10)
+  assert.ok(Math.abs(w.lo - 0.5958) < 0.002 && Math.abs(w.hi - 0.9821) < 0.002, `${w.lo} ${w.hi}`)
+  assert.equal(wilson(0, 0), null)
+  assert.equal(wilson(20, 20).hi, 1)
+  assert.ok(wilson(0, 20).lo === 0 && wilson(0, 20).hi > 0)
+  assert.ok(wilson(90, 100).hi - wilson(90, 100).lo < wilson(9, 10).hi - wilson(9, 10).lo, '표본이 많을수록 구간이 좁다')
+})
+
+test('평가 지표: 확신 높음 적중률과 적용 범위, 기준선(항상 정사이즈), 혼동행렬', () => {
+  // 확신 높음 5건(4건 적중), 그 밖 5건. 실제 라벨: true 5건
+  const L = summarizeLabels(recs([
+    [3, 'true', 'true', true], [1, 'small', 'true', true], [1, 'large', 'large', true], // 높음 5건 중 4건 적중
+    [1, 'true', 'true', false], [2, 'small', 'small', false], [1, 'true', 'large', false], [1, 'large', 'small', false],
+  ]))
+  assert.equal(L.n, 10)
+  assert.equal(L.high.k, 4)
+  assert.equal(L.high.n, 5)
+  assert.equal(L.high.rate, 0.8)
+  assert.equal(L.coverage.rate, 0.5)
+  assert.equal(L.accuracy.rate, 0.7)
+  assert.equal(L.baselineAll.rate, 0.5) // 실제 true가 5건
+  assert.equal(L.baselineHigh.rate, 0.6) // 높음 5건 중 true 3건
+  assert.equal(L.matrix.small.true, 1)
+  assert.equal(L.matrix.large.small, 1)
+  assert.equal(L.precisionRecall.small.support, 3)
+  assert.ok(L.high.ci.lo < 0.8 && L.high.ci.hi > 0.8)
+})
+
+test('평가 지표: 확신 높음 판정 기준(경계에서 떨어진 정도, 부위 수)과 라벨 예측', () => {
+  // 경계(단면 기준, 둘레 부위는 2배): 가슴 둘레 -2/4/10/16, 어깨 -1/2/5/8
+  assert.equal(predictFromEase({ chest: 0, shoulder: 0 }).label, 'small')
+  assert.equal(predictFromEase({ chest: 7, hip: 7 }).label, 'true')
+  assert.equal(predictFromEase({ chest: 30, hip: 30 }).label, 'large')
+  assert.equal(predictFromEase({ chest: 7, hip: 7 }).high, true)
+  assert.equal(predictFromEase({ chest: 5, hip: 7 }).high, false, '경계(snug 4)에서 1cm라 확신 낮음')
+  assert.equal(predictFromEase({ chest: 7 }).high, false, '비교 부위가 1개면 확신 높음이 아님')
+  assert.equal(predictFromEase({ chest: 30, hip: 7 }).label, 'true', '한 부위만 크면 large가 아님')
+  assert.equal(predictFromEase({}).label, null)
+  // 학습값(rules·offset)이 판정 경계를 옮긴다
+  assert.equal(predictFromEase({ chest: 9, hip: 7 }).label, 'true')
+  assert.equal(predictFromEase({ chest: 9, hip: 7 }, { rules: {}, offset: 5 }).label, 'small')
+})
+
+test('평가 지표: ±1 사이즈 판정 (이름 표기 차이, 순서에 없는 사이즈, 경계)', () => {
+  const order = ['S', 'M', 'L', 'XL']
+  assert.equal(withinSizes(order, 'M', 'L'), true)
+  assert.equal(withinSizes(order, 'M', 'M'), true)
+  assert.equal(withinSizes(order, 'S', 'L'), false)
+  assert.equal(withinSizes(order, 'S', 'M', 0), false)
+  assert.equal(withinSizes(['1(S)', '2(M)', '3(L)'], '2(M)', 'L'), true)
+  assert.equal(withinSizes(order, 'XXL', 'M'), null)
+  assert.equal(withinSizes(order, null, 'M'), null)
+  assert.deepEqual(sizeOrderOf({ rows: [['s'], ['m']], measures: { M: {}, L: {} } }), ['S', 'M', 'L'])
+  const S = summarizeSizes([{ hit: true, exact: true, priorHit: true, baselineHit: false }, { hit: true, exact: false, priorHit: false, baselineHit: true }, { hit: false, exact: false, priorHit: false, baselineHit: false }])
+  assert.equal(S.within1.k, 2)
+  assert.equal(S.exact.k, 1)
+  assert.equal(S.baselineWithin1.k, 1)
+})
+
+test('평가 분할: 시드 고정, 모든 단위가 정확히 한 묶음에만 들어가고 크기가 고르다', () => {
+  const a = assignFolds(103, 5, 7)
+  assert.deepEqual(a, assignFolds(103, 5, 7))
+  assert.notDeepEqual(a, assignFolds(103, 5, 8))
+  assert.equal(a.length, 103)
+  const sizes = [0, 1, 2, 3, 4].map((f) => a.filter((x) => x === f).length)
+  assert.equal(sizes.reduce((x, y) => x + y, 0), 103)
+  assert.ok(Math.max(...sizes) - Math.min(...sizes) <= 1, sizes.join())
+  const data = makeDemoDataset(5, { products: 6, reviewsPer: 20 })
+  const r = evaluateReviews(data.products, { folds: 4, seed: 5 })
+  const all = r.folds.flatMap((f) => f.test)
+  assert.equal(new Set(all).size, all.length, '떼어 둔 후기가 겹치지 않는다')
+  assert.equal(all.length, r.eligible, '모든 후기가 한 번씩 평가된다')
+  assert.equal(r.label.n, r.eligible)
+  assert.ok(r.folds.every((f) => f.trainSamples < 120), '떼어 둔 후기는 학습에서 빠진다')
+  // 상품 단위 분할: 한 상품의 후기는 한 묶음에만 있다
+  const byProduct = evaluateReviews(data.products, { folds: 3, seed: 5, groupBy: 'product' })
+  const foldOfProduct = new Map()
+  for (const f of byProduct.folds) {
+    for (const key of f.test) {
+      const pi = key.split(':')[0]
+      assert.ok(!foldOfProduct.has(pi) || foldOfProduct.get(pi) === f.fold, '상품이 두 묶음에 걸침')
+      foldOfProduct.set(pi, f.fold)
+    }
+  }
+})
+
+test('평가 입력: 평가할 수 없는 후기(라벨·체형·성별·사이즈 없음)는 걸러낸다', () => {
+  const p = { category: 'top', sizeChart: { measures: { M: { chest: 100 } } } }
+  const ok = { size: 'M', fit: 'true', height: 175, weight: 70, gender: 'male' }
+  assert.equal(eligibleReview(p, ok), true)
+  assert.equal(eligibleReview(p, { ...ok, fit: undefined }), false)
+  assert.equal(eligibleReview(p, { ...ok, gender: undefined }), false)
+  assert.equal(eligibleReview(p, { ...ok, height: null }), false)
+  assert.equal(eligibleReview(p, { ...ok, size: 'XL' }), false, '사이즈표에 없는 사이즈')
+  assert.equal(eligibleReview({ ...p, category: 'shoes' }, ok), false)
+  assert.equal(eligibleReview({ category: 'top' }, ok), false)
+  assert.ok(parseEvalInput({ foo: 1 }).error)
+  assert.equal(parseEvalInput({ products: [] }).mode, 'reviews')
+  assert.equal(parseEvalInput({ samples: [{ cat: 'top', label: 'true', e: { chest: 1 } }, { bad: 1 }] }).samples.length, 1)
+})
+
+test('평가 판정: 달성·미달·보류 (표본 부족이면 판정 보류)', () => {
+  const mk = (highHit, highN, sizeHit, sizeN) => {
+    const rows = [
+      [highHit, 'small', 'small', true], [highN - highHit, 'small', 'true', true], // 확신 높음
+      [30, 'true', 'true', false], [20, 'large', 'large', false], [20, 'small', 'small', false],
+    ]
+    const size = sizeN ? summarizeSizes(Array.from({ length: sizeN }, (_, i) => ({ hit: i < sizeHit, exact: false, priorHit: false, baselineHit: false }))) : { n: 0, reason: '없음' }
+    return { label: summarizeLabels(recs(rows)), size }
+  }
+  assert.equal(judge(mk(57, 60, 57, 60)).status, 'met') // 95%, 95%
+  assert.equal(judge(mk(50, 60, 57, 60)).status, 'unmet') // 확신 높음 83%
+  assert.equal(judge(mk(57, 60, 50, 60)).status, 'unmet') // ±1 83%
+  const fewHigh = judge(mk(9, 10, 57, 60))
+  assert.equal(fewHigh.status, 'hold', '확신 높음 판정이 10건이면 보류')
+  assert.ok(fewHigh.checks.find((c) => c.id === 'high').text.includes('판정 보류'))
+  const noSize = judge(mk(57, 60, 0, 0))
+  assert.equal(noSize.status, 'hold', '사이즈 평가가 없으면 보류')
+  assert.ok(noSize.checks.find((c) => c.id === 'size').text.includes('판정 보류'))
+  // 90% 이상이어도 ‘항상 정사이즈’ 기준선을 못 넘으면 달성이 아님
+  const baselineHeavy = { label: summarizeLabels(recs([[95, 'true', 'true', true], [5, 'true', 'small', true], [30, 'true', 'true', false]])), size: summarizeSizes(Array.from({ length: 40 }, () => ({ hit: true, exact: false, priorHit: false, baselineHit: false }))) }
+  assert.equal(judge(baselineHeavy).checks.find((c) => c.id === 'baseline').state, 'fail')
+  assert.equal(judge(baselineHeavy).status, 'unmet')
+  // 후기 50건 미만이면 경고
+  assert.ok(judge({ label: summarizeLabels(recs([[10, 'true', 'true', true]])), size: { n: 0, reason: 'x' } }).warnings.some((w) => w.includes('적어요')))
+})
+
+test('평가 샘플 모드(여유분 기반): 경계가 뚜렷한 샘플은 확신 높음이 모두 적중하고 ±1은 평가하지 않는다', () => {
+  const mk = (label, e, n) => Array.from({ length: n }, () => ({ cat: 'top', brand: null, label, w: 1, e }))
+  const samples = [...mk('small', { chest: 0, hip: 0 }, 20), ...mk('true', { chest: 7, hip: 7 }, 20), ...mk('large', { chest: 30, hip: 30 }, 20)]
+  const r = evaluateSamples(samples, { folds: 5 })
+  assert.equal(r.label.n, 60)
+  assert.equal(r.label.high.rate, 1)
+  assert.equal(r.label.high.n, r.label.coverage.k)
+  assert.ok(r.label.coverage.rate > 0.9)
+  assert.equal(r.size.within1, undefined)
+  const j = judge(r)
+  assert.equal(j.status, 'hold')
+  assert.ok(j.checks.find((c) => c.id === 'size').text.includes('판정 보류'))
+  const text = formatEvalReport(r).join('\n')
+  assert.ok(text.includes('평가할 수 없어요') && text.includes('여유분 기반 평가'))
+})
+
+test('eval:fit --demo: 맨 위와 맨 아래에 합성 표시, 판정 문구에도 실제 달성이 아님을 적고, 같은 시드면 결과가 같다', () => {
+  const a = runEvalCli(['--demo'])
+  assert.equal(a.code, 0)
+  assert.ok(a.lines[0].includes(DEMO_NOTE), '맨 위')
+  assert.ok(a.lines[a.lines.length - 1].includes(DEMO_NOTE), '맨 아래')
+  const verdict = a.lines.find((l) => l.startsWith('[3] 목표 판정'))
+  assert.ok(verdict.includes('실제 달성이 아님'), verdict)
+  assert.deepEqual(a.lines, runEvalCli(['--demo']).lines)
+  assert.notDeepEqual(a.lines, runEvalCli(['--demo', '--seed', '3']).lines)
+  const text = a.lines.join('\n')
+  for (const key of ['확신 높음', '적용 범위', '전체 정확도', '혼동행렬', 'precision', '±1', '항상 정사이즈', '학습값 없는 현재 규칙', '95% 구간']) assert.ok(text.includes(key), key)
+  // 합성이 아닌 입력의 보고서에는 합성 문구가 붙지 않는다
+  const real = runEvalCli(['--file', 'x.json'], { readFile: () => JSON.stringify({ products: makeDemoDataset(2, { products: 4, reviewsPer: 20 }).products }) })
+  assert.ok(!real.lines.join('\n').includes('합성'))
+  assert.ok(!real.lines.join('\n').includes('실제 달성'))
+  // 파일에 synthetic 표시가 있으면 합성 문구를 붙인다
+  const marked = runEvalCli(['--file', 'x.json'], { readFile: () => JSON.stringify(makeDemoDataset(2, { products: 4, reviewsPer: 20 })) })
+  assert.ok(marked.lines[0].includes(DEMO_NOTE) && marked.lines[marked.lines.length - 1].includes(DEMO_NOTE))
+})
+
+test('eval:fit: 데이터가 없으면 측정하지 않았다고 말하고 사용법을 보여준다, 잘못된 입력은 오류', () => {
+  const none = runEvalCli([])
+  assert.equal(none.code, 0)
+  assert.equal(none.lines[0], NO_DATA_MESSAGE)
+  assert.ok(none.lines[0].includes('측정하지 않았어요'))
+  assert.ok(none.lines.join('\n').includes('--file') && none.lines.join('\n').includes('--demo'))
+  assert.ok(!none.lines.join('\n').includes('%'), '수치를 지어내지 않는다')
+  assert.equal(runEvalCli(['--file', 'nope.json'], { readFile: () => { throw new Error('ENOENT') } }).code, 1)
+  assert.equal(runEvalCli(['--file', 'x'], { readFile: () => '{"a":1}' }).code, 1)
+  assert.equal(runEvalCli(['--file', 'x'], { readFile: () => 'not json' }).code, 1)
+  assert.equal(runEvalCli(['--folds', '1']).code, 1)
+  assert.equal(runEvalCli(['--bogus']).code, 1)
+  const empty = runEvalCli(['--file', 'x'], { readFile: () => '{"products":[]}' })
+  assert.ok(empty.lines[0].includes('측정하지 않았어요'))
+})
+
+test('eval:fit: 표본이 적은 실제(가짜) 파일은 판정 보류와 경고를 출력한다', () => {
+  const tiny = makeDemoDataset(1, { products: 2, reviewsPer: 8 })
+  const r = runEvalCli(['--file', 'x'], { readFile: () => JSON.stringify({ products: tiny.products }) })
+  const text = r.lines.join('\n')
+  assert.ok(text.includes('판정 보류'), text)
+  assert.ok(text.includes('적어요'))
+  assert.ok(text.includes('[95% 구간'))
+  assert.ok(!text.includes('목표 달성'))
+})
+
+test('학습 샘플 내보내기: 허용 목록 필드만 담고 키·몸무게·성별·사이즈·본문·주소·id는 없다', () => {
+  const dirty = [{
+    id: 'abc', cat: 'top', brand: 'musinsa.com', region: 'kr', label: 'true', w: 1, e: { chest: 12.5, shoulder: 'x' }, d: 20000,
+    height: 175, weight: 70, gender: 'male', size: 'M', text: '키 175 몸무게 70 후기 본문', url: 'https://shop.example/p/1', name: '상품명', nickname: '닉',
+  }, { cat: 'top', label: 'bogus', e: { chest: 1 } }, { cat: 'top', label: 'small', e: {} }]
+  const out = buildLearnExport(dirty)
+  assert.equal(out.kind, EXPORT_KIND)
+  assert.equal(out.count, 1)
+  assert.deepEqual(out.samples[0], { cat: 'top', brand: 'musinsa.com', region: 'kr', label: 'true', w: 1, e: { chest: 12.5 }, d: 20000 })
+  const json = JSON.stringify(out)
+  for (const bad of ['height', 'weight', 'gender', '"size"', '"text"', 'url', 'nickname', '"id"', '175', '후기 본문', 'shop.example', '상품명']) assert.ok(!json.includes(bad), bad)
+  // 실제 학습 샘플 변환 결과를 내보내도 같다
+  const clothing = PRODUCTS['https://shop-a.example.com/goods/12345']
+  const exported = buildLearnExport(toSamples(clothing, { now: 0 }))
+  const allowed = new Set(['cat', 'brand', 'region', 'label', 'w', 'e', 'd'])
+  assert.ok(exported.samples.every((s) => Object.keys(s).every((k) => allowed.has(k))))
+  assert.equal(buildLearnExport(null).count, 0)
+  // 내보낸 파일은 그대로 평가 입력이 된다
+  assert.equal(parseEvalInput(JSON.parse(json)).mode, 'samples')
+})
+
+test('학습 샘플 내보내기: 웹 결과 화면에는 내보내기 연결이 있을 때만 버튼이 나온다', () => {
+  const clothing = { ...PRODUCTS['https://shop-a.example.com/goods/12345'], source: 'demo' }
+  const samples = [...synth(clothing.category, null, 'small', 10, 12), ...synth(clothing.category, null, 'true', 10, 20)]
+  const props = { product: clothing, profile, calibration: {}, feedbackCount: 0, onFeedback: noop, onRestart: noop, wardrobe: [], onSaveWardrobe: noop, learningModel: trainModel(samples, EASE_RULES), onResetLearning: noop }
+  assert.ok(textOf(render(WEB.ResultView, { ...props, onExportLearning: noop })).includes('학습 샘플 내보내기(JSON)'))
+  assert.ok(!textOf(render(WEB.ResultView, props)).includes('학습 샘플 내보내기'))
+})
+
+test('평가 모듈: 네트워크를 쓰지 않고, README·문서는 실제 측정 수치가 없다고 밝힌다', () => {
+  for (const f of ['../scripts/lib/fitEval.mjs', '../scripts/lib/evalCli.mjs', '../scripts/evalFit.mjs', '../src/lib/learnExport.js']) {
+    const src = readFileSync(new URL(f, import.meta.url), 'utf8')
+    assert.ok(!/\b(fetch|XMLHttpRequest|sendBeacon|WebSocket)\b\s*\(/.test(src) && !/node:https?|node:net/.test(src), f)
+  }
+  assert.equal(JSON.parse(readFileSync(new URL('../package.json', import.meta.url), 'utf8')).scripts['eval:fit'], 'node scripts/evalFit.mjs')
+  const readme = readFileSync(new URL('../README.md', import.meta.url), 'utf8')
+  // README는 프로그램 소개만 담고, 측정 수치가 없다는 고지는 링크된 평가 문서(아래 검사)에 있어요.
+  assert.ok(readme.includes('eval:fit') && readme.includes('docs/평가_핏정확도.md'))
+  const doc = readFileSync(new URL('../docs/평가_핏정확도.md', import.meta.url), 'utf8')
+  for (const key of ['라벨 잡음', '표본 수', '편향', 'Wilson', '합성 데이터, 실제 정확도 아님', '확장 내보내기는 추후', '실제 데이터로 측정한 수치는 아직 없']) assert.ok(doc.includes(key), key)
+})
+
+import { TRYON_MODELS } from '../server/hfTryOn.js'
+
+await atest('hfTryOn(자체 서버 TRYON_URL): 같은 Leffa API를 그 주소로 부르고, 롱코트는 dresses로, 일반 아우터는 upper_body로 그린다 (가짜 fetch)', async () => {
+  clearTryOnCache()
+  const B = 'http://gpu.local:7860'
+  const calls = []
+  const f = async (url, opts = {}) => {
+    calls.push({ url, opts })
+    if (url === `${B}/config`) return resp({})
+    if (url === `${B}/upload`) return resp([`/tmp/up${calls.length}.png`])
+    if (url === `${B}/call/leffa_predict_vt`) return resp({ event_id: 'e1' })
+    if (url === `${B}/call/leffa_predict_vt/e1`) return resp(`event: complete\ndata: ${JSON.stringify([{ path: '/tmp/o.png' }])}\n\n`, { type: 'text/event-stream' })
+    if (url === `${B}/file=/tmp/o.png`) return resp(new Uint8Array([9]), { type: 'image/png' })
+    return resp('nf', { status: 404, type: 'text/plain' })
+  }
+  assert.equal(selfHostOrigin('http://gpu.local:7860/x?y=1'), B)
+  assert.equal(selfHostOrigin('ftp://a'), null)
+  const run = (garmentName) => runHfTryOn({ personImage: PNG_1PX, garmentImage: PNG_1PX, category: 'outer', garmentName, model: 'leffa', baseUrl: B, fetchImpl: f })
+  const r = await run('롱코트')
+  assert.ok(r.model.includes('자체 서버'))
+  const body = (n) => JSON.parse(calls.filter((c) => c.url === `${B}/call/leffa_predict_vt`)[n].opts.body).data
+  assert.deepEqual(body(0).slice(6, 8), ['dress_code', 'dresses'], '긴 아우터는 전신 길이로')
+  await run('울 자켓')
+  assert.deepEqual(body(1).slice(6, 8), ['viton_hd', 'upper_body'])
+  assert.ok(calls.every((c) => !String(c.url).includes('hf.space')), 'Hugging Face로 가지 않는다')
+})
+
+await atest('hfTryOn(Leffa, 가짜 fetch): 하의는 dress_code·lower_body로 leffa_predict_vt를 부르고, 이유 없는 거절(null)은 토큰 안내로 바꾼다', async () => {
+  clearTryOnCache()
+  const LB = 'https://franciszzj-leffa.hf.space'
+  const api = `${LB}/gradio_api`
+  const calls = []
+  const mk = (sse) => async (url, opts = {}) => {
+    calls.push({ url, opts })
+    if (url === `${LB}/config`) return resp({ api_prefix: '/gradio_api' })
+    if (url === `${api}/upload`) return resp([`/tmp/gradio/up${calls.length}.png`])
+    if (url === `${api}/call/leffa_predict_vt`) return resp({ event_id: 'lf1' })
+    if (url === `${api}/call/leffa_predict_vt/lf1`) return resp(sse, { type: 'text/event-stream' })
+    if (url === `${api}/file=/tmp/gradio/lf.png`) return resp(new Uint8Array([9]), { type: 'image/png' })
+    return resp('nf', { status: 404, type: 'text/plain' })
+  }
+  assert.equal(isTryOnSupported('bottom'), false, '기본(IDM-VTON)은 하의 미지원 그대로')
+  assert.equal(isTryOnSupported('bottom', 'leffa') && isTryOnSupported('dress', 'leffa'), true)
+  assert.equal(isTryOnSupported('shoes', 'leffa'), false)
+  assert.equal(TRYON_MODELS.leffa.space, 'franciszzj/Leffa')
+  const ok = `event: complete\ndata: ${JSON.stringify([{ path: '/tmp/gradio/lf.png' }, { path: '/tmp/m.png' }, { path: '/tmp/d.png' }])}\n\n`
+  const r = await runHfTryOn({ personImage: PNG_1PX, garmentImage: PNG_1PX, category: 'bottom', model: 'leffa', fetchImpl: mk(ok) })
+  assert.equal(r.image, 'data:image/png;base64,CQ==')
+  assert.ok(r.model.startsWith('Leffa'))
+  const { data } = JSON.parse(calls.find((c) => c.url === `${api}/call/leffa_predict_vt`).opts.body)
+  assert.deepEqual(data.slice(2), ['False', 30, 2.5, 42, 'dress_code', 'lower_body', 'False'])
+  assert.ok(data[0].path && data[1].path, '두 사진을 먼저 올린 경로')
+  await assert.rejects(
+    runHfTryOn({ personImage: PNG_1PX, garmentImage: PNG_1PX, category: 'top', model: 'leffa', fetchImpl: mk('event: error\ndata: null\n\n') }),
+    (e) => e.code === 'LEFFA_REJECTED' && e.message.includes('IDM-VTON'),
+  )
+  // 운영자의 HF_TOKEN은 제3자 Space(Leffa)로 보내지 않아요
+  calls.length = 0
+  clearTryOnCache()
+  await runHfTryOn({ personImage: PNG_1PX, garmentImage: PNG_1PX, category: 'dress', model: 'leffa', token: 'hf_secret', fetchImpl: mk(ok) })
+  assert.ok(calls.length > 0 && calls.every((c) => !c.opts.headers?.Authorization), 'Leffa 요청에는 Authorization이 없어요')
+  await assert.rejects(runHfTryOn({ personImage: PNG_1PX, garmentImage: PNG_1PX, category: 'shoes', model: 'leffa', fetchImpl: mk(ok) }), (e) => e.code === 'UNSUPPORTED')
+})
+
+test('웹 렌더: 확장에서 담은 옷장 항목은 부위별 여유 게이지·실측·후기 핏 분포·리뷰를 자세히 보기에 그린다 (가짜 데이터)', () => {
+  const item = {
+    id: 'x1', savedAt: 1, product: { name: '스웻셔츠', mall: 'musinsa', category: 'top', image: null, url: 'https://shop.example/x1' },
+    size: 'L', measures: { shoulder: 49, chest: 112, topLength: 70 },
+    verdicts: [{ part: 'chest', label: '가슴', verdict: '적당', key: 'regular', ease: 10.5 }, { part: 'shoulder', label: '어깨', verdict: '넉넉', key: 'relaxed', ease: 3.5 }],
+    reviews: [
+      { nick: 'a', text: '좋아요', photos: ['https://img.example.com/1.jpg'], height: 175, weight: 70, size: 'L', fitLabel: '잘 맞아요', similarity: 95 },
+      { nick: 'b', text: '커요', photos: [], height: 176, weight: 71, size: 'L', fitLabel: '커요', similarity: 90 },
+    ],
+  }
+  const html = render(WEB.Wardrobe, { items: [item], onDelete: noop, onBack: noop })
+  const txt = textOf(html)
+  assert.ok(txt.includes('자세히 보기 · 리뷰 2건'))
+  assert.ok(html.includes('fv-gauge') && txt.includes('+5.3cm') && txt.includes('+3.5cm'), '여유 게이지(가슴은 단면)')
+  assert.ok(html.includes('class="on l2"') && html.includes('class="on l3"'), '판정 칸 위치')
+  assert.ok(txt.includes('L 실측') && txt.includes('가슴 56cm') && txt.includes('총장 70cm'), '실측 칩(가슴은 단면)')
+  assert.ok(txt.includes('담은 후기 핏 평가') && txt.includes('정사이즈 50%') && txt.includes('커요 50%'), '핏 분포(확장 fitLabel 기준)')
+  assert.ok(txt.includes('사진 모아보기'), '리뷰 탭')
+})
+
+test('웹 렌더: 결과 화면은 onTryOn이 있으면 가상 피팅 바로가기를, 없으면 가상 피팅 카드를 보여주고, 카드는 AI 입어 보기(상의·아우터만)를 쓴다', () => {
+  const clothing = { ...PRODUCTS['https://shop-a.example.com/goods/12345'], source: 'demo' }
+  const props = { product: clothing, profile, calibration: {}, feedbackCount: 0, onFeedback: noop, onRestart: noop, wardrobe: [], onSaveWardrobe: noop }
+  const linked = textOf(render(WEB.ResultView, { ...props, onTryOn: noop }))
+  assert.ok(linked.includes('가상 피팅') && linked.includes('내 사진에 이 옷'))
+  assert.ok(!linked.includes('입어 보기'), '패널은 탭으로 옮겨요')
+  const inline = textOf(render(WEB.ResultView, props))
+  assert.ok(inline.includes('입어 보기') && inline.includes('Hugging Face'), 'onTryOn이 없으면 결과 화면에 카드')
+  const top = render(WEB.TryOnPanel, { product: clothing, profile, verdicts: [], selectedSize: 'M', captureRef: { current: null } })
+  assert.ok(/<button[^>]*disabled[^>]*>입어 보기<\/button>/.test(top), '사진이 없으면 입어 보기 비활성')
+  assert.ok(!top.includes('Leffa') && !top.includes('IDM-VTON'), '모델 이름은 보여주지 않아요')
+  const bottom = textOf(render(WEB.TryOnPanel, { product: { ...clothing, category: 'bottom' }, profile, verdicts: [], selectedSize: 'M', captureRef: { current: null } }))
+  assert.ok(bottom.includes('상의·아우터만') && !bottom.includes('입어 보기'))
+})
+
+import { measureFromPose, anchorLayout, ellipseCircumference, rowWidth } from '../src/lib/photoBody.js'
+
+// 가짜 정면 전신: 400×1000 사진, 키 175cm. 눈 y=100, 발뒤꿈치 y=900 → 사진 속 키 800/0.935 ≈ 855.6px → 0.2045cm/px
+function fakePose({ shoulderPx = 170, chestPx = 230, waistPx = 200, hipPx = 250, vis = 1, armGap = 600 } = {}) {
+  const W = 400
+  const H = 1000
+  const lm = Array.from({ length: 33 }, () => ({ x: 0.5, y: 0.5, visibility: vis }))
+  const set = (i, x, y) => { lm[i] = { x: x / W, y: y / H, visibility: vis } }
+  set(2, 190, 100); set(5, 210, 100)
+  set(11, 200 - shoulderPx / 2, 250); set(12, 200 + shoulderPx / 2, 250)
+  set(23, 160, 550); set(24, 240, 550)
+  set(27, 170, 880); set(28, 230, 880); set(29, 170, 900); set(30, 230, 900)
+  // 팔: 기본은 몸통에서 멀리(잘라내지 않음). armGap을 주면 팔 중심선 사이 거리를 그만큼으로
+  const ax = armGap / 2
+  set(13, 200 - ax, 400); set(14, 200 + ax, 400); set(15, 200 - ax, 560); set(16, 200 + ax, 560)
+  const mask = new Float32Array(W * H)
+  // 몸통 높이별 너비: 가슴(어깨~골반 33%), 허리(62%), 엉덩이(108%) 근처를 그 너비로 칠해요
+  const widthAt = (y) => { const t = (y - 250) / 300; return t < 0.47 ? chestPx : t < 0.85 ? waistPx : hipPx }
+  for (let y = 250; y < 600; y++) { const w = widthAt(y); for (let x = Math.round(200 - w / 2); x < Math.round(200 + w / 2); x++) mask[y * W + x] = 1 }
+  // 다리: 골반 관절 아래로 두 다리(너비 70px, 가운데 비움)
+  for (let y = 600; y < 890; y++) for (const c of [160, 240]) for (let x = c - 35; x < c + 35; x++) mask[y * W + x] = 1
+  return { landmarks: lm, width: W, height: H, mask, maskW: W, maskH: H }
+}
+
+test('사진 체형 추정(가짜 관절·윤곽): 키로 축척을 잡아 어깨·둘레를 재고 공식값과 섞어 ±12% 안으로 묶는다', () => {
+  assert.ok(Math.abs(ellipseCircumference(30, 1) - Math.PI * 30) < 0.01, '원이면 πd')
+  const m = new Float32Array([0, 1, 1, 1, 0, 0, 1, 0])
+  assert.equal(rowWidth(m, 8, 1, 0, 2), 3)
+  assert.equal(rowWidth(m, 8, 1, 0, 4), null, '사람 밖')
+  const formula = { shoulder: 45.5, chest: 97.5, waist: 80, hip: 94 }
+  const r = measureFromPose({ ...fakePose(), heightCm: 175, formula })
+  assert.equal(r.ok, true)
+  const cmPerPx = 175 / (800 / 0.935)
+  assert.ok(Math.abs(r.raw.shoulder - 170 * cmPerPx * 1.27) <= 0.5, `어깨 ${r.raw.shoulder}`)
+  assert.ok(Math.abs(r.raw.chest - ellipseCircumference(230 * cmPerPx, 0.72) * 1.08) <= 0.5, `가슴 ${r.raw.chest}`)
+  assert.ok(r.raw.waist < r.raw.chest && r.raw.hip > r.raw.waist, '허리는 가장 좁고 엉덩이는 넓게')
+  for (const k of ['shoulder', 'chest', 'waist', 'hip']) {
+    assert.ok(r.values[k] >= formula[k] * 0.88 - 0.5 && r.values[k] <= formula[k] * 1.12 + 0.5, `${k} ±12%`)
+  }
+  assert.deepEqual(r.warnings, [])
+  // 넓은 사람은 공식보다 크게, 좁은 사람은 작게
+  const big = measureFromPose({ ...fakePose({ shoulderPx: 190, chestPx: 190 }), heightCm: 175, formula })
+  const small = measureFromPose({ ...fakePose({ shoulderPx: 150, chestPx: 150 }), heightCm: 175, formula })
+  assert.ok(big.values.shoulder > r.values.shoulder && small.values.shoulder < r.values.shoulder)
+  assert.ok(big.values.chest > small.values.chest)
+  // 팔이 붙어 몸통이 너무 넓으면 허리는 빼고, 가슴은 비우지 않고 어깨너비로 짐작해 안내
+  const arms = measureFromPose({ ...fakePose({ chestPx: 300, waistPx: 290 }), heightCm: 175, formula })
+  assert.equal(arms.raw.waist, undefined)
+  assert.ok(Math.abs(arms.raw.chest - ellipseCircumference(170 * 0.95 * cmPerPx, 0.72) * 1.08) <= 0.5, `가슴 ${arms.raw.chest}`)
+  assert.ok(arms.warnings.some((w) => w.includes('가슴은 어깨너비로 짐작')))
+  // 팔이 허리 옆에 붙어 윤곽에 섞이면(허리 윤곽 280px) 두 팔 중심선 안쪽까지만 몸통으로 봐요
+  const merged = measureFromPose({ ...fakePose({ waistPx: 250, armGap: 260 }), heightCm: 175, formula })
+  const armHalfCm = (0.055 * (800 / 0.935) / 2) * cmPerPx
+  assert.ok(Math.abs(merged.raw.waist - ellipseCircumference(260 * cmPerPx - 2 * armHalfCm, 0.75)) <= 0.5, `허리 ${merged.raw.waist}`)
+  // 팔에 20% 넘게 가리면 그 부위는 빼고, 허리가 가슴·엉덩이보다 넓으면(헐렁한 옷) 허리를 빼요
+  const hidden = measureFromPose({ ...fakePose({ waistPx: 280, armGap: 200 }), heightCm: 175, formula })
+  assert.equal(hidden.raw.waist, undefined)
+  assert.ok(hidden.warnings.some((w) => w.includes('팔')))
+  const loose = measureFromPose({ ...fakePose({ chestPx: 200, waistPx: 240, hipPx: 220 }), heightCm: 175, formula })
+  assert.equal(loose.raw.waist, undefined)
+  assert.ok(loose.warnings.some((w) => w.includes('헐렁한 옷')))
+  // 발이 안 보이면 실패, 키가 없으면 실패
+  assert.equal(measureFromPose({ ...fakePose({ vis: 0.2 }), heightCm: 175, formula }).ok, false)
+  assert.equal(measureFromPose({ ...fakePose(), heightCm: 0, formula }).ok, false)
+  // 미리보기 배치: 상의는 어깨 사이 가운데, 하의는 골반 기준
+  const top = anchorLayout(r.anchors, 'top')
+  assert.ok(Math.abs(top.leftPct + top.widthPct / 2 - 50) < 0.01 && top.widthPct > (170 / 400) * 100)
+  const bottom = anchorLayout(r.anchors, 'bottom')
+  assert.ok(bottom.topPct > top.topPct)
+})
+
+test('사진 체형 추정: 상체만 나오면 상체 치수만, 하체만 나오면 하체 치수만 재고 팔길이·다리길이도 잰다 (가짜 관절)', () => {
+  const formula = { shoulder: 45.5, chest: 97.5, waist: 80, hip: 94, arm: 60, leg: 79 }
+  const hide = (pose, idx) => { for (const i of idx) pose.landmarks[i] = { ...pose.landmarks[i], visibility: 0 }; return pose }
+  const full = measureFromPose({ ...fakePose(), heightCm: 175, formula })
+  assert.equal(full.scope, 'full')
+  const cmPerPx = 175 / (800 / 0.935)
+  const armPx = Math.hypot(115 - -100, 400 - 250) + 160 // 어깨(115,250)→팔꿈치(-100,400)→손목(-100,560)
+  assert.ok(Math.abs(full.raw.arm - armPx * cmPerPx) <= 1, `팔길이 ${full.raw.arm}`)
+  assert.ok(Math.abs(full.raw.leg - 330 * cmPerPx * 0.924) <= 1, `다리길이 ${full.raw.leg}`)
+  for (const k of ['arm', 'leg']) assert.ok(full.values[k] >= formula[k] * 0.88 - 0.5 && full.values[k] <= formula[k] * 1.12 + 0.5, `${k} ±12%`)
+  // 상체만: 발목·발뒤꿈치가 안 보여도 성공, 하체 치수는 없다
+  const up = measureFromPose({ ...hide(fakePose(), [27, 28, 29, 30]), heightCm: 175, formula })
+  assert.equal(up.ok, true)
+  assert.equal(up.scope, 'upper')
+  assert.ok(['shoulder', 'chest', 'arm'].every((k) => Number.isFinite(up.raw[k])), JSON.stringify(up.raw))
+  assert.ok(!['waist', 'hip', 'thigh', 'leg'].some((k) => k in up.raw), '상체만이면 허리·엉덩이·하체는 없다')
+  assert.ok(up.warnings.some((w) => w.includes('상체만')))
+  // 하체만: 눈·어깨·팔이 안 보여도 성공, 상체 치수는 없다
+  const low = measureFromPose({ ...hide(fakePose(), [2, 5, 11, 12, 13, 14, 15, 16]), heightCm: 175, formula })
+  assert.equal(low.ok, true)
+  assert.equal(low.scope, 'lower')
+  assert.ok(['waist', 'hip', 'thigh', 'leg'].every((k) => Number.isFinite(low.raw[k])), JSON.stringify(low.raw))
+  assert.ok(!('shoulder' in low.raw) && !('chest' in low.raw) && !('arm' in low.raw))
+  assert.ok(low.warnings.some((w) => w.includes('하체만')))
+  // 상체도 하체도 안 보이면 실패
+  assert.equal(measureFromPose({ ...hide(fakePose(), [11, 12, 27, 28]), heightCm: 175, formula }).ok, false)
+})
+
+test('사진 추정값 반영: 직접 잰 값 > 사진 추정 > 키·몸무게 공식 순서로 쓰고 비교 표에 (사진 추정)으로 표시한다 (가짜 데이터)', () => {
+  const base = { gender: 'male', height: 175, weight: 70, preferredFit: 'regular', usual: { top: '', bottom: '' }, measurements: {} }
+  const plain = estimateBody(base)
+  const withPhoto = estimateBody({ ...base, photoBody: { shoulder: 48, chest: 102, at: 1 } })
+  assert.equal(withPhoto.values.shoulder, 48)
+  assert.equal(withPhoto.values.chest, 102)
+  assert.equal(withPhoto.values.waist, plain.values.waist, '사진에 없는 부위는 공식값')
+  assert.deepEqual([...withPhoto.photo].sort(), ['chest', 'shoulder'])
+  const both = estimateBody({ ...base, photoBody: { chest: 102 }, measurements: { chest: 96 } })
+  assert.equal(both.values.chest, 96, '직접 잰 값이 이겨요')
+  assert.ok(!both.photo.has('chest') && both.measured.has('chest'))
+  const product = { name: '셔츠', mall: 'shop', category: 'top', sizeChart: { measures: { M: { shoulder: 47, chest: 104 }, L: { shoulder: 49, chest: 112 } } }, reviews: [], notes: [] }
+  const r = generateFitComment({ ...base, photoBody: { shoulder: 48, chest: 102 } }, product)
+  assert.deepEqual([...r.photoParts].sort(), ['chest', 'shoulder'])
+  assert.equal(r.detailed, false, '사진 추정은 직접 잰 치수로 치지 않아요')
+  const cmp = compareSizes({ chart: product.sizeChart, bodyValues: r.bodyValues, measured: r.measured, category: 'top', reviewParts: r.reviewParts, photoParts: r.photoParts })
+  assert.equal(cmp.sizes[0].rows.find((x) => x.part === 'chest').bodyKind, 'photo')
+  assert.equal(cmp.sizes[0].rows.find((x) => x.part === 'chest').body, 51) // 둘레 102 → 단면 51
+})
+
+test('치수 재는 법: 입력 칸 부위마다 안내가 있고, 그림과 설명을 보여준다', () => {
+  const html = textOf(render(WEB.MeasureGuide, {}))
+  for (const f of BODY_FIELDS) if (f.key !== 'footLength') assert.ok(html.includes(f.label), `${f.label} 안내 없음`)
+  assert.ok(html.includes('다리길이'), '다리길이')
+  assert.ok(html.includes('어깨 끝 뼈'), '처음엔 어깨 설명')
+})
+
+import { bodyValuesForProfile as bvLeg } from '../src/lib/fitEngine.js'
+test('다리길이: 직접 재면 바지 총장 기준이 키 대신 다리길이로 바뀌고 (다리길이로 계산)으로 표시, 확장 프로필에도 저장된다', () => {
+  const base = { gender: 'male', height: 175, weight: 70, measurements: {} }
+  assert.equal(bvLeg(base).values.inseam, 101.5, '안 재면 키 × 0.58')
+  const long = bvLeg({ ...base, measurements: { leg: 85 } })
+  assert.equal(long.values.inseam, Math.round(85 * (0.58 / 0.45) * 10) / 10)
+  const chart = { category: 'bottom', rows: [['30']], measures: { 30: { waist: 80, inseam: 104 } } }
+  const row = (r) => compareSizes({ chart, bodyValues: r.values, measured: r.measured, category: 'bottom' }).sizes[0].rows.find((x) => x.part === 'inseam')
+  assert.equal(row(bvLeg(base)).bodyKind, 'standard')
+  assert.equal(row(long).bodyKind, 'leg')
+  assert.ok(row(long).ease < row(bvLeg(base)).ease, '다리가 길면 같은 바지가 더 짧게 판정')
+  assert.equal(buildProfile({ gender: 'male', height: '175', weight: '70', measurements: { leg: '82', arm: '60' } }).profile.measurements.leg, 82)
+  assert.ok(readFileSync('extension/popup.html', 'utf8').includes('name="m-leg"'), '팝업에 다리길이 칸')
+})
+
+// ---- 실제 사이트 점검(2026-11-10)에서 찾은 문제 회귀 테스트 (가짜 HTML·가짜 글) ----
+const coatCard = (i, feel) =>
+  `<li class="rv"><div class="u"><span class="n">닉${i}</span></div>` +
+  `<div class="pr"><span class="l">상품명</span><span class="v">발마칸 코트</span></div>` +
+  `<div class="o"><span class="l">구매옵션</span><span class="v">차콜 · 1 (M)</span></div>` +
+  `<div class="b"><span class="l">체형정보</span><span class="v">남성 · 173cm · 72kg</span></div>` +
+  `<div class="m"><span class="l">만족도</span><span class="v">사이즈 ${feel} · 화면 대비 색감 화면과 비슷 · 퀄리티 보통</span></div>` +
+  `<p class="t">원단이 좋고 소매빼고 딱 맞아요 가성비 최고입니다 ${i}</p></li>`
+const MUSINSA_LIKE = `<html><head><title>모두의 캐시미어 발마칸 코트</title></head><body><h1>모두의 캐시미어 발마칸 코트</h1>` +
+  `<div class="wrap"><ul class="labels"><li>cm</li><li>내 사이즈</li><li>1 (M)</li><li>2 (L)</li><li>3 (XL)</li></ul>` +
+  `<div class="scroll"><table><tr><th>1총장</th><th>2어깨너비</th><th>3가슴단면</th><th>4소매길이</th></tr>` +
+  `<tr><td>사이즈를 직접 입력해주세요</td></tr><tr><td>111</td><td>-</td><td>63</td><td>76</td></tr>` +
+  `<tr><td>113</td><td>-</td><td>65.5</td><td>78</td></tr><tr><td>115</td><td>-</td><td>68</td><td>80</td></tr></table></div></div>` +
+  `<ul class="rvs">${coatCard(1, '커요')}${coatCard(2, '정사이즈')}${coatCard(3, '커요')}</ul></body></html>`
+
+test('무신사형: 사이즈 이름이 표 밖 목록에 있어도 사이즈표를 읽고, 만족도의 "사이즈 커요"를 본문보다 먼저 핏으로 쓴다', () => {
+  const p = parsePage(fakeDocument(MUSINSA_LIKE), 'https://shop.example/p/9')
+  assert.ok(p.sizeChart, '사이즈표를 읽음')
+  const ms = Object.values(p.sizeChart.measures)
+  assert.equal(ms.length, 3)
+  assert.equal(ms[0].chest, 126, '가슴 단면 63 → 둘레 126')
+  const fits = p.reviews.map((r) => r.fit).sort()
+  assert.deepEqual(fits, ['large', 'large', 'true'], `본문 "딱 맞아요"보다 만족도 칸이 우선: ${fits}`)
+})
+
+test('중고 판매글: 사이트 이름뿐인 제목은 버리고 가격 위 줄을 상품명으로, 화장은 어깨가 있을 때만 소매로, "총장(상의)" 읽기', () => {
+  const doc = fakeDocument('<html><head><meta property="og:title" content="번개장터"></head><body><div>90S 버버리 트렌치 코트</div></body></html>')
+  const root = { querySelector: (q) => doc.querySelector(q), querySelectorAll: (q) => doc.querySelectorAll(q), body: { innerText: '남성의류\n아우터\n90S 버버리 트렌치 코트\n180,000원\n가슴 : 62 총장 : 119' } }
+  assert.equal(readListing(root).title, '90S 버버리 트렌치 코트')
+  const coat = parseListingText('실측(단면CM) 가슴62 어깨+소매79 총장119', { title: '90S 버버리 트렌치 코트' })
+  assert.equal(coat.category, 'outer')
+  assert.ok(!coat.measuresBySize.default.arm, '어깨너비 없이 화장은 소매로 쓰지 않음')
+  const jk = parseListingText('어깨 50 화장 80 가슴 60 총장 75', { title: '울 자켓' }).measuresBySize.default
+  assert.equal(jk.arm.cm, 55, '화장 80 − 어깨 50/2')
+  const fur = parseListingText('총장(상의)\n72 cm\n어깨 너비\n40 cm', { title: '레오파드 퍼코트' }).measuresBySize.default
+  assert.equal(fur.outerLength.cm, 72)
+})
+
+test('사이즈표: 인치 머리글은 cm로 바꾸고(범위는 가운데값), 상의의 가슴·허리·엉덩이 표는 신체 치수표로 보고 여유분을 더한다', () => {
+  const inch = analyzeSizeCharts([[['사이즈', 'XS', 'S'], ['가슴둘래 (inch)', '32', '33~ 34'], ['허리둘래 (inch)', '24', '25~ 26'], ['엉덩이둘래 (inch)', '34', '35~ 36']]], 'top').chart
+  assert.equal(inch.measures.XS.chest, Math.round((32 * 2.54 + 8) * 10) / 10)
+  assert.equal(inch.measures.S.waist, Math.round((25.5 * 2.54 + 5) * 10) / 10)
+  const arc = analyzeSizeCharts([[['사이즈', '소매', '가슴', '허리', '엉덩이'], ['S', '83', '94', '79', '93'], ['M', '86', '102', '84', '98']]], 'outer').chart
+  assert.equal(arc.measures.M.chest, 110)
+  assert.equal(arc.measures.M.arm, undefined, '등 중심 소매는 비교 안 함')
+  assert.ok(arc.view.bodyChart)
+  const garment = analyzeSizeCharts([[['사이즈', '어깨', '가슴', '총장'], ['M', '46', '112', '70'], ['L', '48', '118', '72']]], 'top').chart
+  assert.equal(garment.measures.M.chest, 112, '옷 실측표는 그대로')
+  assert.ok(!garment.view.bodyChart)
+})
+
+// ---- 평균 체형 데이터, 선호 핏별 추천, 아우터 세부 종류, 리뷰 전체보기 페이지 (가짜 데이터) ----
+import { averageBody } from '../src/data/bodyAverages.js'
+import { outerKindOf } from '../src/lib/outerKind.js'
+import { productUrlOfReviewPage, reviewPageOfProduct } from '../src/lib/reviewPages.js'
+
+test('평균 체형: 키·몸무게가 크면 둘레가 커지고, 추정값은 성별 평균 회귀식에서 시작한다(다리·발은 한국인 비율)', () => {
+  const a = averageBody('male', 175, 70)
+  const b = averageBody('male', 175, 85)
+  assert.ok(b.chest > a.chest + 5 && b.waist > a.waist + 5, '몸무게가 늘면 둘레가 커짐')
+  assert.ok(averageBody('female', 160, 52).chest < a.chest, '여성 평균 가슴이 더 작음')
+  const v = estimateBody({ gender: 'male', height: 175, weight: 70 }).values
+  assert.ok(Math.abs(v.chest - a.chest) <= 0.5 && Math.abs(v.hip - a.hip) <= 0.5)
+  assert.equal(v.leg, Math.round(175 * 0.45 * 2) / 2)
+  assert.equal(v.footLength, Math.round((175 * 1.5) / 5) * 5)
+})
+
+test('선호 핏: 같은 후기·사이즈표라도 슬림 S, 레귤러 M, 오버핏 L로 추천이 달라진다', () => {
+  // 175/70 남성(어깨 44.5, 가슴 96): S는 단면 ±1(슬림), M은 +2~3(레귤러), L은 +4~5(오버핏, 6 이상이면 매우 넉넉이라 올리지 않아요)
+  const chart = { category: 'top', headers: ['사이즈', '어깨', '가슴', '총장'], rows: [['S', '45', '97', '68'], ['M', '47', '101', '70'], ['L', '49', '106', '72'], ['XL', '52', '112', '78']], measures: { S: { shoulder: 45, chest: 97, topLength: 68 }, M: { shoulder: 47, chest: 101, topLength: 70 }, L: { shoulder: 49, chest: 106, topLength: 72 }, XL: { shoulder: 52, chest: 112, topLength: 78 } } }
+  const rv = (i) => ({ id: i, nick: 'a', text: `키 175 몸무게 70 M 샀어요 ${i}`, height: 175, weight: 70, size: 'M', fit: 'true', gender: 'male' })
+  const pick = (pf, reviews) => generateFitComment({ gender: 'male', height: 175, weight: 70, preferredFit: pf, measurements: {}, usual: {} }, { name: '옥스포드 셔츠', category: 'top', sizeChart: chart, reviews, optionLabels: [] }, {}, null)
+  for (const reviews of [[rv(1), rv(2), rv(3)], []]) {
+    assert.deepEqual(['slim', 'regular', 'relaxed'].map((pf) => pick(pf, reviews).recommendedSize), ['S', 'M', 'L'], `후기 ${reviews.length}건`)
+  }
+  assert.ok(pick('relaxed', [rv(1), rv(2), rv(3)]).body.includes('오버핏'))
+  // 레귤러로 고른 사이즈는 판정도 '적당', 슬림은 '타이트', 오버핏은 '넉넉' 이상이에요(판정 경계가 선호 핏 범위와 같아요).
+  const verdictOf = (pf, part) => { const r = pick(pf, []); return r.perSize.find((x) => x.size === r.recommendedSize).verdicts.find((v) => v.part === part).verdict }
+  assert.deepEqual(['shoulder', 'chest'].map((p) => verdictOf('regular', p)), ['적당', '적당'])
+  assert.deepEqual(['shoulder', 'chest'].map((p) => verdictOf('slim', p)), ['타이트', '타이트'])
+  assert.ok(['shoulder', 'chest'].every((p) => ['넉넉', '매우 넉넉'].includes(verdictOf('relaxed', p))))
+})
+
+test('아우터 세부 종류: 코트·롱패딩은 긴 표준 총장, 자켓·숏패딩은 짧은 총장으로 비교한다', () => {
+  assert.equal(outerKindOf('울 블렌드 롱코트').label, '롱코트')
+  assert.equal(outerKindOf('90S 버버리 더블 트렌치 코트').label, '코트')
+  assert.equal(outerKindOf('숏 패딩 점퍼').label, '패딩')
+  assert.equal(outerKindOf('토륨 재킷 남성').label, '자켓')
+  assert.equal(outerKindOf('옥스포드 셔츠', 'top'), null)
+  const p = { gender: 'male', height: 175, weight: 70 }
+  const coat = bodyValuesForProfile(p, { name: '트렌치 코트', category: 'outer' }).values.outerLength
+  const jk = bodyValuesForProfile(p, { name: '블루종 자켓', category: 'outer' }).values.outerLength
+  assert.ok(coat > jk + 25, `코트 ${coat} > 자켓 ${jk}`)
+  const used = analyzeUsedListing({ title: '90S 버버리 더블 트렌치 코트', text: '실측(단면CM) 가슴62 총장119' }, buildProfile({ gender: 'male', height: '175', weight: '70' }).profile)
+  const line = used.details.find((d) => d.startsWith('총장:')) || ''
+  assert.ok(line.includes(`내 ${coat}cm`), `코트 표준 총장(${coat})과 비교: ${line}`)
+})
+
+test('리뷰 전체보기 페이지: 무신사 상품 주소와 후기 주소를 서로 바꾼다', () => {
+  assert.equal(productUrlOfReviewPage('https://www.musinsa.com/review/goods/7588105?sort=up_cnt_desc'), 'https://www.musinsa.com/products/7588105')
+  assert.equal(reviewPageOfProduct('https://www.musinsa.com/products/7588105?x=1'), 'https://www.musinsa.com/review/goods/7588105')
+  assert.equal(productUrlOfReviewPage('https://www.musinsa.com/products/7588105'), null)
+  assert.equal(reviewPageOfProduct('https://evil.example/products/1'), null)
+})
+
+test('상품 대표 사진: og:image(https)만 읽고 결과에 상품명과 함께 담는다', () => {
+  const html = '<html><head><meta property="og:image" content="https://img.example/p.jpg"><title>t</title></head><body><h1>울 코트</h1></body></html>'
+  assert.equal(parsePage(fakeDocument(html), 'https://shop.example/p/1').image, 'https://img.example/p.jpg')
+  const bad = html.replace('https://img.example/p.jpg', 'javascript:alert(1)')
+  assert.equal(parsePage(fakeDocument(bad), 'https://shop.example/p/1').image, null)
+  const site = '<html><head><meta property="og:title" content="[W CONCEPT]"><title>[에잇세컨즈] 체크 셔츠</title></head><body><p>x</p></body></html>'
+  assert.equal(parsePage(fakeDocument(site), 'https://shop.example/p/1').name, '[에잇세컨즈] 체크 셔츠', '쇼핑몰 이름뿐인 제목은 건너뜀')
+})
+
+// ---- 가격 비교 (가짜 화면 글·가짜 저장소, 실제 쇼핑몰 화면 구조(2026-11-10)를 줄여 옮김) ----
+import { extractPrices, priceEntryOf, comparePrices, rankPrices, isSameItem, searchLinks, searchQueryOf, createPriceStore, usedVsNewText } from '../src/lib/priceInfo.js'
+
+test('가격 읽기: 쇼핑몰별 정가·판매가·첫 구매가를 읽고 적립금·결제 혜택은 빼고 최대 할인가를 고른다', () => {
+  const ms = extractPrices({ name: '모두의 캐시미어 발마칸 코트_2 COLOR', lines: ['모두의 캐시미어 발마칸 코트_2 COLOR', '후기 166개', '198,800원', '35%', '129,000원', '첫 구매 20% 쿠폰 받으러 가기', '2,500원', '최대 적립', '장바구니', '99,000원'] })
+  assert.deepEqual([ms.list, ms.sale, ms.best, ms.discountPct], [198800, 129000, 129000, 35])
+  const c29 = extractPrices({ name: '플라이트 자켓 카키', ldPrice: 160420, lines: ['플라이트 자켓 카키', '189,900원', '40%', '113,900원', '쿠폰받기', '40%', '109,000원', '첫 구매가'] })
+  assert.deepEqual([c29.list, c29.sale, c29.first, c29.best], [189900, 113900, 109000, 113900], '첫 구매가는 최대 할인가에 넣지 않음')
+  const wc = extractPrices({ name: '오버핏 반팔 체크 셔츠 네이비', lines: ['오버핏 반팔 체크 셔츠 네이비', '29,900원', '1%', '29,580', '원', '추가혜택가', 'Toss Pay 할인 3,000원 할인'] })
+  assert.deepEqual([wc.list, wc.sale, wc.best], [29900, 29580, 29580])
+  const cp = extractPrices({ name: '울 코트 블랙', lines: ['울 코트 블랙', '200,000원', '20%', '160,000원', '최대혜택가', '150,000원'] })
+  const sticky = extractPrices({ name: '울 코트 블랙', lines: ['울 코트 블랙', '129,000원', '구매하기', '...', '울 코트 블랙', '198,800원', '35%', '129,000원'] })
+  assert.deepEqual([sticky.list, sticky.sale], [198800, 129000], '스크롤 고정 바보다 가격 정보가 많은 곳')
+  assert.equal(cp.coupon, 150000)
+  assert.equal(cp.best, 150000)
+  assert.equal(extractPrices({ name: '없는 이름', lines: ['10,000원'], ldPrice: 730000 }).best, 730000, '상품명을 못 찾으면 JSON-LD 값')
+  const ssr = extractPrices({ name: '울 코트 블랙', lines: ['울 코트 블랙', '198,800원'], ldPrice: 129000 })
+  assert.deepEqual([ssr.list, ssr.sale], [198800, 129000], '글에 정가만 있고 JSON-LD가 더 싸면 정가·판매가로')
+})
+
+test('가격 비교: 품번이나 같은 브랜드·비슷한 이름이면 같은 상품으로 묶어 최대 할인가 순으로, 최저에 표시', () => {
+  const p = (url, name, best, code = '') => ({ ...priceEntryOf({ name, url, chartCode: code }, { list: null, sale: best, coupon: null, first: null, best }), seenAt: 1 })
+  const a = p('https://www.musinsa.com/products/1', '나이키 클럽 후디 그레이 (BV2654-063)', 79000)
+  const b = p('https://www.29cm.co.kr/products/2', '[나이키] 클럽 플리스 후디 BV2654-063', 69000)
+  const c = p('https://www.wconcept.co.kr/Product/3', '아디다스 트레포일 후디', 59000)
+  assert.ok(isSameItem(a, b), '품번이 같으면 같은 상품')
+  assert.ok(!isSameItem(a, c))
+  const rows = comparePrices(a, [a, b, c])
+  assert.deepEqual(rows.map((r) => [r.mall, r.cheapest, r.diff]), [['29cm.co.kr', true, 0], ['musinsa.com', false, 10000]])
+  assert.equal(rankPrices([a, c], a)[0].mall, 'wconcept.co.kr')
+  assert.equal(searchQueryOf('[DIMITRI X 젠플록스] © 모두의 캐시미어 발마칸 코트_2 COLOR'), '모두의 캐시미어 발마칸 코트')
+  const links = searchLinks('울 코트', 'musinsa.com')
+  assert.ok(!links.some((l) => l.label === '무신사') && links.every((l) => l.url.startsWith('https://')))
+})
+
+await atest('가격 기록: 같은 주소는 최신으로 바꾸고, 가격 없는 항목은 저장하지 않는다 (가짜 저장소)', async () => {
+  const m = new Map()
+  const store = createPriceStore({ get: async (k) => m.get(k) ?? null, set: async (k, v) => (m.set(k, v), true), remove: async (k) => m.delete(k) })
+  const e = (best, t) => ({ url: 'https://a.example/p/1', mall: 'a.example', name: 'x', prices: { best }, seenAt: t })
+  await store.put(e(1000, 1))
+  await store.put(e(900, 2))
+  assert.equal(await store.put({ url: 'https://a.example/p/2', prices: {} }), false)
+  const list = await store.list()
+  assert.deepEqual(list.map((x) => x.prices.best), [900])
+})
+
+test('가격: 서버 파서는 JSON-LD 가격을 숫자로, 옷장 항목은 숫자 가격만 담고, 웹 가격 비교 탭은 옷장에서 본 가격을 묶어 보여준다', () => {
+  const html = '<html><head><script type="application/ld+json">{"@type":"Product","name":"울 코트","offers":{"price":"129000","priceCurrency":"KRW"}}</script></head><body><h1>울 코트</h1></body></html>'
+  assert.equal(parseProductHtml(html, 'https://shop.example/p/1').prices.best, 129000)
+  const item = sanitizeItem({ product: { name: '울 코트', mall: 'a', category: 'outer', url: 'https://a.example/p/1' }, size: 'M', prices: { best: 129000, list: '<b>', sale: 129000 } }, { now: 5 })
+  assert.deepEqual(item.prices, { list: null, sale: 129000, coupon: null, first: null, best: 129000 })
+  const w = (url, name, best) => ({ id: url, savedAt: 1, product: { name, url, category: 'outer' }, prices: { best, sale: best }, priceSeenAt: 1 })
+  const html2 = textOf(render(WEB.PriceCompare, { wardrobe: [w('https://www.musinsa.com/products/1', '나이키 클럽 후디 BV2654-063', 79000), w('https://www.29cm.co.kr/products/2', '나이키 클럽 후디 BV2654-063', 69000)], onBack: () => {} }))
+  assert.ok(html2.includes('가격 비교') && html2.includes('29CM') && html2.includes('최저') && html2.includes('69,000원'), html2.slice(0, 300))
+})
+
+// ---- 웹 체형 → 확장 ----
+{
+  const { makeProfileMessage, parseProfileMessage } = await import('../src/lib/wardrobeSync.js')
+  const { buildProfile } = await import('../src/lib/extProfile.js')
+  test('웹 체형 메시지: 모양이 맞으면 꺼내고, 확장은 buildProfile로 다시 검사해 저장', () => {
+    const p = { gender: 'male', height: 175, weight: 70, preferredFit: 'regular', measurements: { chest: '96', waist: '' } }
+    const got = parseProfileMessage(makeProfileMessage(p))
+    assert.deepEqual(buildProfile(got).profile.measurements, { chest: 96 })
+    assert.equal(parseProfileMessage({ source: 'fitcheck-ext', v: 1, type: 'profile', profile: p }), null, '확장이 보낸 척하는 메시지는 무시')
+    assert.ok(buildProfile({ ...p, height: 999 }).error, '이상한 값은 저장하지 않아요')
+  })
+}
+
+// ---- 모바일 입어 보기: 전신 사진은 앱 화면만 ----
+test('모바일 앱 소스: 쇼핑몰 화면은 전신 사진(fitcheckPhoto)을 읽거나 쓰지 못하고, 입어 보기는 https 옷 사진만 받는다', () => {
+  const app = readFileSync(new URL('../mobile/App.js', import.meta.url), 'utf8')
+  assert.ok(app.includes("const privateKey = (k, trusted) => BAD_KEY.has(k) || (!trusted && k === PHOTO_KEY)"))
+  assert.equal((app.match(/!privateKey\(k, trusted\)/g) || []).length, 3, 'get·set·remove 모두')
+  assert.ok(/msg\.op === 'tryon'[\s\S]{0,300}\^https/.test(app))
+  const content = readFileSync(new URL('../extension/content.js', import.meta.url), 'utf8')
+  assert.ok(/MOBILE && typeof chrome\.fitcheckTryOn === 'function'/.test(content), '확장(데스크톱)에서는 입어 보기 버튼이 없어요')
+})
+
+// ---- 카메라 자동 측정 자세 판정 (가짜 관절) ----
+{
+  const { checkPose, poseMotion, STILL_MOTION } = await import('../src/lib/poseCheck.js')
+  const pose = (over = {}) => {
+    const L = Array.from({ length: 33 }, () => ({ x: 0.5, y: 0.5, visibility: 1 }))
+    const set = { 2: [0.48, 0.12], 5: [0.52, 0.12], 11: [0.4, 0.25], 12: [0.6, 0.25], 15: [0.3, 0.5], 16: [0.7, 0.5], 23: [0.45, 0.52], 24: [0.55, 0.52], 27: [0.46, 0.9], 28: [0.54, 0.9], ...over }
+    for (const [k, v] of Object.entries(set)) L[k] = v === null ? { x: 0, y: 0, visibility: 0.1 } : { x: v[0], y: v[1], visibility: 1 }
+    return L
+  }
+  test('카메라 자세 판정: 전신·가운데·정면·팔 벌림이면 ok, 아니면 고칠 점 한 문장', () => {
+    assert.equal(checkPose(pose()).ok, true)
+    assert.equal(checkPose(null).code, 'none')
+    assert.equal(checkPose(pose({ 27: null })).code, 'feet')
+    assert.equal(checkPose(pose({ 2: [0.48, 0.01], 5: [0.52, 0.01] })).code, 'edge')
+    assert.equal(checkPose(pose({ 2: [0.48, 0.4], 5: [0.52, 0.4], 27: [0.46, 0.7], 28: [0.54, 0.7] })).code, 'far')
+    const shift = Object.fromEntries(Object.entries({ 11: [0.1, 0.25], 12: [0.3, 0.25], 23: [0.15, 0.52], 24: [0.25, 0.52], 15: [0.02, 0.5], 16: [0.38, 0.5] }))
+    assert.equal(checkPose(pose(shift)).code, 'side')
+    assert.equal(checkPose(pose({ 11: [0.47, 0.25], 12: [0.53, 0.25] })).code, 'turn', '옆으로 서면 어깨가 좁아 보여요')
+    assert.equal(checkPose(pose({ 15: [0.44, 0.5], 16: [0.56, 0.5] })).code, 'arms', '손이 몸에 붙음')
+    assert.ok(checkPose(pose({ 27: null })).say.length < 40, '소리로 읽을 짧은 문장')
+  })
+  test('카메라 자세 판정: 같은 자세면 움직임 0, 크게 움직이면 기준보다 커요', () => {
+    assert.equal(poseMotion(pose(), pose()), 0)
+    assert.ok(poseMotion(pose(), pose({ 11: [0.45, 0.3], 12: [0.65, 0.3], 23: [0.5, 0.57], 24: [0.6, 0.57] })) > STILL_MOTION)
+    assert.equal(poseMotion(null, pose()), Infinity)
+  })
+}
+
+// ---- 사이즈 추천 근거 (fitRationale) ----
+{
+  const { generateFitComment: gen, fitRationale, eunNeun } = await import('../src/lib/fitEngine.js')
+  // 178/75 남성(어깨 45.5, 가슴 98.5): M이 레귤러 범위(어깨 +3~4, 가슴 단면 +3~4)
+  const TEE = { unit: 'cm', rows: [['S'], ['M'], ['L'], ['XL']], measures: { S: { shoulder: 45, chest: 98, topLength: 68 }, M: { shoulder: 48, chest: 106, topLength: 70 }, L: { shoulder: 51, chest: 112, topLength: 72 }, XL: { shoulder: 53, chest: 118, topLength: 74 } } }
+  const prof = (f) => ({ gender: 'male', height: 178, weight: 75, preferredFit: f, shape: { shoulder: 'normal', belly: 'none', lower: 'normal' }, usual: {}, measurements: {} })
+  test('추천 근거: 선호 핏 목표 여유분과 실제 여유분을 부위별로 비교하고, 옆 사이즈를 함께 알려준다', () => {
+    const r = gen(prof('regular'), { name: 't', category: 'top', sizeChart: TEE, reviews: [], url: 'x' })
+    const why = fitRationale({ perSize: r.perSize, size: r.recommendedSize, preferredFit: 'regular' })
+    assert.equal(why.size, 'M')
+    assert.ok(why.lines[0].includes('레귤러 핏') && why.lines[1].startsWith('M은'))
+    const chest = why.parts.find((p) => p.part === 'chest')
+    // 화면 값은 단면: 옷 51.8, 여유 = 옷 단면 − 몸 단면, 레귤러 범위 +3~+4cm. 둘레 원본은 calc에 있어요.
+    assert.equal(chest.garment, 53)
+    assert.equal(chest.calc.garment, 106)
+    assert.equal(chest.ease, Math.round(chest.calc.ease / 2 * 10) / 10)
+    assert.equal(chest.status, 'good')
+    assert.ok(why.lines[0].includes('가슴 +3~+4cm'), why.lines[0])
+    assert.ok(['good', 'tighter', 'looser'].includes(chest.status))
+    assert.deepEqual(why.neighbors.map((n) => [n.size, n.dir]), [['S', 'smaller'], ['L', 'larger']])
+    const slim = fitRationale({ perSize: r.perSize, size: 'M', preferredFit: 'slim' }).parts.find((p) => p.part === 'chest')
+    const over = fitRationale({ perSize: r.perSize, size: 'M', preferredFit: 'relaxed' }).parts.find((p) => p.part === 'chest')
+    assert.ok(slim.target < chest.target && chest.target < over.target, '선호 핏마다 목표 여유분이 달라요')
+    assert.equal(fitRationale({ perSize: r.perSize, size: 'XXL' }), null)
+    assert.deepEqual(['M', 'S', 'XL', '95', '가슴', '어깨'].map(eunNeun), ['은', '는', '은', '는', '은', '는'])
+  })
+}
+
+await atest('사이즈표 비교의 옷 실측은 사이즈표에 적힌 값(단면)을 그대로 보여주고, 중고 판매글도 비교·읽은 표가 나오며, 가격 검색어에 브랜드가 붙는다', async () => {
+  const { chart } = analyzeSizeCharts([[['사이즈', '어깨', '가슴단면'], ['M', '45', '55'], ['L', '47', '58']]], 'top', [])
+  const cmp = compareSizes({ chart, bodyValues: { shoulder: 44, chest: 96 }, category: 'top' })
+  const chestM = cmp.sizes.find((x) => x.size === 'M').rows.find((r) => r.part === 'chest')
+  assert.equal(chestM.garment, 55, '단면 표는 단면 그대로')
+  assert.equal(chestM.raw, null, '보여주는 값이 표와 같으면 원래 값을 따로 두지 않아요')
+  assert.equal(cmp.sizes[0].rows.find((r) => r.part === 'shoulder').raw, null, '같으면 원래 값을 따로 두지 않아요')
+  const used = analyzeUsedListing({ title: '나이키 후드티 M', text: '나이키 후드티 M 사이즈\n어깨 50 가슴 단면 58 총장 70\n가격 30,000원' }, buildProfile({ gender: 'male', height: '175', weight: '70', preferredFit: 'regular' }).profile)
+  assert.equal(used.compareView.recommended, 'M')
+  assert.equal(used.compareView.sizes[0].rows.find((r) => r.label.startsWith('가슴')).garment, 58)
+  assert.deepEqual(used.chartView.headers, ['어깨', '가슴', '총장'])
+  assert.equal(searchQueryOf('스탠다드 후드 [블랙]', '무신사 스탠다드'), '무신사 스탠다드 스탠다드 후드')
+  assert.equal(searchQueryOf('나이키 클럽 후디', '나이키'), '나이키 클럽 후디', '이미 들어 있으면 한 번만')
+  const links = searchLinks('클럽 후디', 'musinsa.com', 'Nike')
+  assert.ok(links.some((l) => l.label === 'KREAM' && l.url === 'https://kream.co.kr/search?keyword=Nike%20%ED%81%B4%EB%9F%BD%20%ED%9B%84%EB%94%94'))
+  assert.ok(!links.some((l) => l.label === '무신사'))
+})
+
+await atest('KREAM: 요약 칩·후기 카드·거래 내역에서 사이즈 감과 사이즈 이름을 읽고, 체형 후기·사이즈표 없이 기준 사이즈에서 후기 다수 의견만큼 옮겨 추천한다', async () => {
+  const { readKream, isKreamUrl } = await import('../src/lib/kream.js')
+  const { estimateLetterSize } = await import('../src/lib/sizeSystems.js')
+  assert.ok(isKreamUrl('https://kream.co.kr/products/1') && !isKreamUrl('https://kream.co.kr.evil.com/x'))
+  const lines = ['일반 리뷰 240', '4.9', '정사이즈예요 181', '두께감이 보통이에요 156', '커요 40', '5', 'M', '구매', '∙', '정사이즈예요', '핏 좋아요', '5', 'L', '구매', '∙', '오버핏이에요', '기장은 짧아요', '옵션', '거래가', 'XL', '119,000원', 'S', '129,000원']
+  const k = readKream(lines)
+  assert.deepEqual(k.feel, { small: 0, true: 181, large: 40, total: 240 }, '비율은 전체 후기 수(일반 리뷰 240)로')
+  assert.deepEqual(k.reviews.map((r) => [r.size, r.fit]), [['M', 'true'], ['L', 'large']])
+  assert.deepEqual(k.sizes, ['M', 'L', 'XL', 'S'])
+  const shoe = readKream(['일반 리뷰 59', '정사이즈로 나왔어요 51', '정사이즈로 구매했어요 44', '5', '290', '구매', '∙', '정사이즈로 나왔어요', '예뻐요', '4', '260', '구매', '∙', '반 사이즈 작게 나왔어요', '발볼 좁아요'])
+  assert.deepEqual(shoe.feel, { small: 0, true: 51, large: 0, total: 59 }, '산 방식 칩은 세지 않아요')
+  assert.deepEqual(shoe.reviews.map((r) => [r.size, r.fit]), [['290', 'true'], ['260', 'small']])
+  assert.equal(estimateLetterSize({ gender: 'male', category: 'top', values: { chest: 96 } }).size, 'M')
+  assert.equal(estimateLetterSize({ gender: 'male', category: 'top', values: { chest: 101.5 } }).size, 'L')
+  assert.equal(estimateLetterSize({ gender: 'male', category: 'shoes', values: {} }), null)
+  const p = (fit, usual = '') => buildProfile({ gender: 'male', height: '175', weight: '70', preferredFit: fit, usualTop: usual }).profile
+  const product = { name: 'IAB Studio Hoodie', category: 'top', reviews: [], optionLabels: ['S', 'M', 'L', 'XL'], sizeChart: null }
+  const reg = generateFitComment(p('regular'), { ...product, sizeFeel: k.feel })
+  assert.equal(reg.recommendedSize, 'M')
+  assert.ok(reg.body.includes('240건 중 75%가 정사이즈'), reg.body)
+  assert.equal(generateFitComment(p('relaxed'), { ...product, sizeFeel: k.feel }).recommendedSize, 'L', '오버핏이면 한 치수 크게')
+  assert.equal(generateFitComment(p('regular'), { ...product, sizeFeel: { small: 1, true: 2, large: 7, total: 10 } }).recommendedSize, 'S', '크게 나온다는 의견이 많으면 한 치수 작게')
+  assert.equal(generateFitComment(p('regular'), { ...product, sizeFeel: { small: 1, true: 1, large: 1, total: 2 } }).recommendedSize, null, '후기 3건 미만이면 쓰지 않아요')
+})
+
+await atest('가격 검색: 키가 없으면 꺼져 있고, 네이버 쇼핑 결과는 쇼핑몰별 최저가로 싼 순서, 중고·http 링크는 빼고 키는 응답에 없다', async () => {
+  const { createPriceSearch, toPriceRows } = await import('../server/priceSearch.js')
+  const off = createPriceSearch({})
+  assert.deepEqual(off.status(), { priceSearch: false })
+  await assert.rejects(off.search('나이키 에어포스'), (e) => e.code === 'DISABLED')
+  const items = [
+    { title: '<b>나이키</b> 에어포스', link: 'https://a.com/1', lprice: '119000', mallName: 'A몰', productType: '1' },
+    { title: '나이키 에어포스', link: 'https://a.com/2', lprice: '109000', mallName: 'A몰', productType: '2' },
+    { title: '나이키 에어포스 중고', link: 'https://b.com/1', lprice: '50000', mallName: 'B몰', productType: '4' },
+    { title: '나이키 에어포스', link: 'http://c.com/1', lprice: '90000', mallName: 'C몰', productType: '1' },
+    { title: '나이키 에어포스', link: 'https://d.com/1', lprice: '99000', mallName: 'D몰', productType: '1' },
+  ]
+  assert.deepEqual(toPriceRows(items).map((r) => [r.mall, r.price]), [['D몰', 99000], ['A몰', 109000]])
+  let seen = null
+  const on = createPriceSearch({ NAVER_CLIENT_ID: 'id', NAVER_CLIENT_SECRET: 'secret-xyz' }, async (url, opt) => {
+    seen = { url, opt }
+    return { ok: true, status: 200, json: async () => ({ items }) }
+  })
+  const r = await on.search('  나이키   에어포스 ')
+  assert.equal(r.query, '나이키 에어포스')
+  assert.ok(seen.url.startsWith('https://openapi.naver.com/v1/search/shop.json?') && seen.opt.headers['X-Naver-Client-Secret'] === 'secret-xyz')
+  assert.ok(!JSON.stringify(r).includes('secret-xyz'))
+  await assert.rejects(on.search('a'), (e) => e.code === 'BAD_QUERY')
+})
+
+test('후기와 사이즈표 섞기: 사이즈표만 보면 L·XL이어도, 아주 비슷한 체형 한 명이 M을 정사이즈로 샀으면 그쪽으로 당겨진다', () => {
+  const m = { S: { shoulder: 42, chest: 92, topLength: 66 }, M: { shoulder: 44, chest: 98, topLength: 68 }, L: { shoulder: 46.5, chest: 104, topLength: 70 }, XL: { shoulder: 49, chest: 110, topLength: 72 } }
+  const chart = { category: 'top', rows: [['S'], ['M'], ['L'], ['XL']], measures: m }
+  const prof = (pf) => ({ gender: 'male', height: 175, weight: 70, preferredFit: pf, shape: { shoulder: 'normal', belly: 'none', lower: 'normal' }, measurements: {}, usual: {} })
+  const rv = { id: 1, nick: 'a', text: '키 176 몸무게 70 M 정사이즈', height: 176, weight: 70, size: 'M', fit: 'true', gender: 'male' }
+  const g = (pf, reviews) => generateFitComment(prof(pf), { name: 't', category: 'top', sizeChart: chart, reviews, optionLabels: [] })
+  assert.equal(g('regular', []).recommendedSize, 'L')
+  assert.equal(g('regular', [rv]).recommendedSize, 'M')
+  assert.equal(g('relaxed', []).recommendedSize, 'XL')
+  // 후기 추정(M 정사이즈 → 가슴 92)으로 보면 L은 이미 '매우 넉넉'이라 오버핏이어도 올리지 않아요
+  assert.equal(g('relaxed', [rv]).recommendedSize, 'M')
+})
+
+test('단면 표시: 가슴·허리·엉덩이·허벅지·소매통·밑단·무릎은 둘레의 절반으로 보여주고, 입력한 단면은 둘레로 되돌린다', async () => {
+  const { toSection, fromSection, BODY_FIELDS: F } = await import('../src/data/measurements.js')
+  assert.deepEqual([toSection('chest', 101), toSection('waist', '80'), toSection('hem', 36), toSection('shoulder', 45), toSection('arm', 60)], [50.5, 40, 18, 45, 60])
+  assert.deepEqual([fromSection('chest', 50.5), fromSection('shoulder', 45), toSection('chest', ''), toSection('chest', null)], [101, 45, '', null])
+  assert.equal(F.find((f) => f.key === 'chest').label, '가슴단면')
+  assert.ok(!F.some((f) => f.label.includes('둘레')), '입력 칸에 둘레가 없어요')
+})
+
+
+// ---- 2026-11-23: 단면/둘레 열 단위 판단, 아우터 부위·껴입기, 드롭숄더, 옷장 사이즈표 전달, 착용 사진 ----
+import { recommendSize as recLayer, partVerdicts as pvLayer, bodyValuesForProfile as bvLayer } from '../src/lib/fitEngine.js'
+import { wornFromPixels } from '../src/lib/wornPhoto.js'
+test('사이즈표: 가슴 단면/둘레는 열 전체로 정해요 (큰 사이즈 76이 둘레로 바뀌지 않음)', () => {
+  const { chart } = analyzeSizeCharts([[['사이즈', '어깨', '가슴'], ['M', '50', '64'], ['L', '52', '70'], ['XL', '54', '76']]], 'outer')
+  assert.deepEqual(Object.values(chart.measures).map((m) => m.chest), [128, 140, 152])
+  assert.deepEqual(chart.view.circParts, [])
+  const circ = analyzeSizeCharts([[['사이즈', '어깨', '가슴둘레'], ['M', '45', '100'], ['L', '47', '106']]], 'top').chart
+  assert.deepEqual(circ.view.circParts, ['chest'])
+  const cmp = compareSizes({ chart: circ, bodyValues: { shoulder: 45, chest: 96 }, category: 'top' })
+  const row = cmp.sizes[0].rows.find((r) => r.part === 'chest')
+  assert.equal(row.label, '가슴 둘레')
+  assert.equal(row.garment, 100, '둘레 표는 둘레로 보여요')
+  assert.equal(row.body, 96)
+  const sec = compareSizes({ chart, bodyValues: { shoulder: 45, chest: 100 }, category: 'outer' }).sizes[0].rows.find((r) => r.part === 'chest')
+  assert.equal(sec.label, '가슴 단면')
+  assert.equal(sec.garment, 64)
+})
+test('아우터·상의는 허리·엉덩이를 판정하지 않아요', () => {
+  const v = pvLayer({ shoulder: 46, chest: 100, waist: 84, hip: 96 }, { shoulder: 50, chest: 116, waist: 110, hip: 112 }, 'outer')
+  assert.deepEqual(v.map((x) => x.part), ['shoulder', 'chest'])
+  assert.deepEqual(pvLayer({ chest: 100, waist: 84 }, { chest: 110, waist: 90 }, 'top').map((x) => x.part), ['chest'])
+})
+test('패딩도 선호 핏 목표(레귤러 +3~4cm)는 그대로, 껴입기 보정은 목표를 키우지 않고, 드롭숄더 어깨는 감점하지 않아요 (가짜 표)', () => {
+  const profile = { gender: 'male', height: 178, weight: 75 }
+  const pad = bvLayer(profile, { name: '미드웨이트 패딩', category: 'outer' }).values
+  assert.deepEqual(pad.layer, { chest: 12, shoulder: 2 })
+  assert.equal(bvLayer(profile, { name: '반팔 티', category: 'top' }).values.layer, undefined)
+  const body = { shoulder: 46, chest: 101.6, arm: 62 }
+  const measures = { S: { shoulder: 53, chest: 112, arm: 60 }, M: { shoulder: 54, chest: 116, arm: 61 }, L: { shoulder: 55, chest: 120, arm: 62 }, XL: { shoulder: 56, chest: 124, arm: 63 } }
+  assert.equal(recLayer({ ...body, layer: pad.layer }, { measures }, 'outer', 'regular').bestSize, recLayer(body, { measures }, 'outer', 'regular').bestSize)
+})
+test('옷장 항목은 사이즈표를 함께 담아 웹에서 다시 쓸 수 있어요', () => {
+  const sizeChart = { unit: 'cm', headers: ['사이즈', '가슴'], rows: [['M', 55]], measures: { M: { chest: 110 } } }
+  const item = sanitizeItem({ product: { name: '티', category: 'top', url: 'https://example.com/p/1' }, size: 'M', measures: { chest: 110 }, verdicts: [], reviews: [], sizeChart })
+  assert.deepEqual(item.sizeChart.measures, { M: { chest: 110 } })
+  const bad = sanitizeItem({ product: { name: '티', category: 'top' }, verdicts: [], reviews: [], sizeChart: { rows: 'x' } })
+  assert.equal(bad.sizeChart, undefined)
+})
+test('착용 사진: 피부가 조금 보이면 착용, 없거나 화면 대부분이면 아님 (가짜 픽셀)', () => {
+  const px = (n, skinN) => { const a = new Uint8ClampedArray(n * 4); for (let i = 0; i < n; i++) { const sk = i < skinN; a.set(sk ? [220, 170, 140, 255] : [30, 40, 90, 255], i * 4) } return a }
+  assert.equal(wornFromPixels(px(100, 10)), true)
+  assert.equal(wornFromPixels(px(100, 0)), false)
+  assert.equal(wornFromPixels(px(100, 80)), false)
 })
 
 console.log(`\n${passed}개 통과`)

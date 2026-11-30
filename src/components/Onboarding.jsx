@@ -1,10 +1,14 @@
 import { useState } from 'react'
-import { BODY_FIELDS, TOP_SIZES, BOTTOM_SIZES } from '../data/measurements.js'
+import { BODY_FIELDS, TOP_SIZES, BOTTOM_SIZES, toSection, fromSection } from '../data/measurements.js'
 import { estimateBody } from '../lib/bodyEstimate.js'
 import { FIT_PREF_LABEL } from '../lib/fitEngine.js'
+import MeasureGuide from './MeasureGuide.jsx'
+import LiveCam from './LiveCam.jsx'
+import { detectPose, loadImage } from '../lib/poseRuntime.js'
+import { measureFromPose } from '../lib/photoBody.js'
 
 // 체형 정보를 한 화면에 한 가지씩 순서대로 묻는 온보딩
-const STEPS = ['gender', 'height', 'weight', 'shape', 'usual', 'detail', 'summary']
+const STEPS = ['gender', 'height', 'weight', 'shape', 'usual', 'guide', 'detail', 'summary']
 
 const DEFAULT_PROFILE = {
   gender: '',
@@ -78,10 +82,33 @@ function NumberStep({ label, unit, value, range, onChange }) {
 }
 
 export default function Onboarding({ initial, onComplete, onCancel }) {
-  const [profile, setProfile] = useState(() => ({ ...DEFAULT_PROFILE, ...(initial || {}) }))
+  // 입력 중에는 가슴·허리·엉덩이·허벅지를 단면으로 들고 있다가, 저장할 때(normalize) 둘레로 바꿔요.
+  const [profile, setProfile] = useState(() => {
+    const p = { ...DEFAULT_PROFILE, ...(initial || {}) }
+    const m = {}
+    for (const [k, v] of Object.entries(p.measurements || {})) m[k] = v === '' || v == null ? v : String(toSection(k, v))
+    return { ...p, measurements: m }
+  })
   const [idx, setIdx] = useState(0)
   const [error, setError] = useState('')
+  const [cam, setCam] = useState(false)
+  const [camMsg, setCamMsg] = useState('')
   const step = STEPS[idx]
+
+  // 카메라로 찍은 사진에서 어깨·가슴·허리·엉덩이를 재 칸에 채워요. 못 재면 이유 문장을 돌려줘 다시 찍게 해요.
+  async function measureShot(url) {
+    const formula = estimateBody({ ...normalize(profile), measurements: {} }).values // 둘레
+    const r = measureFromPose({ ...(await detectPose(await loadImage(url))), heightCm: Number(profile.height), formula })
+    if (!r.ok) return r.reason
+    setProfile((p) => {
+      const m = { ...p.measurements }
+      for (const k of ['shoulder', 'chest', 'waist', 'hip', 'thigh', 'arm', 'leg']) if (Number.isFinite(r.values[k])) m[k] = String(toSection(k, r.values[k]))
+      return { ...p, measurements: m }
+    })
+    setCamMsg(`카메라로 잰 값을 채웠어요(가슴·허리·엉덩이는 단면). 옷 두께·자세에 따라 ±2~3cm 오차가 날 수 있어요.${r.warnings.length ? ` ${r.warnings.join(' ')}` : ''}`)
+    setTimeout(() => setCam(false), 1500)
+    return null
+  }
 
   const set = (patch) => setProfile((p) => ({ ...p, ...patch }))
   const setNested = (key, k, v) => setProfile((p) => ({ ...p, [key]: { ...p[key], [k]: v } }))
@@ -192,10 +219,21 @@ export default function Onboarding({ initial, onComplete, onCancel }) {
         </>
       )}
 
+      {step === 'guide' && (
+        <>
+          <h2 className="q-title">치수는 이렇게 재요</h2>
+          <p className="muted">줄자로 직접 재면 더 정확해요. 부위를 누르면 재는 위치가 그림에 표시돼요.</p>
+          <MeasureGuide />
+        </>
+      )}
+
       {step === 'detail' && (
         <>
           <h2 className="q-title">직접 잰 치수가 있나요?</h2>
-          <p className="muted">선택 사항이에요. 비워두면 키·몸무게·체형으로 추정해요. 입력할수록 추천이 정확해져요.</p>
+          <p className="muted">선택 사항이에요. 비워두면 키·몸무게·체형으로 추정해요. 가슴·허리·엉덩이·허벅지는 사이즈표처럼 단면(줄자로 잰 둘레의 절반)으로 넣어요.</p>
+          <button type="button" className="btn block" onClick={() => { setCamMsg(''); setCam(true) }}>카메라로 자동 측정 (어깨·가슴·허리·엉덩이)</button>
+          {camMsg && <p className="small muted" role="status">{camMsg}</p>}
+          {cam && <LiveCam onShot={measureShot} onClose={() => setCam(false)} />}
           <div className="measure-grid">
             {BODY_FIELDS.map((f) => (
               <label key={f.key} className="measure-field">
@@ -235,14 +273,14 @@ export default function Onboarding({ initial, onComplete, onCancel }) {
             {BODY_FIELDS.map((f) => (
               <li key={f.key}>
                 <span>{f.label}</span>
-                <strong>{estimate.values[f.key]}{f.unit}</strong>
+                <strong>{toSection(f.key, estimate.values[f.key])}{f.unit}</strong>
                 <span className={`tag ${estimate.measured.has(f.key) ? 'tag-measured' : 'tag-estimated'}`}>
                   {estimate.measured.has(f.key) ? '직접 입력' : '추정'}
                 </span>
               </li>
             ))}
           </ul>
-          <p className="muted small">추정값은 ±3~5cm 오차가 있을 수 있어요. 언제든 '내 정보'에서 고칠 수 있어요.</p>
+          <p className="muted small">추정값은 ±2cm 안팎(단면 기준) 오차가 있을 수 있어요. 가슴·허리·엉덩이·허벅지는 둘레의 절반(단면)이에요. 언제든 '내 정보'에서 고칠 수 있어요.</p>
         </>
       )}
 
@@ -253,7 +291,7 @@ export default function Onboarding({ initial, onComplete, onCancel }) {
           {idx === 0 ? '닫기' : '이전'}
         </button>
         <button type="button" className="btn primary" onClick={next}>
-          {step === 'summary' ? '저장하고 시작하기' : step === 'detail' && !hasAny(profile.measurements) ? '건너뛰기' : '다음'}
+          {step === 'summary' ? '저장하고 시작하기' : step === 'guide' ? '치수 입력하기' : step === 'detail' && !hasAny(profile.measurements) ? '건너뛰기' : '다음'}
         </button>
       </div>
     </section>
@@ -264,11 +302,11 @@ function hasAny(m) {
   return Object.values(m || {}).some((v) => v !== '' && v != null)
 }
 
-// 입력값을 숫자로 정리하고 빈 치수는 제거
+// 입력값을 숫자로 정리하고 빈 치수는 제거. 단면 칸은 둘레(×2)로 바꿔 저장해요.
 function normalize(p) {
   const measurements = {}
   for (const [k, v] of Object.entries(p.measurements || {})) {
-    if (v !== '' && v != null && Number.isFinite(Number(v))) measurements[k] = Number(v)
+    if (v !== '' && v != null && Number.isFinite(Number(v))) measurements[k] = fromSection(k, Number(v))
   }
   const { footWidth, ...rest } = p
   return {

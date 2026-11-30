@@ -1,7 +1,7 @@
 import { VERDICTS } from '../lib/fitEngine.js'
 import { MEASURE_ONLY_LABEL } from '../lib/sizeCompare.js'
 
-const BODY_KIND_NOTE = { estimated: '(추정)', standard: '(표준)' }
+const BODY_KIND_NOTE = { estimated: '(추정)', review: '(후기 추정)', photo: '(사진 추정)', standard: '(표준)', leg: '(다리길이로 계산)' }
 
 // 사이즈 탭 + 부위별 비교: 내 치수 vs 옷 실측, 여유분, 판정 막대.
 // compare(compareSizes 결과)가 있으면 신체 비교 기준이 없는 부위도 '실측만 표시'로 함께 보여줘요.
@@ -17,7 +17,7 @@ export default function MeasureMatch({ perSize, compare, selectedSize, recommend
     return (
       <div className="card tone-measure">
         <div className="section-head">
-          <h3>부위별 핏</h3>
+          <h3>사이즈표 비교</h3>
         </div>
         <p className="muted small">사이즈표 실측이 없어 부위별 판정을 할 수 없어요.</p>
       </div>
@@ -25,12 +25,11 @@ export default function MeasureMatch({ perSize, compare, selectedSize, recommend
   }
   const current = sizes.find((s) => s.size === selectedSize) || sizes[0]
   const score = perSize.find((p) => p.size === current.size)?.score
-  const hasHeuristic = current.rows.some((r) => r.basis === 'heuristic')
 
   return (
     <div className="card tone-measure">
       <div className="section-head">
-        <h3>부위별 핏</h3>
+        <h3>사이즈표 비교</h3>
         {score != null && <span className="count-badge">적합도 {score}점</span>}
       </div>
 
@@ -69,6 +68,9 @@ export default function MeasureMatch({ perSize, compare, selectedSize, recommend
                 </span>
                 <span className={`verdict-label v-${v.key}`}>{v.verdict}</span>
               </div>
+              {Math.abs(v.adjust || 0) >= 0.5 && (
+                <p className="muted small">판정 기준을 {v.adjust > 0 ? '+' : ''}{Math.round(v.adjust * 10) / 10}{v.unit} 옮겨 계산했어요 (겹쳐 입을 옷·내 피드백·브랜드 경향).</p>
+              )}
               <div className="verdict-track" aria-hidden>
                 {VERDICTS.map((d, i) => (
                   <span key={d.key} className={`seg ${i === v.level ? `on v-bg-${d.key}` : ''}`} />
@@ -79,9 +81,7 @@ export default function MeasureMatch({ perSize, compare, selectedSize, recommend
         )}
       </ul>
       <p className="muted small disclaimer">
-        둘레는 단면×2, 기장은 키로 계산한 표준 기장과 비교했어요. 막대는 왼쪽부터 작을 수 있음 · 타이트 · 적당 · 넉넉 · 매우 넉넉이에요.
-        {hasHeuristic && ' 소매·발길이·총장 기준은 일반적인 착용감을 바탕으로 한 휴리스틱이에요.'}
-        {' '}‘{MEASURE_ONLY_LABEL}’은 내 몸과 비교할 기준이 없어 실측만 보여준다는 뜻이에요.
+        막대는 왼쪽부터 작음 · 타이트 · 적당 · 넉넉 · 매우 넉넉이에요.
       </p>
     </div>
   )
