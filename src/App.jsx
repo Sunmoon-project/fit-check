@@ -243,7 +243,7 @@ export default function App() {
         {active === 'charts' && <SizeChartLibrary db={chartDb} initialEntries={chartEntries} onBack={() => go('home')} onChanged={() => setChartEntries([])} />}
         {active === 'tryon' && <TryOnStudio wardrobe={wardrobe} profile={profile} current={tryOnCurrent} onSaveImage={handleWardrobeImage} onBack={() => go('home')} onProfile={(p) => { saveProfile(p); sendProfileToExtension(p); setProfile(p) }} />}
         {active === 'price' && <PriceCompare wardrobe={wardrobe} onBack={() => go('home')} />}
-        {active === 'used' && <UsedListing profile={profile} db={chartDb} imageSearcher={imageSearcher} onBack={() => go('home')} />}
+        {active === 'used' && <UsedListing profile={profile} db={chartDb} imageSearcher={imageSearcher} onBack={() => go('home')} onSaveWardrobe={handleSaveWardrobe} onOpenWardrobe={() => go('wardrobe')} />}
         {mainView && step === 'onboarding' && intro && <Intro onStart={() => { setIntro(false); window.scrollTo(0, 0) }} />}
         {mainView && step === 'onboarding' && !intro && (
           <Onboarding

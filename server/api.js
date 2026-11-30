@@ -5,6 +5,7 @@
 //   POST /api/price-search { q: '브랜드 상품명' }        → 네이버 쇼핑 검색 API로 쇼핑몰별 최저가(키가 있을 때만). server/priceSearch.js
 //   GET  /api/status                                    → 서버 기능 사용 가능 여부와 사용하는 Space, imageSearch 켜짐 여부
 // 키 없이도 동작해요. 선택 토큰(HF_TOKEN)과 사진 역검색 키(IMAGE_SEARCH_API_KEY)는 서버에만 있고 브라우저로 보내지 않습니다.
+import { productUrlOfReviewPage } from '../src/lib/reviewPages.js'
 import { safeFetchHtml, FetchError } from './safeFetch.js'
 import { parseProductHtml } from './productParser.js'
 import { createImageSearchService, ImageSearchError } from './imageSearch.js'
@@ -81,7 +82,8 @@ async function handleProduct(req, res) {
   const { url } = await readJson(req)
   if (typeof url !== 'string' || url.length > 2000) return send(res, 400, { error: 'INVALID_URL', message: '상품 주소를 확인해주세요.' })
   try {
-    const { html, finalUrl } = await safeFetchHtml(url.trim())
+    // 후기 전체보기 주소가 와도 사이즈표가 있는 상품 메인 주소로 읽어요.
+    const { html, finalUrl } = await safeFetchHtml(productUrlOfReviewPage(url.trim()) || url.trim())
     const product = parseProductHtml(html, finalUrl)
     if (!product) return send(res, 422, { error: 'NOT_PRODUCT', message: '상품 정보를 읽지 못했어요.' })
     return send(res, 200, { product })

@@ -13,6 +13,7 @@ import { classifyBrandRegion, regionInputOf, regionLine } from './brandRegion.js
 import { toSamples } from './learnSamples.js'
 import { chartRecordFromProduct } from './sizeChartDb.js'
 import { usedSiteOf, readListing, listingText } from './usedListing.js'
+import { productUrlOfReviewPage } from './reviewPages.js'
 import { analyzeUsedListing } from './usedAnalyze.js'
 import { isKreamUrl, readKream } from './kream.js'
 // 사용자가 직접 적은 사이즈표: 열 이름(예: 어깨 가슴 총장)과 줄(예: M 50 57 68) → buildSizeChart 입력 모양.
@@ -89,7 +90,8 @@ function exportData(product, pageUrl, result) {
     mall,
     category: product.category,
     image: product.image || null,
-    url: /^https?:\/\//i.test(pageUrl || '') ? pageUrl : '',
+    // 후기 전체보기 페이지에서 눌러도 옷장의 '상품 보기'는 그 옷의 메인(상품) 페이지로 가요.
+    url: /^https?:\/\//i.test(pageUrl || '') ? productUrlOfReviewPage(pageUrl) || pageUrl : '',
     size: size == null ? null : String(result.recommendedLabel || size),
     measures: key == null ? null : product.sizeChart.measures[key],
     verdicts: (result.verdicts || []).map((v) => ({ part: v.part, label: v.label, verdict: v.verdict, key: v.key, ease: v.ease })),
@@ -187,7 +189,7 @@ export function analyzePage(root, pageUrl, profile, extVersion = '', opts = {}) 
   return {
     status: 'ok',
     prices: prices.best ? prices : null,
-    priceEntry: priceEntryOf(product, prices, { pageUrl }),
+    priceEntry: priceEntryOf(product, prices, { pageUrl: productUrlOfReviewPage(pageUrl) || pageUrl }),
     name: product.name,
     image: product.image || null,
     categoryLabel: [CATEGORY_LABEL[product.category] || '', result.outerKind?.label].filter(Boolean).join(' · '),

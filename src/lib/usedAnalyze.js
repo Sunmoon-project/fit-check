@@ -7,7 +7,8 @@
 // 확신도는 '낮음'이나 '보통'까지만 줘요(높음 없음). 정확도를 측정한 값이 아니에요.
 //
 // 이 파일은 네트워크·저장소를 쓰지 않아요. DB 검색 결과는 호출하는 쪽이 넘겨줘요(findChartMatches로 만들 수 있어요).
-import { bodyValuesForProfile, partVerdicts, recommendSize, classifyShoeEase, CONFIDENCE_LABEL } from './fitEngine.js'
+import { bodyValuesForProfile, partVerdicts, recommendSize, classifyShoeEase, CONFIDENCE_LABEL, VERDICTS } from './fitEngine.js'
+import { makeWardrobeItem } from './wardrobe.js'
 import { CATEGORY_LABEL, toSection } from '../data/measurements.js'
 import { classifyBrandRegion, regionLine, REGION_HYPOTHESIS_NOTE } from './brandRegion.js'
 import { representativeMeasure, SIZE_SYSTEM_FLAG } from './sizeSystems.js'
@@ -316,4 +317,27 @@ export async function findChartMatches(db, query, candidates = []) {
   if (query) await run(query, false)
   for (const c of candidates.slice(0, 5)) await run({ brand: c.brand, model: c.model, code: c.code, category: query?.category ?? null, gender: query?.gender ?? null }, true)
   return [...found.values()].sort((a, b) => b.score - a.score)
+}
+
+// ---------- 옷장에 담기 ----------
+/**
+ * 중고 분석 결과 → 옷장 항목. 판매 사이즈와 부위별 판정이 있을 때만 만들어요(신발·판정 없음은 null).
+ * 판매글 주소(https)를 주면 '상품 보기' 링크로 쓰고, 없으면 항목마다 겹치지 않는 가짜 주소(used:…)를 둬요.
+ * 판매글 글은 저장하지 않고, 분석에서 나온 치수·판정만 담아요.
+ */
+export function usedWardrobeItem(result, { url = '', profile = null, now = Date.now() } = {}) {
+  const size = result?.listingSize
+  if (!size || !result.parts?.length || result.category === 'shoes') return null
+  const keyOf = (label) => VERDICTS.find((v) => v.label === label || v.lengthLabel === label)?.key || 'regular'
+  const measures = {}
+  for (const p of result.parts) if (typeof p.garment === 'number') measures[p.part] = p.garment
+  const link = /^https:\/\//i.test(String(url).trim()) ? String(url).trim().slice(0, 500) : `used:${now.toString(36)}${Math.random().toString(36).slice(2, 6)}`
+  const name = result.title || [result.brand, result.model].filter(Boolean).join(' ') || '중고 상품'
+  return makeWardrobeItem({
+    product: { name, mall: result.site?.name || '중고', category: result.category, image: result.photos?.[0] || null, url: link, sizeChart: { measures: { [size]: measures } } },
+    size: String(size).toUpperCase(),
+    verdicts: result.parts.map((p) => ({ part: p.part, label: p.label, verdict: p.verdict, key: keyOf(p.verdict), ease: p.ease })),
+    profile,
+    now,
+  })
 }

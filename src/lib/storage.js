@@ -1,5 +1,6 @@
 // 브라우저(localStorage)에만 저장합니다. 서버로 보내지 않아요.
 // 예외: 사용자가 'AI로 합성하기'를 누르면 그때만 전신 사진이 /api/tryon을 거쳐 Hugging Face Space로 전송돼요.
+import { productUrlOfReviewPage } from './reviewPages.js'
 const PROFILE_KEY = 'fitcheck.profile.v2'
 const PHOTO_KEY = 'fitcheck.photo.v1'
 const FEEDBACK_KEY = 'fitcheck.feedback.v1'
@@ -93,7 +94,11 @@ export const loadSyncSeen = () => {
   return Array.isArray(v) ? v.filter((x) => typeof x === 'string') : []
 }
 export const saveSyncSeen = (ids) => write(SYNC_SEEN_KEY, ids)
-export const loadWardrobe = () => read(WARDROBE_KEY, [])
+// 예전에 후기 전체보기 주소로 저장된 옷도 상품 메인 주소로 보여줘요(저장된 값은 그대로 두고 읽을 때만 바꿔요).
+export const loadWardrobe = () => read(WARDROBE_KEY, []).map((w) => {
+  const main = productUrlOfReviewPage(w?.product?.url)
+  return main ? { ...w, product: { ...w.product, url: main } } : w
+})
 export function saveWardrobe(list) {
   let next = list.slice(0, WARDROBE_MAX)
   // droppedItems: 30개 상한으로 밀려난 옷 수, reviewsCleared: 용량 부족으로 리뷰가 비워진 옷 수, imagesCleared: 이미지가 빠진 옷 수

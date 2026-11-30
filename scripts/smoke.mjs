@@ -23,12 +23,12 @@ import {
   fitLinear,
 } from './lib/bodyMetrics.mjs'
 import { PRODUCTS } from '../src/data/mockData.js'
-import { parseReviewText, analyzeSizeCharts, stripColumnNumbers } from '../src/lib/productCore.js'
+import { parseReviewText, analyzeSizeCharts, stripColumnNumbers, buildSizeChart } from '../src/lib/productCore.js'
 import { parseProductHtml } from '../server/productParser.js'
 import { setRectProvider, readOptionLabels, parsePage, isProductPage, splitSentences, extractCardView, parseGender } from '../src/lib/pageParser.js'
 import { analyzePage, manualChartRows } from '../src/lib/extAnalyze.js'
 import { collectDiagnostics, diagnosticLines, formatReport, REPORT_MAX } from '../src/lib/diagnose.js'
-import { buildExportEnvelope, parseEnvelopeData, parseImportText, sanitizeItem, addImportedItem, LIMITS as IMPORT_LIMITS } from '../src/lib/wardrobeImport.js'
+import { buildExportEnvelope, buildUsedExportEnvelope, parseEnvelopeData, parseImportText, sanitizeItem, addImportedItem, LIMITS as IMPORT_LIMITS } from '../src/lib/wardrobeImport.js'
 import {
   SYNC_QUEUE_KEY, WEB_APP_ORIGINS, BRIDGE_MATCHES, QUEUE_MAX, QUEUE_TTL_MS, isAllowedPage, postTargetOrigin, isTrustedMessage, enqueue, pruneQueue, removeAcked,
   makeDeliverMessage, makeAckMessage, makeReadyMessage, parseDeliverMessage, parseAckMessage, isReadyMessage, applyDelivery, newQueueId, syncNotice,
@@ -69,7 +69,7 @@ import { representativeMeasure, sizeSystemHint, SIZE_SYSTEM_FLAG } from '../src/
 import { createSizeChartDb, SIZE_CHART_DB_KEY, SIZE_CHART_DB_VERSION, normalizeText, normalizeCode, brandKeyOfName, modelSimilarity, modelTokens, chartRecordFromProduct, toEntry } from '../src/lib/sizeChartDb.js'
 
 import { USED_SITES, USED_SITES_NOTE, usedSiteOf, parseListingText, readListing, listingText, isUsedListingPage } from '../src/lib/usedListing.js'
-import { analyzeUsedListing, findChartMatches, usedSearchQuery, usedVerdictFrom, USED_DB_MIN_SCORE, USED_NO_REVIEW_NOTE } from '../src/lib/usedAnalyze.js'
+import { analyzeUsedListing, findChartMatches, usedSearchQuery, usedVerdictFrom, usedWardrobeItem, USED_DB_MIN_SCORE, USED_NO_REVIEW_NOTE } from '../src/lib/usedAnalyze.js'
 import { createImageSearcher, IMAGE_SEARCH_DISABLED_TEXT } from '../src/lib/imageSearch.js'
 import { createLabelReader, LABEL_OCR_DISABLED_TEXT } from '../src/lib/labelOcr.js'
 import {
@@ -1788,7 +1788,7 @@ await atest('content.js(가짜 DOM, vm): 카드 문구가 줄었고 오래된 �
   // 기본으로 보이는 영역(fold 바깥)의 문장 수는 적다: card 직계 자식은 헤더, 상품(사진·이름), 분류줄, 사이즈, 근거 한 줄, fold뿐
   // 리뷰 자동 불러오기 진행 카드가 먼저 그려지므로, 마지막에 그린 결과 카드를 봐요.
   const card = created.findLast((e) => e.className.split(' ').includes('card'))
-  assert.deepEqual(card.children.map((c) => c.className.split(' ')[0]), ['row', 'prd', 'row', 'size', 'sum', 'fold'])
+  assert.deepEqual(card.children.map((c) => c.className.split(' ')[0]), ['row', 'prd', 'row', 'size', 'fold'])
   // 최소화하면 fold가 숨겨지는 클래스가 붙고, 다시 누르면 풀린다
   const mini = created.findLast((e) => e.tagName === 'BUTTON' && e.textContent === '−')
   mini._l.click()
@@ -3717,7 +3717,7 @@ await atest('content.js(가짜 DOM, vm): 내 사이즈 찾기는 리뷰를 30건
   assert.equal(clicks.buy, 0, '구매하기는 누르지 않아요')
   assert.ok(texts.includes('불러온 리뷰 11건') && texts.includes('불러온 리뷰 31건') && texts.includes('불러온 리뷰 101건'), '진행 건수')
   assert.ok(created.some((e) => e.tagName === 'BUTTON' && e.textContent === '중단'), '자동 불러오기 중에도 중단 버튼')
-  assert.ok(texts.includes('리뷰 90건을 더 불러왔어요(총 101건)'), texts.filter((t) => t.includes('불러')).join('|'))
+  assert.ok(!texts.includes('리뷰 90건을 더 불러왔어요(총 101건)'), '불러오기 결과 안내 문장은 카드에 두지 않아요')
   assert.ok(NO_FROM_TO(texts))
 })
 
@@ -3727,10 +3727,10 @@ await atest('content.js(가짜 DOM, vm): 리뷰 더 불러오기는 누를 때�
   const moreBtn = () => created.filter((e) => e.tagName === 'BUTTON' && e.textContent === '리뷰 더 불러오기').at(-1)
   await moreBtn()._l.click()
   assert.equal(clicks.more, 10, '한 번 누르면 더보기 한 번(10건)')
-  assert.ok(texts.includes('리뷰 10건을 더 불러왔어요(총 111건)'), texts.filter((t) => t.includes('불러')).join('|'))
+  assert.ok(!texts.includes('리뷰 10건을 더 불러왔어요(총 111건)'), '불러오기 결과 안내 문장은 카드에 두지 않아요')
   await moreBtn()._l.click()
   assert.equal(clicks.more, 11)
-  assert.ok(texts.includes('리뷰 10건을 더 불러왔어요(총 121건)'))
+  assert.ok(!texts.includes('리뷰 10건을 더 불러왔어요(총 121건)'), '불러오기 결과 안내 문장은 카드에 두지 않아요')
   assert.equal(clicks.buy, 0)
   assert.ok(NO_FROM_TO(texts))
 })
@@ -3741,10 +3741,10 @@ await atest('content.js(가짜 DOM, vm): 더보기가 없어 늘지 않으면 "N
   assert.equal(clicks.tab, 1, '아직 안 열린 role="tab" 스냅·후기 탭만 한 번 눌러요')
   assert.equal(clicks.buy, 0)
   const msg = '리뷰를 더 불러오지 못했어요(현재 11건) — 리뷰 탭을 열고 다시 눌러 주세요'
-  assert.ok(texts.includes(msg), texts.filter((t) => t.includes('불러')).join('|'))
+  assert.ok(!texts.includes(msg), '불러오기 결과 안내 문장은 카드에 두지 않아요')
   const moreBtn = created.filter((e) => e.tagName === 'BUTTON' && e.textContent === '리뷰 더 불러오기').at(-1)
   await moreBtn._l.click()
-  assert.equal(texts.filter((t) => t === msg).length, 2, '더 불러오기를 눌러도 같은 안내')
+  assert.equal(texts.filter((t) => t === msg).length, 0)
   assert.ok(NO_FROM_TO(texts))
 })
 
@@ -3753,7 +3753,7 @@ await atest('content.js(가짜 DOM, vm): 리뷰가 30건 이상이면 30건 자�
   const { texts } = await runContentInFakeDom(doc)
   assert.equal(clicks.more, 7, '31 -> 101건')
   assert.equal(clicks.buy, 0)
-  assert.ok(texts.includes('리뷰 70건을 더 불러왔어요(총 101건)'), texts.filter((t) => t.includes('불러')).join('|'))
+  assert.ok(!texts.includes('리뷰 70건을 더 불러왔어요(총 101건)'), '불러오기 결과 안내 문장은 카드에 두지 않아요')
 })
 
 // ---------- 신발 리뷰 수정 ----------
@@ -5581,6 +5581,68 @@ test('단계형 추천: 키·몸무게만이면 비슷한 체형 후기 2건을 
 const usedProfile = buildProfile({ gender: 'male', height: '175', weight: '70', preferredFit: 'regular' }).profile
 const U_TITLE = '[M] 나이키 Club Fleece Hoodie 후드 티셔츠'
 
+test('중고 판매글 파서: 오버사이즈 어깨(68)와 어깨선 기준이 아닌 소매 길이(89=화장)도 읽는다', () => {
+  const r = parseListingText('Maison Margiela 소매 배색 포인트 니트\n총장(상의)\n56 cm\n어깨 너비\n68 cm\n가슴 단면\n64 cm\n소매 길이\n89 cm', { title: 'Maison Margiela 소매 배색 포인트 니트' })
+  assert.equal(r.counts.droppedCount, 0)
+  assert.ok(r.counts.measureCount === 4, JSON.stringify(r.counts))
+})
+
+test('옷장 상품 보기 주소: 후기 전체보기에서 보내도 상품 메인 주소로 저장된다', () => {
+  const env = (url) => sanitizeItem({ product: { name: '니트', mall: 'musinsa.com', category: 'top', url }, size: 'M', measures: { chest: 100 }, verdicts: [] })
+  assert.equal(env('https://www.musinsa.com/review/goods/1234567?sort=new').product.url, 'https://www.musinsa.com/products/1234567')
+  assert.equal(env('https://www.musinsa.com/products/1234567').product.url, 'https://www.musinsa.com/products/1234567')
+})
+
+test('서버가 사이즈표를 못 읽은 상품: 직접 붙여넣은 사이즈표로 판정한다', () => {
+  const chart = buildSizeChart(manualChartRows('어깨 가슴 총장', 'M 46 106 68\nL 48 112 70\n잘못된 줄'), 'top')
+  assert.ok(chart && chart.rows.length === 2)
+  const base = { url: 'https://shop.example/p/9', source: 'live', name: '셔츠', category: 'top', sizeChart: null, reviews: [], notes: [] }
+  const before = generateFitComment(profile, base)
+  const after = generateFitComment(profile, { ...base, sizeChart: chart })
+  assert.equal(before.perSize.length, 0)
+  assert.ok(after.perSize.length === 2 && ['M', 'L'].includes(after.recommendedSize))
+  assert.deepEqual(manualChartRows('어깨 가슴', 'M 1'), []) // 개수가 안 맞는 줄은 버려요
+})
+
+test('사이즈표 열 이름: 총길이·상의길이·옷길이도 옷 총장으로 읽어 어깨·가슴·팔길이와 함께 반영한다', () => {
+  for (const h of ['총길이', '총 길이', '상의길이', '옷길이', '총기장', '총장']) {
+    const c = buildSizeChart([[['사이즈', '어깨', '가슴', '팔길이', h], ['M', '57', '58', '62', '71'], ['L', '59', '60', '63', '73']]], 'top')
+    assert.deepEqual(c.measures.M, { shoulder: 57, chest: 116, arm: 62, topLength: 71 }, h)
+  }
+})
+
+test('후기 전체보기 주소(쿼리 포함)는 상품 메인 주소로 바뀐다', () => {
+  assert.equal(productUrlOfReviewPage('https://www.musinsa.com/review/goods/996501?gf=A'), 'https://www.musinsa.com/products/996501')
+  assert.equal(productUrlOfReviewPage('https://www.musinsa.com/products/996501'), null)
+})
+
+test('중고 가격 비교: 새 상품 최저가와 견준 문장', () => {
+  assert.match(usedVsNewText(60000, 100000), /약 40% 저렴/)
+  assert.match(usedVsNewText(120000, 100000), /비싸요/)
+  assert.equal(usedVsNewText(0, 100000), '')
+})
+
+test('중고 분석 → 옷장 항목: 판매 사이즈·실측·판정이 담기고, 주소가 없으면 겹치지 않는 가짜 주소, 판정 없거나 신발이면 담지 않는다', () => {
+  const prof = { gender: 'male', height: 175, weight: 70, preferredFit: 'regular', shape: {} }
+  const r = analyzeUsedListing({ title: '[L] 나이키 후드티', text: '[L] 나이키 후드티\n가슴단면 55 총장 70 어깨 47 소매 60', photos: ['https://img.example/a.jpg'] }, prof)
+  const a = usedWardrobeItem(r, { profile: prof, now: 1 })
+  const b = usedWardrobeItem(r, { profile: prof, now: 2 })
+  assert.equal(a.size, 'L')
+  assert.equal(a.product.category, 'top')
+  assert.equal(a.measures.chest, 110)
+  assert.ok(a.verdicts.length >= 3 && a.verdicts.every((v) => v.key && v.label && v.verdict))
+  assert.ok(a.product.url.startsWith('used:') && a.product.url !== b.product.url)
+  assert.equal(a.product.image, 'https://img.example/a.jpg')
+  assert.equal(usedWardrobeItem(r, { url: 'https://m.bunjang.co.kr/products/1' }).product.url, 'https://m.bunjang.co.kr/products/1')
+  assert.ok(usedWardrobeItem(r, { url: 'javascript:alert(1)' }).product.url.startsWith('used:'))
+  assert.equal(usedWardrobeItem(analyzeUsedListing({ title: '그냥 옷', text: '그냥 옷' }, prof)), null)
+  assert.equal(JSON.stringify(a).includes('나이키 후드티\n'), false) // 판매글 본문은 저장하지 않아요
+  const env = buildUsedExportEnvelope(r, { url: 'https://m.bunjang.co.kr/products/1' })
+  assert.equal(env.item.size, 'L')
+  assert.equal(env.item.product.url, 'https://m.bunjang.co.kr/products/1')
+  assert.equal(parseImportText(JSON.stringify(env)).ok, true) // 웹 옷장 가져오기를 통과해요
+})
+
 test('중고 판매글 파서: 사이즈 표기(알파벳·숫자·FREE·신발 mm·허리 인치)와 브랜드·모델·품번을 읽는다', () => {
   const a = parseListingText('사이즈: L\n품번: BV2654-010', { title: '나이키 Club Fleece 후드 L' })
   assert.deepEqual(a.sizes.map((x) => x.label), ['L'])
@@ -6406,7 +6468,7 @@ test('상품 대표 사진: og:image(https)만 읽고 결과에 상품명과 함
 })
 
 // ---- 가격 비교 (가짜 화면 글·가짜 저장소, 실제 쇼핑몰 화면 구조(2026-11-10)를 줄여 옮김) ----
-import { extractPrices, priceEntryOf, comparePrices, rankPrices, isSameItem, searchLinks, searchQueryOf, createPriceStore } from '../src/lib/priceInfo.js'
+import { extractPrices, priceEntryOf, comparePrices, rankPrices, isSameItem, searchLinks, searchQueryOf, createPriceStore, usedVsNewText } from '../src/lib/priceInfo.js'
 
 test('가격 읽기: 쇼핑몰별 정가·판매가·첫 구매가를 읽고 적립금·결제 혜택은 빼고 최대 할인가를 고른다', () => {
   const ms = extractPrices({ name: '모두의 캐시미어 발마칸 코트_2 COLOR', lines: ['모두의 캐시미어 발마칸 코트_2 COLOR', '후기 166개', '198,800원', '35%', '129,000원', '첫 구매 20% 쿠폰 받으러 가기', '2,500원', '최대 적립', '장바구니', '99,000원'] })

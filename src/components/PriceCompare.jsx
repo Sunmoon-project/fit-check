@@ -2,7 +2,7 @@
 // 가격은 (1) 브랜드·상품명으로 서버(/api/price-search, 네이버 쇼핑 검색)가 찾은 쇼핑몰별 최저가, (2) 확장에서 옷장으로 보낸 상품의 가격(본 시점)이에요.
 // 카드·간편결제 할인, 적립금처럼 조건이 붙은 혜택은 빼고 비교해요.
 import { useMemo, useState } from 'react'
-import { priceEntryOf, comparePrices, searchLinks, won } from '../lib/priceInfo.js'
+import { priceEntryOf, comparePrices, searchLinks, won, usedVsNewText } from '../lib/priceInfo.js'
 import { NO_SERVER, apiUrl } from '../lib/runtime.js'
 
 const MALL_LABEL = { 'musinsa.com': '무신사', '29cm.co.kr': '29CM', 'wconcept.co.kr': 'W컨셉', 'arcteryx.co.kr': '아크테릭스' }
@@ -62,30 +62,15 @@ function SearchRows({ rows }) {
   )
 }
 
-export default function PriceCompare({ wardrobe = [], onBack }) {
-  const [brand, setBrand] = useState('')
-  const [name, setName] = useState('')
+// 가격 검색 폼 + 결과. 가격 비교 탭과 중고 분석 결과가 같이 써요.
+// usedPrice(원)를 주면 새 상품 최저가와 비교한 문장을 덧붙여요(중고 판매가 vs 새 상품).
+export function PriceSearch({ initialBrand = '', initialName = '', usedPrice = null }) {
+  const [brand, setBrand] = useState(initialBrand)
+  const [name, setName] = useState(initialName)
   const [rows, setRows] = useState([])
   const [error, setError] = useState('')
   const [loading, setLoading] = useState(false)
   const [searched, setSearched] = useState('')
-
-  // 확장에서 보낸 옷장 항목 중 가격이 있는 것끼리 같은 상품으로 묶어요.
-  const groups = useMemo(() => {
-    const entries = wardrobe
-      .filter((w) => w.prices?.best && w.product?.url)
-      .map((w) => ({ ...priceEntryOf({ name: w.product.name, url: w.product.url, image: w.product.image }, w.prices, { now: w.priceSeenAt || w.savedAt }) }))
-      .filter((e) => e.url)
-    const used = new Set()
-    const out = []
-    for (const e of entries) {
-      if (used.has(e.url)) continue
-      const g = comparePrices(e, entries)
-      g.forEach((x) => used.add(x.url))
-      out.push(g)
-    }
-    return out
-  }, [wardrobe])
 
   async function search(e) {
     e.preventDefault()
@@ -111,26 +96,54 @@ export default function PriceCompare({ wardrobe = [], onBack }) {
   }
 
   return (
+    <form className="card" onSubmit={search}>
+      <input className="pc-input" value={brand} onChange={(e) => setBrand(e.target.value)} placeholder="브랜드 (예: 나이키)" aria-label="브랜드" />
+      <input className="pc-input" value={name} onChange={(e) => setName(e.target.value)} placeholder="상품명 또는 품번 (예: 에어포스 1 07 화이트)" aria-label="상품명" />
+      <button type="submit" className="btn primary" disabled={loading}>{loading ? '가격 찾는 중…' : '가격 찾기'}</button>
+      {error && <p className="small error">{error}</p>}
+      <SearchRows rows={rows} />
+      {rows.length > 0 && usedPrice > 0 && <UsedVsNew used={usedPrice} lowest={rows[0].price} />}
+      {rows.length > 0 && <p className="muted small">네이버 쇼핑에 올라온 판매가예요. 쿠폰·카드 할인은 빠져 있고, 색상·옵션이 다른 상품이 섞일 수 있어요.</p>}
+      {searched && (
+        <div className="pc-links">
+          <span className="muted small">쇼핑몰에서 직접 찾아보기</span>
+          {searchLinks(name, '', brand).map((l) => <a key={l.url} href={l.url} target="_blank" rel="noopener noreferrer" className="chip small">{l.label}</a>)}
+        </div>
+      )}
+    </form>
+  )
+}
+
+function UsedVsNew({ used, lowest }) {
+  return <p className="pc-verdict" role="status">{usedVsNewText(used, lowest)}</p>
+}
+
+export default function PriceCompare({ wardrobe = [], onBack }) {
+  // 확장에서 보낸 옷장 항목 중 가격이 있는 것끼리 같은 상품으로 묶어요.
+  const groups = useMemo(() => {
+    const entries = wardrobe
+      .filter((w) => w.prices?.best && w.product?.url)
+      .map((w) => ({ ...priceEntryOf({ name: w.product.name, url: w.product.url, image: w.product.image }, w.prices, { now: w.priceSeenAt || w.savedAt }) }))
+      .filter((e) => e.url)
+    const used = new Set()
+    const out = []
+    for (const e of entries) {
+      if (used.has(e.url)) continue
+      const g = comparePrices(e, entries)
+      g.forEach((x) => used.add(x.url))
+      out.push(g)
+    }
+    return out
+  }, [wardrobe])
+
+  return (
     <section className="price-compare">
       <div className="section-head">
         <h2>가격 비교</h2>
         <button type="button" className="btn text" onClick={onBack}>닫기</button>
       </div>
       <p className="muted small">브랜드와 상품명을 넣으면 여러 쇼핑몰에서 파는 가격을 찾아 가장 싼 곳을 알려드려요.</p>
-      <form className="card" onSubmit={search}>
-        <input className="pc-input" value={brand} onChange={(e) => setBrand(e.target.value)} placeholder="브랜드 (예: 나이키)" aria-label="브랜드" />
-        <input className="pc-input" value={name} onChange={(e) => setName(e.target.value)} placeholder="상품명 또는 품번 (예: 에어포스 1 07 화이트)" aria-label="상품명" />
-        <button type="submit" className="btn primary" disabled={loading}>{loading ? '가격 찾는 중…' : '가격 찾기'}</button>
-        {error && <p className="small error">{error}</p>}
-        <SearchRows rows={rows} />
-        {rows.length > 0 && <p className="muted small">네이버 쇼핑에 올라온 판매가예요. 쿠폰·카드 할인은 빠져 있고, 색상·옵션이 다른 상품이 섞일 수 있어요.</p>}
-        {searched && (
-          <div className="pc-links">
-            <span className="muted small">쇼핑몰에서 직접 찾아보기</span>
-            {searchLinks(name, '', brand).map((l) => <a key={l.url} href={l.url} target="_blank" rel="noopener noreferrer" className="chip small">{l.label}</a>)}
-          </div>
-        )}
-      </form>
+      <PriceSearch />
 
       {groups.length > 0 && (
         <>

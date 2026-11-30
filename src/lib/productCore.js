@@ -36,7 +36,8 @@ export function mapHeader(header, category) {
   if (/화장/.test(h)) return { key: 'arm', minValue: 40, fromNeck: true }
   if (/소매|팔|sleeve/i.test(h)) return { key: 'arm', minValue: 40 }
   if (/발길이|발사이즈|footlength|footsize/i.test(h)) return { key: 'footLength', scaleBelow: 40 }
-  if (/총장|기장|총기장|전체길이|전장|length/i.test(h)) return LENGTH_KEY[category] ? { key: LENGTH_KEY[category] } : null
+  // 총장·총기장·총길이·전체길이·상의/하의/옷 길이처럼 쇼핑몰마다 다르게 적는 '옷 길이' 이름들 (소매·발·신발 길이는 위에서 먼저 걸러요)
+  if (/총장|기장|총기장|총길이|전체길이|전장|상의길이|하의길이|아우터길이|원피스길이|스커트길이|옷길이|^길이$|length/i.test(h)) return LENGTH_KEY[category] ? { key: LENGTH_KEY[category] } : null
   return null
 }
 

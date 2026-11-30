@@ -24,7 +24,12 @@ import FitWhy from './FitWhy.jsx'
 export default function ResultView({ product: parsedProduct, profile, calibration, feedbackCount, existingFeedback, onFeedback, onRestart, wardrobe = [], onSaveWardrobe, learningModel = null, onLearn, onResetLearning, onExportLearning, onTryOn }) {
   // 분류 신뢰도가 낮을 때 사용자가 고른 카테고리로 다시 분석해요 (자동 분류보다 우선).
   const [chosen, setChosen] = useState(null)
-  const product = useMemo(() => (chosen ? recategorizeProduct(parsedProduct, chosen) : parsedProduct), [parsedProduct, chosen])
+  // 서버가 사이즈표를 못 읽었을 때 사용자가 붙여넣은 사이즈표(이번 분석에만 써요)
+  const [manualChart, setManualChart] = useState(null)
+  const product = useMemo(() => {
+    const base = chosen ? recategorizeProduct(parsedProduct, chosen) : parsedProduct
+    return manualChart && !base.sizeChart ? { ...base, sizeChart: manualChart } : base
+  }, [parsedProduct, chosen, manualChart])
   const result = useMemo(() => generateFitComment(profile, product, calibration, learningModel), [profile, product, calibration, learningModel])
   const learned = useMemo(() => (learningModel ? resolveLearned(learningModel, product.category, brandKeyOf(product), result.regionInfo && result.regionInfo.region !== 'unknown' ? result.regionInfo.region : null) : null), [learningModel, product, result])
   // 상품을 분석할 때 후기에서 학습 샘플을 쌓아요(중복은 건너뜀). 결과는 App이 학습값으로 다시 내려줘요.
@@ -151,7 +156,7 @@ export default function ResultView({ product: parsedProduct, profile, calibratio
       <MatchedReviews matched={result.matched} others={result.otherReviews} excluded={result.excludedReviews} />
 
 
-      <SizeChart chart={product.sizeChart} compare={compare} onSelect={setPicked} recommendedSize={shownResult.recommendedSize} selectedSize={selectedSize} />
+      <SizeChart chart={product.sizeChart} compare={compare} onSelect={setPicked} category={product.category} optionLabels={product.optionLabels} onManualChart={product.sizeChart || !isLive ? null : setManualChart} recommendedSize={shownResult.recommendedSize} selectedSize={selectedSize} />
 
       <FeedbackForm
         key={product.url}

@@ -2,7 +2,7 @@
 // 페이지 데이터는 이 브라우저 안에서만 읽고, 어디로도 보내지 않아요. 네트워크 호출이 없습니다.
 import { isProductPage, REVIEW_SELECTOR, readReviewTotal, readReviewCardEls, setRectProvider, parsePage } from '../src/lib/pageParser.js'
 import { analyzePage, manualChartRows } from '../src/lib/extAnalyze.js'
-import { buildExportEnvelope } from '../src/lib/wardrobeImport.js'
+import { buildExportEnvelope, buildUsedExportEnvelope } from '../src/lib/wardrobeImport.js'
 import { filterWorn } from '../src/lib/wornPhoto.js'
 import { SYNC_QUEUE_KEY, WEB_APP_OPEN_URL, enqueue } from '../src/lib/wardrobeSync.js'
 import { collectDiagnostics, formatReport } from '../src/lib/diagnose.js'
@@ -1152,7 +1152,7 @@ function exportBlock(r) {
   msg.setAttribute('role', 'status')
   const extra = el('div', 'btns')
   btn.addEventListener('click', async () => {
-    const env = buildExportEnvelope(r)
+    const env = buildExportEnvelope(r) || buildUsedExportEnvelope(r, { url: location.href }) // 상품 분석 결과 또는 중고 분석 결과
     if (!env) {
       msg.textContent = '보낼 수 있는 내용을 만들지 못했어요.'
       return
@@ -1941,6 +1941,9 @@ function usedCard(card, r) {
   photoLink.target = '_blank'
   photoLink.rel = 'noopener noreferrer'
   if (!MOBILE) card.append(photoLink) // 모바일 앱에는 웹 앱이 없어요
+  // 판매 사이즈와 부위별 치수를 읽었으면 내 옷장으로 보낼 수 있어요(판매글 본문은 담지 않아요).
+  if (buildUsedExportEnvelope(r, { url: location.href })) card.append(exportBlock(r))
+  else card.append(el('p', 'tiny', '판매 사이즈나 부위별 치수를 글에서 읽지 못해 옷장으로 보낼 수 없어요. 글에 사이즈와 실측이 있는지 확인해 주세요.'))
   const fold = el('div', 'fold')
   const why = section('추천 이유', true)
   const ul = el('ul', 'why')
@@ -2006,8 +2009,10 @@ function renderResult(r) {
     if (r.targetGender?.mismatch) card.append(el('p', 'tiny tg', r.targetGender.text))
     const noticeBox = categoryNoticeBlock(r)
     if (noticeBox) card.append(noticeBox)
-    if (r.recommendedSize) card.append(el('div', 'size', r.recommendedLabel || r.recommendedSize))
-    card.append(el('p', 'sum', r.manual ? `${r.summary} · 직접 입력한 사이즈표` : r.summary))
+    if (r.recommendedSize) card.append(el('div', 'size', `추천 ${r.recommendedLabel || r.recommendedSize}`))
+    // 근거 요약 문장(비슷한 체형 N건·제외·확신도 등)은 화면에 두지 않아요. 자세한 근거는 아래 '추천에 쓰인 근거'에 있어요.
+    if (r.category === 'shoes') card.append(el('p', 'sum', r.summary)) // 신발은 발길이·옵션 근거 한 줄을 유지해요
+    if (r.manual) card.append(el('p', 'sum', '직접 입력한 사이즈표'))
     // 모바일 앱만: 내 사진에 이 옷을 입혀 보는 앱 시트를 열어요(옷 사진 주소만 넘기고, 합성은 앱 화면이 해요). 확장은 네트워크를 쓰지 않아요.
     if (MOBILE && typeof chrome.fitcheckTryOn === 'function' && /^https:\/\//i.test(r.image || '') && (r.category === 'top' || r.category === 'outer')) {
       const t = el('button', 'btn tryon', '내 사진에 입혀 보기')
@@ -2018,7 +2023,6 @@ function renderResult(r) {
     const fold = el('div', 'fold')
     if (!r.sizeFeelUsed) {
       fold.append(loadMoreBlock(r))
-      if (r.loadInfo) fold.append(el('p', 'tiny', r.loadInfo))
     }
     const summarySlot = el('div')
     fold.append(summarySlot)
