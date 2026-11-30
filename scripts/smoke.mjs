@@ -128,11 +128,14 @@ test('partVerdicts: 단면 기준 판정 — -1 미만 작을 수 있음, -1~2 �
   assert.deepEqual([43.9, 44, 46, 47, 48, 50, 53].map(sh), ['작을 수 있음', '타이트', '타이트', '적당', '적당', '넉넉', '매우 넉넉'])
 })
 
-test('partVerdicts: 보정 오프셋이 기준을 옮김', () => {
-  // 가슴 둘레 여유 5는 기본 '적당'(4~10), 오프셋 +2면 기준 6~12라 '타이트'
+test('partVerdicts: 판정 라벨은 보이는 여유 cm 그대로, 보정 오프셋은 라벨을 옮기지 않음', () => {
+  // 가슴 둘레 여유 5는 '적당'(4~10). 오프셋이 있어도 라벨은 그대로예요(오프셋은 추천 사이즈 점수에만 써요).
   assert.equal(partVerdicts({ chest: 100 }, { chest: 105 }, 'top')[0].verdict, '적당')
   const v = partVerdicts({ chest: 100 }, { chest: 105 }, 'top', { chest: { offset: 2 } })
-  assert.equal(v[0].verdict, '타이트')
+  assert.equal(v[0].verdict, '적당')
+  // 사용자가 본 경우: 단면 여유 +5.8(둘레 +11.6)은 겹쳐 입을 옷·브랜드 보정이 커도 '넉넉'
+  const o = partVerdicts({ chest: 105.6 }, { chest: 117.2 }, 'outer', {}, { offset: 8, rules: {} })[0]
+  assert.equal(o.verdict, '넉넉')
 })
 
 test('recommendSize: 데모 상의에서 사이즈표에 있는 사이즈 반환', () => {
@@ -5624,7 +5627,7 @@ test('판정 보정: 브랜드 오프셋은 폭 부위에만, 80cm 넘는 소매
   const by = (r, k) => r.find((x) => x.part === k)
   assert.equal(by(shifted, 'topLength').verdict, by(plain, 'topLength').verdict, '브랜드 오프셋이 기장 판정을 밀면 안 돼요')
   assert.equal(by(shifted, 'arm').level, by(plain, 'arm').level)
-  assert.ok(by(shifted, 'chest').adjust === 8 && by(plain, 'chest').adjust === 0)
+  assert.equal(by(shifted, 'chest').verdict, by(plain, 'chest').verdict, '보정이 라벨을 밀면 안 돼요')
   const c = buildSizeChart([[['사이즈', '어깨', '가슴', '소매길이'], ['M', '50', '61', '91']]], 'top')
   assert.equal(c.measures.M.arm, 66, '91 - 어깨 50/2')
 })

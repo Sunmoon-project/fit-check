@@ -107,6 +107,8 @@ export function classifyEase(part, ease, offset = 0, rule = null) {
 // 학습값(resolveLearned 결과)이 있으면 부위별 기준과 브랜드 오프셋(cm)을 더해 써요. 신발(mm)에는 브랜드 오프셋을 쓰지 않아요.
 const ruleOf = (part, learned) => learned?.rules?.[part] || EASE_RULES[part]
 // 브랜드·지역 오프셋은 가슴·어깨 같은 '폭' 후기에서 모은 값이라 폭 부위에만 써요. 기장·소매·신발에 섞으면 짧음/김 판정이 엉뚱하게 밀려요.
+// 라벨에 반영하는 보정 한도(둘레 cm 기준, 단면으로는 절반)
+const MAX_LABEL_ADJUST = 0
 const WIDTH_PARTS = ['shoulder', 'chest', 'waist', 'hip', 'thigh']
 const offsetOf = (part, calibration, learned) => (calibration[part]?.offset || 0) + (WIDTH_PARTS.includes(part) ? learned?.offset || 0 : 0)
 // 아우터는 안에 옷(니트·후드 등)을 입고 걸쳐요: 그 두께만큼 기준을 올려요(가슴은 둘레 cm, 단면으로는 절반).
@@ -136,7 +138,10 @@ export function partVerdicts(bodyValues, measuresForSize, category, calibration 
     if (!EASE_RULES[part] || !isNum(garment) || !isNum(body)) continue
     const ease = round1(garment - body)
     const shift = layerOf(bodyValues, category, part)
-    const v = classifyEase(part, ease, offsetOf(part, calibration, learned) + shift, learned?.rules?.[part] || null)
+    // 판정 라벨은 화면에 보이는 '여유' 그대로 구간(EASE_RULES)에 넣어요. 보정(내 피드백·브랜드 경향)은 최대 ±MAX_LABEL_ADJUST만 반영하고,
+    // 겹쳐 입을 옷(shift)은 라벨이 아니라 추천 사이즈 점수에만 써요. 그래야 '여유 +5cm'인데 '작을 수 있음'이 나오지 않아요.
+    const adjust = Math.max(-MAX_LABEL_ADJUST, Math.min(MAX_LABEL_ADJUST, offsetOf(part, calibration, learned)))
+    const v = classifyEase(part, ease, part === 'footLength' ? offsetOf(part, calibration, learned) : adjust, learned?.rules?.[part] || null)
     const isLength = LENGTH_PARTS.includes(part)
     out.push({
       part,
@@ -151,7 +156,7 @@ export function partVerdicts(bodyValues, measuresForSize, category, calibration 
       isLength,
       ...(shift ? { shift } : {}),
       // 판정 기준을 얼마나 옮겼는지(겹쳐 입을 옷 + 내 피드백 + 브랜드 경향). 화면에서 '여유'와 판정이 달라 보이는 이유를 알려줘요.
-      adjust: round1(offsetOf(part, calibration, learned) + shift),
+      adjust: part === 'footLength' ? 0 : adjust,
     })
   }
   return out
