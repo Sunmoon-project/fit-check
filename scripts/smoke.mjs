@@ -6300,6 +6300,8 @@ function fakePose({ shoulderPx = 170, chestPx = 230, waistPx = 200, hipPx = 250,
   // 몸통 높이별 너비: 가슴(어깨~골반 33%), 허리(62%), 엉덩이(108%) 근처를 그 너비로 칠해요
   const widthAt = (y) => { const t = (y - 250) / 300; return t < 0.47 ? chestPx : t < 0.85 ? waistPx : hipPx }
   for (let y = 250; y < 600; y++) { const w = widthAt(y); for (let x = Math.round(200 - w / 2); x < Math.round(200 + w / 2); x++) mask[y * W + x] = 1 }
+  // 다리: 골반 관절 아래로 두 다리(너비 70px, 가운데 비움)
+  for (let y = 600; y < 890; y++) for (const c of [160, 240]) for (let x = c - 35; x < c + 35; x++) mask[y * W + x] = 1
   return { landmarks: lm, width: W, height: H, mask, maskW: W, maskH: H }
 }
 
@@ -6363,14 +6365,14 @@ test('사진 체형 추정: 상체만 나오면 상체 치수만, 하체만 나�
   const up = measureFromPose({ ...hide(fakePose(), [27, 28, 29, 30]), heightCm: 175, formula })
   assert.equal(up.ok, true)
   assert.equal(up.scope, 'upper')
-  assert.ok(['shoulder', 'chest', 'waist', 'arm'].every((k) => Number.isFinite(up.raw[k])), JSON.stringify(up.raw))
-  assert.ok(!('leg' in up.raw))
+  assert.ok(['shoulder', 'chest', 'arm'].every((k) => Number.isFinite(up.raw[k])), JSON.stringify(up.raw))
+  assert.ok(!['waist', 'hip', 'thigh', 'leg'].some((k) => k in up.raw), '상체만이면 허리·엉덩이·하체는 없다')
   assert.ok(up.warnings.some((w) => w.includes('상체만')))
   // 하체만: 눈·어깨·팔이 안 보여도 성공, 상체 치수는 없다
   const low = measureFromPose({ ...hide(fakePose(), [2, 5, 11, 12, 13, 14, 15, 16]), heightCm: 175, formula })
   assert.equal(low.ok, true)
   assert.equal(low.scope, 'lower')
-  assert.ok(Number.isFinite(low.raw.leg) && Number.isFinite(low.raw.hip), JSON.stringify(low.raw))
+  assert.ok(['waist', 'hip', 'thigh', 'leg'].every((k) => Number.isFinite(low.raw[k])), JSON.stringify(low.raw))
   assert.ok(!('shoulder' in low.raw) && !('chest' in low.raw) && !('arm' in low.raw))
   assert.ok(low.warnings.some((w) => w.includes('하체만')))
   // 상체도 하체도 안 보이면 실패

@@ -7,7 +7,9 @@ import { detectPose, loadImage } from '../lib/poseRuntime.js'
 import { PART_LABEL, toSection } from '../data/measurements.js'
 import LiveCam from './LiveCam.jsx'
 
-const PARTS = ['shoulder', 'chest', 'waist', 'hip', 'arm', 'leg']
+const PARTS = ['shoulder', 'chest', 'waist', 'hip', 'thigh', 'arm', 'leg']
+// 보이는 부위만 표에 보여요: 상체만이면 어깨·가슴·팔길이, 하체만이면 허리·엉덩이·허벅지·다리길이
+const SCOPE_PARTS = { upper: ['shoulder', 'chest', 'arm'], lower: ['waist', 'hip', 'thigh', 'leg'] }
 const BONES = [[11, 12], [11, 13], [13, 15], [12, 14], [14, 16], [11, 23], [12, 24], [23, 24], [23, 25], [25, 27], [24, 26], [26, 28]]
 export default function BodyScan({ profile, photo, onPhoto, onProfile, onAnchors }) {
   const [state, setState] = useState({ status: 'idle', msg: '' }) // idle | loading | done | error
@@ -88,7 +90,7 @@ export default function BodyScan({ profile, photo, onPhoto, onProfile, onAnchors
             <table className="bs-table">
               <thead><tr><th>부위</th><th>사진에서 잰 값</th><th>키·몸무게 공식</th><th>반영할 값</th></tr></thead>
               <tbody>
-                {PARTS.map((k) => (
+                {(SCOPE_PARTS[r.scope] || PARTS).map((k) => (
                   <tr key={k}>
                     <th>{PART_LABEL[k]}</th>
                     <td>{r.raw[k] != null ? `${toSection(k, r.raw[k])}cm` : '-'}</td>

@@ -9,7 +9,7 @@ const L = { nose: 0, eyeL: 2, eyeR: 5, shL: 11, shR: 12, elL: 13, elR: 14, wrL: 
 const EYE_RATIO = 0.935 // 눈높이 ≈ 키의 93.5%
 const ANKLE_RATIO = 0.045 // 발목 높이 ≈ 키의 4.5%
 const SHOULDER_K = 1.27
-const DEPTH = { chest: 0.72, waist: 0.75, hip: 0.8 } // 앞뒤 두께 ÷ 좌우 너비 (가정)
+const DEPTH = { chest: 0.72, waist: 0.75, hip: 0.8, thigh: 0.95 } // 앞뒤 두께 ÷ 좌우 너비 (가정)
 // 가슴 단면은 타원보다 각져 있어 타원 둘레가 실제보다 8% 안팎 작게 나와요 (평균 체형 폭·두께로 비교한 값).
 const GIRTH_K = { chest: 1.08, waist: 1, hip: 1 }
 export const BAND = { chest: 0.33, waist: 0.62, hip: 1.08 } // 어깨선(0)~골반 관절선(1) 사이 상대 높이
@@ -121,8 +121,8 @@ export function measureFromPose({ landmarks, width, height, mask = null, maskW =
     const ank = mid(P(L.ankL), P(L.ankR))
     raw.leg = dist(hipC, ank) * cmPerPx * LEG_K
   }
-  if (scope === 'upper') warnings.push('상체만 보여서 상체 치수(어깨·가슴·허리·팔길이)만 쟀어요.')
-  if (scope === 'lower') warnings.push('하체만 보여서 하체 치수(엉덩이·다리길이)만 쟀어요.')
+  if (scope === 'upper') warnings.push('상체만 보여서 상체 치수(어깨·가슴·팔길이)만 쟀어요.')
+  if (scope === 'lower') warnings.push('하체만 보여서 하체 치수(허리·엉덩이·허벅지·다리길이)만 쟀어요.')
 
   if (mask && maskW > 0 && maskH > 0) {
     const sx = maskW / width
@@ -135,7 +135,8 @@ export function measureFromPose({ landmarks, width, height, mask = null, maskW =
     const armL = upper ? arm(L.shL, L.elL, L.wrL) : [null]
     const armR = upper ? arm(L.shR, L.elR, L.wrR) : [null]
     const armHalf = (ARM_W * statPx) / 2
-    const parts = (upper ? ['chest', 'waist'] : []).concat(upper || lower ? ['hip'] : [])
+    // 상체만 보이면 어깨·가슴·팔길이만, 하체만 보이면 허리·엉덩이·허벅지·다리길이만 재요 (전신이면 모두).
+    const parts = [...(upper ? ['chest'] : []), ...(lower ? ['waist', 'hip'] : [])]
     for (const part of parts) {
       // 얇은 띠 몇 줄을 재서 가슴은 가운데값, 허리는 가장 좁은 값, 엉덩이는 가장 넓은 값을 써요.
       const ws = []
@@ -172,6 +173,15 @@ export function measureFromPose({ landmarks, width, height, mask = null, maskW =
         continue
       }
       raw[part] = ellipseCircumference(wPx * cmPerPx, DEPTH[part]) * GIRTH_K[part]
+    }
+    if (lower) {
+      // 허벅지: 가랑이 바로 아래 높이에서 다리 한쪽의 너비를 재요. 두 다리가 붙어 하나로 잡히면 쓰지 않아요.
+      const y = hipC.y + 0.1 * statPx
+      const hipW = dist(P(L.hipL), P(L.hipR))
+      const ws = [L.hipL, L.hipR].map((i) => rowWidth(mask, maskW, maskH, y * sy, P(i).x * sx)).filter(isNum).map((w) => w / sx)
+      const w = ws.length ? ws.reduce((a, b) => a + b, 0) / ws.length : 0
+      if (w > 0 && w < hipW * 0.9) raw.thigh = ellipseCircumference(w * cmPerPx, DEPTH.thigh)
+      else warnings.push('두 다리가 붙어 있어 허벅지는 재지 못했어요. 다리를 어깨너비로 벌리고 찍어 주세요.')
     }
   } else {
     warnings.push('사람 윤곽을 얻지 못해 둘레는 재지 못했어요.')
