@@ -5611,6 +5611,11 @@ test('사이즈표 열 이름: 총길이·상의길이·옷길이도 옷 총장�
   }
 })
 
+test('후기 전체보기 주소(쿼리 포함)는 상품 메인 주소로 바뀐다', () => {
+  assert.equal(productUrlOfReviewPage('https://www.musinsa.com/review/goods/996501?gf=A'), 'https://www.musinsa.com/products/996501')
+  assert.equal(productUrlOfReviewPage('https://www.musinsa.com/products/996501'), null)
+})
+
 test('중고 가격 비교: 새 상품 최저가와 견준 문장', () => {
   assert.match(usedVsNewText(60000, 100000), /약 40% 저렴/)
   assert.match(usedVsNewText(120000, 100000), /비싸요/)

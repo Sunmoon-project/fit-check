@@ -3,6 +3,7 @@ import { findProductByUrl } from '../data/mockData.js'
 import { Thumb, VerdictLine } from './Wardrobe.jsx'
 import { CATEGORY_LABEL } from '../data/measurements.js'
 import { NO_SERVER, apiUrl } from '../lib/runtime.js'
+import { productUrlOfReviewPage } from '../lib/reviewPages.js'
 
 // 다른 쇼핑몰 상품 링크를 붙여넣으면 서버(/api/product)가 페이지를 읽어 상품·사이즈표·리뷰를 가져옵니다.
 // 아래 '최근 담은 옷'은 옷장에 담은 옷 중 최근 것이고, 누르면 그 상품을 다시 분석해요.
@@ -23,7 +24,9 @@ export default function UrlInput({ onProduct, recent = [] }) {
       onProduct({ ...mock, source: 'demo', notes: mock.notes || [] })
       return
     }
-    const target = /^https?:\/\//i.test(raw) ? raw : `https://${raw}`
+    const typed = /^https?:\/\//i.test(raw) ? raw : `https://${raw}`
+    // 후기 전체보기 주소(예: musinsa.com/review/goods/996501?gf=A)를 넣어도 사이즈표가 있는 상품 메인 주소로 바꿔서 읽어요.
+    const target = productUrlOfReviewPage(typed) || typed
     try {
       new URL(target)
     } catch {
