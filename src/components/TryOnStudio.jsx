@@ -3,7 +3,8 @@
 import { useMemo, useRef, useState } from 'react'
 import { CATEGORY_LABEL } from '../data/measurements.js'
 import TryOnPanel from './TryOnPanel.jsx'
-import { EaseGauge, withLevels } from './FitVisuals.jsx'
+import { EaseGauge, SizeCompareTable, withLevels } from './FitVisuals.jsx'
+import { bodyValuesForProfile, partVerdicts } from '../lib/fitEngine.js'
 import BodyScan from './BodyScan.jsx'
 import { loadPhoto, savePhoto } from '../lib/storage.js'
 
@@ -22,10 +23,10 @@ export default function TryOnStudio({ wardrobe = [], profile, current = null, on
   // 고를 수 있는 옷: 지금 보던 옷(있으면) → 옷장(신발 제외) → 직접 올리기
   const options = useMemo(() => {
     const list = []
-    if (current) list.push({ key: 'current', product: current.product, size: current.size, verdicts: withLevels(current.verdicts), itemId: null, badge: '보던 옷' })
+    if (current) list.push({ key: 'current', product: current.product, size: current.size, verdicts: withLevels(current.verdicts), measures: current.measures || null, itemId: null, badge: '보던 옷' })
     for (const w of wardrobe) {
       if (w.product?.category === 'shoes') continue
-      list.push({ key: w.id, product: w.product, size: w.size, verdicts: withLevels(w.verdicts), itemId: w.id, image: w.image })
+      list.push({ key: w.id, product: w.product, size: w.size, verdicts: withLevels(w.verdicts), measures: w.measures || null, itemId: w.id, image: w.image })
     }
     return list
   }, [wardrobe, current])
@@ -39,6 +40,16 @@ export default function TryOnStudio({ wardrobe = [], profile, current = null, on
   const product = chosen
     ? { ...chosen.product, image: chosen.product.image || null }
     : { name: '직접 올린 옷', category: uploadCat, image: null, mall: '' }
+
+  // 내 반영값(직접 잰 값·사진 추정 포함)과 이 사이즈 실측을 비교한 부위별 결과
+  const compare = useMemo(() => {
+    if (!chosen?.measures || !profile || !chosen.product?.category) return null
+    const { values, measured, photo } = bodyValuesForProfile(profile, chosen.product)
+    const rows = partVerdicts(values, chosen.measures, chosen.product.category)
+    const source = {}
+    for (const r of rows) source[r.part] = measured.has(r.part) ? 'measured' : photo.has(r.part) ? 'photo' : null
+    return rows.length ? { rows, source } : null
+  }, [chosen, profile])
 
   function choose(key) {
     setPick(key)
@@ -93,7 +104,14 @@ export default function TryOnStudio({ wardrobe = [], profile, current = null, on
       {chosen?.verdicts?.length > 0 && (
         <div className="card studio-fit">
           <div className="section-head"><h3>{chosen.size} 사이즈 핏</h3></div>
-          <EaseGauge verdicts={chosen.verdicts} />
+          {compare ? (
+            <>
+              <SizeCompareTable rows={compare.rows} size={chosen.size} source={compare.source} />
+              <p className="muted small">내 치수는 ‘내 정보’의 반영값이에요(직접 잰 값 → 사진 추정 → 키·몸무게 추정 순). 가슴·허리·엉덩이·허벅지는 단면(둘레의 절반)이에요.</p>
+            </>
+          ) : (
+            <EaseGauge verdicts={chosen.verdicts} />
+          )}
         </div>
       )}
 

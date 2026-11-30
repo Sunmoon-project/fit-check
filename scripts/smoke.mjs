@@ -6547,6 +6547,9 @@ test('가격 읽기: 쇼핑몰별 정가·판매가·첫 구매가를 읽고 적
   const wc = extractPrices({ name: '오버핏 반팔 체크 셔츠 네이비', lines: ['오버핏 반팔 체크 셔츠 네이비', '29,900원', '1%', '29,580', '원', '추가혜택가', 'Toss Pay 할인 3,000원 할인'] })
   assert.deepEqual([wc.list, wc.sale, wc.best], [29900, 29580, 29580])
   const cp = extractPrices({ name: '울 코트 블랙', lines: ['울 코트 블랙', '200,000원', '20%', '160,000원', '최대혜택가', '150,000원'] })
+  // 후기 수 같은 숫자만 있는 줄(1,407)이나 3천 원 미만 숫자는 가격이 아니다
+  const cnt = extractPrices({ name: '베이식 크루 넥 티셔츠', lines: ['베이식 크루 넥 티셔츠', '1,407', '후기', '1,420원', '29,900원'] })
+  assert.equal(cnt.sale, 29900, `${JSON.stringify(cnt)}`)
   const sticky = extractPrices({ name: '울 코트 블랙', lines: ['울 코트 블랙', '129,000원', '구매하기', '...', '울 코트 블랙', '198,800원', '35%', '129,000원'] })
   assert.deepEqual([sticky.list, sticky.sale], [198800, 129000], '스크롤 고정 바보다 가격 정보가 많은 곳')
   assert.equal(cp.coupon, 150000)

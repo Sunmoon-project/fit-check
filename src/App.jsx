@@ -248,7 +248,7 @@ export default function App() {
             뒤로
           </button>
         )}
-        {active === 'wardrobe' && <Wardrobe items={wardrobe} onDelete={handleDeleteWardrobe} onBack={() => go('home')} onImport={handleImportWardrobe} onClearReviews={handleClearReviews} />}
+        {active === 'wardrobe' && <Wardrobe items={wardrobe} profile={profile} onDelete={handleDeleteWardrobe} onBack={() => go('home')} onImport={handleImportWardrobe} onClearReviews={handleClearReviews} />}
         {active === 'charts' && <SizeChartLibrary db={chartDb} initialEntries={chartEntries} onBack={() => go('home')} onChanged={() => setChartEntries([])} />}
         {active === 'tryon' && <TryOnStudio wardrobe={wardrobe} profile={profile} current={tryOnCurrent} onSaveImage={handleWardrobeImage} onBack={() => go('home')} onProfile={(p) => { saveProfile(p); sendProfileToExtension(p); setProfile(p) }} />}
         {active === 'price' && <PriceCompare wardrobe={wardrobe} onBack={() => go('home')} />}
