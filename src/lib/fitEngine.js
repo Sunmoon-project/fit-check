@@ -645,6 +645,17 @@ export function generateFitComment(profile, product, calibration = {}, model = n
   const perSize = measureResult?.perSize || []
   const verdicts = perSize.find((p) => p.size === recommendedSize)?.verdicts || []
   if (verdicts.length) body.push(`${disp(recommendedSize)} 기준: ${describeVerdicts(verdicts)}`)
+  // 실측으로 봐도 고른 사이즈가 몸보다 작으면(예: 실제 치수가 작게 나오는 가게) 후기가 뒷받침해도 확신하지 않아요.
+  // 가장 큰 사이즈인데도 작다면 '이 상품은 작게 나온다'고 알려 줘서 사이즈 이름만 믿고 사지 않게 해요.
+  const stillSmall = verdicts.filter((v) => v.level === 0 && !v.isLength)
+  if (recommendedSize && stillSmall.length) {
+    confidence = 'low'
+    const largest = sizeList.length > 0 && sizeList.indexOf(normKey(recommendedSize)) === sizeList.length - 1
+    headline = largest ? `${disp(recommendedSize)}도 작을 수 있어요` : `${disp(recommendedSize)}가 가장 가깝지만 작을 수 있어요`
+    notes.push(largest
+      ? `실측으로는 가장 큰 사이즈도 ${stillSmall.map((v) => v.label).join('·')}이(가) 내 몸보다 작아요. 사이즈 이름은 평소와 같아도 실제 치수가 작게 나오는 상품이라 다른 상품도 같이 보세요.`
+      : `실측으로는 ${stillSmall.map((v) => v.label).join('·')}이(가) 내 몸보다 작게 나와요. 한 치수 위가 있는지 사이즈표를 확인하세요.`)
+  }
   if (verdicts.some((v) => !v.isLength && !measured.has(v.part))) {
     const fromReviews = verdicts.filter((v) => reviewParts[v.part]).map((v) => v.label)
     notes.push(fromReviews.length

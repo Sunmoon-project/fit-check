@@ -154,6 +154,17 @@ test('generateFitComment: 모든 데모 상품에서 동작', () => {
   }
 })
 
+test('generateFitComment: 실제 치수가 작게 나오는 가게 — 가장 큰 사이즈도 작으면 후기가 받쳐도 확신하지 않고 알려 줘요', () => {
+  const measures = { S: { shoulder: 36, chest: 80 }, M: { shoulder: 38, chest: 84 }, L: { shoulder: 40, chest: 88 }, XL: { shoulder: 42, chest: 92 } }
+  const rv = (id) => ({ id, nick: `n${id}`, rating: 4, text: '', height: 175, weight: 70, size: 'XL', fit: 'small' })
+  const product = { url: 'https://example.com/p/small', source: 'live', name: '작게 나오는 셔츠', category: 'top', sizeChart: { unit: 'cm', measures }, reviews: [rv(1), rv(2), rv(3)], notes: [] }
+  const r = generateFitComment(profile, product)
+  assert.equal(r.recommendedSize, 'XL')
+  assert.equal(r.confidence, 'low')
+  assert.match(r.headline, /도 작을 수 있어요/)
+  assert.match(r.note, /가장 큰 사이즈도/)
+})
+
 test('generateFitComment: 키·몸무게·사이즈 없는 후기도 처리', () => {
   const product = {
     url: 'https://example.com/p/1',
