@@ -6,7 +6,7 @@ import { priceEntryOf, comparePrices, searchLinks, won, usedVsNewText } from '..
 import { NO_SERVER, apiUrl } from '../lib/runtime.js'
 import { brandLabelOf } from '../lib/sizeChartDb.js'
 
-const MALL_LABEL = { 'musinsa.com': '무신사', '29cm.co.kr': '29CM', 'wconcept.co.kr': 'W컨셉', 'arcteryx.co.kr': '아크테릭스' }
+const MALL_LABEL = { 'musinsa.com': '무신사', '29cm.co.kr': '29CM', 'wconcept.co.kr': 'W컨셉', 'arcteryx.co.kr': '아크테릭스', 'kream.co.kr': 'KREAM' }
 const mallName = (m) => MALL_LABEL[m] || m
 const BRAND_SITES = { 'arcteryx.co.kr': '아크테릭스', 'arcteryx.com': '아크테릭스' }
 

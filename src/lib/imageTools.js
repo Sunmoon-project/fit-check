@@ -39,6 +39,73 @@ export async function fileToDataUrl(file, maxSide = 1024) {
   return file.type === 'image/png' ? canvas.toDataURL('image/png') : canvas.toDataURL('image/jpeg', 0.88)
 }
 
+// IDM-VTON은 입력을 768x1024(3:4)로 강제로 늘려 처리하고 결과도 3:4로 줘요.
+// 그래서 보내기 전에 사진을 비율 유지한 채 3:4 캔버스 가운데에 놓고(여백은 가장자리 평균색),
+// 결과를 받으면 rect(0~1 비율) 영역만 잘라 원본 비율로 되돌려요.
+export const TRYON_ASPECT = 3 / 4
+
+// 가장자리 픽셀(RGBA 배열들)의 알파 가중 평균색. 투명 픽셀(rgba 0,0,0,0)이 평균을 검정으로 끌지 않게 해요.
+// 불투명한 픽셀이 하나도 없으면 흰색.
+export function edgeAverageColor(edges) {
+  let r = 0, g = 0, b = 0, a = 0
+  for (const d of edges) {
+    for (let i = 0; i + 3 < d.length; i += 4) {
+      const al = d[i + 3]
+      r += d[i] * al; g += d[i + 1] * al; b += d[i + 2] * al; a += al
+    }
+  }
+  if (a === 0) return [255, 255, 255]
+  return [Math.round(r / a), Math.round(g / a), Math.round(b / a)]
+}
+
+export async function padToAspect(src, aspect = TRYON_ASPECT) {
+  const img = await loadImage(src)
+  const w = img.naturalWidth
+  const h = img.naturalHeight
+  const fits = Math.abs(w / h - aspect) < 0.01
+  // 3:4에 가깝고 알파가 있을 수 있는 형식(PNG·WebP·GIF)이 아니면 원본 그대로 보내요.
+  if (fits && !/^data:image\/(png|webp|gif)/i.test(src)) return { dataUrl: src, rect: null }
+  const cw = fits ? w : w / h > aspect ? w : Math.round(h * aspect)
+  const ch = fits ? h : w / h > aspect ? Math.round(w / aspect) : h
+  const x = Math.round((cw - w) / 2)
+  const y = Math.round((ch - h) / 2)
+  const canvas = document.createElement('canvas')
+  canvas.width = cw
+  canvas.height = ch
+  const ctx = canvas.getContext('2d', { willReadFrequently: true })
+  // 사진 가장자리 한 줄씩의 평균색으로 여백을 채워요 (스튜디오 배경이면 자연스럽게 이어져요)
+  const probe = document.createElement('canvas')
+  probe.width = w
+  probe.height = h
+  const pctx = probe.getContext('2d', { willReadFrequently: true })
+  pctx.drawImage(img, 0, 0)
+  let [r, g, b] = [255, 255, 255]
+  try {
+    ;[r, g, b] = edgeAverageColor([pctx.getImageData(0, 0, w, 1).data, pctx.getImageData(0, h - 1, w, 1).data, pctx.getImageData(0, 0, 1, h).data, pctx.getImageData(w - 1, 0, 1, h).data])
+  } catch {
+    // 픽셀을 못 읽으면 흰색
+  }
+  ctx.fillStyle = `rgb(${r},${g},${b})`
+  ctx.fillRect(0, 0, cw, ch)
+  ctx.drawImage(img, x, y, w, h)
+  // 투명 영역은 위에서 칠한 배경색 위에 합성돼 JPEG로 바꿔도 검정이 되지 않아요.
+  return { dataUrl: canvas.toDataURL('image/jpeg', 0.92), rect: fits ? null : { x: x / cw, y: y / ch, w: w / cw, h: h / ch } }
+}
+
+export async function cropToRect(src, rect) {
+  if (!rect) return src
+  const img = await loadImage(src)
+  const sx = Math.round(rect.x * img.naturalWidth)
+  const sy = Math.round(rect.y * img.naturalHeight)
+  const sw = Math.round(rect.w * img.naturalWidth)
+  const sh = Math.round(rect.h * img.naturalHeight)
+  const canvas = document.createElement('canvas')
+  canvas.width = sw
+  canvas.height = sh
+  canvas.getContext('2d').drawImage(img, sx, sy, sw, sh, 0, 0, sw, sh)
+  return canvas.toDataURL('image/jpeg', 0.92)
+}
+
 // 네 모서리 색과 비슷한 픽셀을 테두리에서부터 flood fill로 투명하게 만듭니다 (프로토타입 방식).
 function floodRemove(ctx, w, h, tolerance) {
   const imgData = ctx.getImageData(0, 0, w, h)

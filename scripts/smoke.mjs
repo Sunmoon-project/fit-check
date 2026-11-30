@@ -23,6 +23,7 @@ import {
   fitLinear,
 } from './lib/bodyMetrics.mjs'
 import { PRODUCTS } from '../src/data/mockData.js'
+import { edgeAverageColor } from '../src/lib/imageTools.js'
 import { parseReviewText, analyzeSizeCharts, stripColumnNumbers, buildSizeChart } from '../src/lib/productCore.js'
 import { parseProductHtml } from '../server/productParser.js'
 import { setRectProvider, readOptionLabels, parsePage, isProductPage, splitSentences, extractCardView, parseGender } from '../src/lib/pageParser.js'
@@ -865,6 +866,14 @@ test('contributionKey: 쿼리로 상품을 가르는 URL은 다른 키, www·추
   assert.notEqual(k('https://shop.com/detail.html?product_no=1'), k('https://shop.com/detail.html?product_no=2'))
   assert.equal(k('https://www.shop.com/goods/view?goodsNo=1'), k('https://shop.com/goods/view?goodsNo=1&utm_source=a&fbclid=x'))
   assert.equal(k('https://shop.com/g?a=1&b=2'), k('https://shop.com/g?b=2&a=1'))
+})
+
+test('edgeAverageColor: 투명 픽셀은 평균에서 빠지고, 전부 투명하면 흰색', () => {
+  assert.deepEqual(edgeAverageColor([new Uint8ClampedArray([0, 0, 0, 0, 200, 100, 50, 255])]), [200, 100, 50])
+  assert.deepEqual(edgeAverageColor([new Uint8ClampedArray([0, 0, 0, 0, 0, 0, 0, 0])]), [255, 255, 255])
+  assert.deepEqual(edgeAverageColor([]), [255, 255, 255])
+  assert.deepEqual(edgeAverageColor([new Uint8ClampedArray([100, 0, 0, 255]), new Uint8ClampedArray([200, 0, 0, 255])]), [150, 0, 0])
+  assert.deepEqual(edgeAverageColor([new Uint8ClampedArray([100, 0, 0, 255, 0, 0, 0, 0, 200, 0, 0, 255])]), [150, 0, 0])
 })
 
 test('toDomain: 허용 목록 밖(소규모·무료 서브도메인)은 null, 허용 목록은 통과', () => {
@@ -6715,6 +6724,23 @@ await atest('KREAM: 요약 칩·후기 카드·거래 내역에서 사이즈 감
   assert.equal(generateFitComment(p('relaxed'), { ...product, sizeFeel: k.feel }).recommendedSize, 'L', '오버핏이면 한 치수 크게')
   assert.equal(generateFitComment(p('regular'), { ...product, sizeFeel: { small: 1, true: 2, large: 7, total: 10 } }).recommendedSize, 'S', '크게 나온다는 의견이 많으면 한 치수 작게')
   assert.equal(generateFitComment(p('regular'), { ...product, sizeFeel: { small: 1, true: 1, large: 1, total: 2 } }).recommendedSize, null, '후기 3건 미만이면 쓰지 않아요')
+  // 숫자 사이즈(바지 28·30·32)는 체감 추천을 만들지 않고, 쓰지 못한 이유만 한 줄 보여요 (추천은 기존 규칙 그대로)
+  const SKIP = '이 상품은 숫자 사이즈라 후기의 사이즈 감으로는 고르지 못했어요.'
+  const pants = { name: 'Denim Pants', category: 'bottom', reviews: [], optionLabels: ['28', '30', '32'], sizeChart: null }
+  const numeric = generateFitComment(p('regular'), { ...pants, sizeFeel: k.feel })
+  assert.equal(numeric.recommendedSize, null, '숫자 사이즈에 체감 추천을 새로 만들지 않아요')
+  assert.ok(numeric.body.includes(SKIP), numeric.body)
+  assert.ok(!generateFitComment(p('regular'), { ...pants, sizeFeel: { small: 1, true: 1, large: 1, total: 2 } }).body.includes(SKIP), '후기 3건 미만이면 안 붙어요')
+  assert.ok(!generateFitComment(p('regular'), { ...product, sizeFeel: k.feel }).body.includes(SKIP), '글자 사이즈는 체감 추천을 써서 안 붙어요')
+  assert.ok(!generateFitComment(p('regular'), { ...pants, category: 'shoes', optionLabels: ['250', '260'], sizeFeel: k.feel }).body.includes(SKIP), '신발은 안 붙어요')
+})
+
+test('소스 검사: 닫아 둔 카드는 저장된 내 정보 값이 같을 때만 다시 열고(모바일은 변경 알림이 없음), 사진 주소는 항상 해제한다', () => {
+  const c = readFileSync(new URL('../extension/content.js', import.meta.url), 'utf8')
+  assert.ok(/function openOrRun\(\) \{[\s\S]*?storage\.local\.get\(EXT_PROFILE_KEY[\s\S]*?=== cardSig[\s\S]*?else run\(\)/.test(c), '열 때 저장된 값과 카드를 그린 때의 값 비교')
+  assert.ok(c.includes('chrome.storage?.onChanged?.addListener?.'), '확장의 변경 알림은 그대로')
+  const m = readFileSync(new URL('../mobile/scan.js', import.meta.url), 'utf8')
+  assert.ok(/\.finally\(\(\) => URL\.revokeObjectURL\(url\)\)/.test(m) && !m.includes('revokeObjectURL(img.src)'), '실패해도 해제')
 })
 
 await atest('가격 검색: 키가 없으면 꺼져 있고, 네이버 쇼핑 결과는 쇼핑몰별 최저가로 싼 순서, 중고·http 링크는 빼고 키는 응답에 없다', async () => {
