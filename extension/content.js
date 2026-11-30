@@ -165,8 +165,8 @@ td.mo{color:#71717a;font-size:10px;white-space:normal}
 td.vd{white-space:normal;text-align:left;line-height:1.35}
 td.vd .bar{display:flex;margin:3px 0 0}
 tr.rec th,tr.rec td{background:#18181b;color:#fff}
-.cv{display:block;font-size:10px;color:#0a7a3c}
-tr.rec .cv{color:#9fe0ba}
+.cv{display:block;font-size:10px;color:#6b7280}
+tr.rec .cv{color:#c9ced6}
 .flag{margin-top:6px;font-size:11px;color:#8a5a00}
 .rvl{list-style:none;margin:2px 0 0;padding:0;display:flex;flex-direction:column;gap:6px}
 .rv{border:1px solid #ececef;border-radius:12px;padding:9px 10px;background:#fff;animation:rise .35s var(--e) both;transition:border-color .15s,box-shadow .2s}
@@ -704,12 +704,13 @@ function chartTable(v) {
 }
 
 // 사이즈 탭 + 부위별 비교 표: 내 치수 / 옷 실측 / 여유 / 판정. 비교 기준이 없는 부위는 '실측만 표시'로 구분해요. 모든 글은 textContent로만 넣습니다.
-// 옷 실측 칸: 사이즈표에 적힌 값을 그대로 보여주고, 계산에 쓴 값(단면×2·신체 치수 여유·화장→팔길이)이 다르면 → 뒤에 붙여요.
+// 옷 실측 칸: 비교에 쓴 값(단면×2·신체 치수 여유·화장→팔길이)을 보여주고, 표에 적힌 값이 다르면 '표기 ○○'를 작게 붙여요.
 function garmentCell(r) {
   const td = el('td')
   if (r.garment == null) return (td.textContent = '-'), td
   if (!r.raw) return (td.textContent = `${r.garment}${r.unit}`), td
-  td.append(el('span', null, r.raw), el('span', 'cv', `→ ${r.garment}${r.unit}`))
+  // 비교에 쓴 값을 크게, 사이즈표에 적힌 값은 작게 (89처럼 큰 숫자가 내 치수와 바로 비교되는 것으로 읽히지 않게)
+  td.append(el('span', null, `${r.garment}${r.unit}`), el('span', 'cv', `표기 ${r.raw}`))
   return td
 }
 
@@ -757,7 +758,7 @@ function compareBlock(cv) {
   })
   box.append(tabs, ...panels)
   const conv = cv.sizes.some((s) => s.rows.some((r) => r.raw))
-  box.append(el('p', 'note ex', `${conv ? '옷 실측은 사이즈표에 적힌 값 그대로이고, → 뒤는 계산에 쓴 값(단면×2 등)이에요. ' : ''}(추정)은 키·몸무게로, (후기 추정)은 비슷한 체형 후기로 보정한 값이에요. 막대: 작음 · 타이트 · 적당 · 넉넉 · 매우 넉넉`))
+  box.append(el('p', 'note ex', `${conv ? '옷 실측은 비교에 쓴 값이에요(단면×2, 화장→팔길이 등으로 바꾼 값). 작은 ‘표기’는 사이즈표에 적힌 값이에요. ' : ''}(추정)은 키·몸무게로, (후기 추정)은 비슷한 체형 후기로 보정한 값이에요. 막대: 작음 · 타이트 · 적당 · 넉넉 · 매우 넉넉`))
   return box
 }
 
