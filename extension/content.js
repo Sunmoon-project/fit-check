@@ -11,6 +11,7 @@ import { EXT_PROFILE_KEY, isUsableProfile } from '../src/lib/extProfile.js'
 import { chromeAdapter, loadLearning, addSamples, resetLearning } from '../src/lib/learnStore.js'
 import { createSizeChartDb, SIZE_CHART_DB_STORAGE_NOTE, cleanUrl, chartRecordFromProduct } from '../src/lib/sizeChartDb.js'
 import { productUrlOfReviewPage, reviewPageOfProduct } from '../src/lib/reviewPages.js'
+import { SNAPSHOT_KEY, putSnapshot } from '../src/lib/pageSnapshot.js'
 import { createPriceStore, comparePrices, searchLinks, won } from '../src/lib/priceInfo.js'
 import { LEARNING_NOTE, LEARNING_STORAGE_NOTE } from '../src/lib/learnedModel.js'
 import { isUsedListingPage, usedSiteOf, readListing, listingText } from '../src/lib/usedListing.js'
@@ -765,7 +766,7 @@ function compareBlock(cv) {
 const REVIEW_PREVIEW = 120
 const SENT_PREVIEW = 3
 
-// 리뷰 한 건: 닉네임·상품명 / 태그 / 문장별 본문 / 사진. 모두 textContent와 createElement로만 만들고 저장·전송하지 않아요.
+// 리뷰 한 건: 닉네임·상품명 / 태그 / 문장별 본문 / 사진. 모두 textContent와 createElement로만 만들어요. 서버로 전송하지 않아요(웹 전달용으로 이 브라우저에만 보관: pageSnapshot.js).
 function reviewItem(rv) {
   const li = el('li', rv.excluded ? 'rv excl' : 'rv')
   if (rv.nick || rv.productName) {
@@ -1417,7 +1418,7 @@ function findReviewPageUrl() {
 }
 
 // 후기 전체보기 페이지를 보이지 않는 창(같은 사이트 iframe)으로 열고, 그 안에서 스크롤·더보기를 반복해 리뷰를 모아요.
-// 모은 카드는 이 페이지의 숨긴 상자에 복사돼 분석에 함께 쓰여요(같은 리뷰는 글이 같아 한 번만 세요). 저장·전송하지 않아요.
+// 모은 카드는 이 페이지의 숨긴 상자에 복사돼 분석에 함께 쓰여요(같은 리뷰는 글이 같아 한 번만 세요). 서버로 전송하지 않아요.
 // 창은 화면 위에 투명하게 겹쳐 두고 누를 수 없게 해요(화면 밖에 두면 사이트가 리뷰를 그리지 않아요). 끝나면 지워요.
 async function loadFromReviewPage(onProgress) {
   const url = findReviewPageUrl()
@@ -1551,6 +1552,14 @@ async function analyzeLearning(profile, opts) {
       /* 무시 */
     }
   }
+  // 읽은 사이즈표·후기를 남겨 웹에서 같은 상품을 볼 때 그대로 써요(이 브라우저에만, 최근 상품 몇 개). 실패해도 분석 결과는 그대로예요.
+  if (out.status === 'ok' && out.snapshot) {
+    try {
+      await adapter.set(SNAPSHOT_KEY, putSnapshot(await adapter.get(SNAPSHOT_KEY), out.snapshot))
+    } catch {
+      /* 무시 */
+    }
+  }
   // 리뷰를 불러오느라 스크롤한 뒤에는 위쪽 가격 영역을 화면 글에서 빼는 사이트(무신사)가 있어요: 이 페이지에서 먼저 읽은 가격이 더 자세하면 그걸 써요.
   if (out.status === 'ok' && out.prices) {
     const score = (p) => ['list', 'sale', 'coupon', 'first'].filter((k) => p?.[k] != null).length
@@ -1570,7 +1579,7 @@ async function analyzeLearning(profile, opts) {
   if (out.status === 'ok' && out.learnSamples?.length) {
     try {
       const r = await addSamples(adapter, out.learnSamples)
-      if (r.added > 0) out = { ...analyzePage(document, location.href, profile, EXT_VERSION, { ...opts, learned: r.model, collectSamples: false }), chartRecord: out.chartRecord, reviewPage: out.reviewPage, priceRows: out.priceRows }
+      if (r.added > 0) out = { ...analyzePage(document, location.href, profile, EXT_VERSION, { ...opts, learned: r.model, collectSamples: false }), chartRecord: out.chartRecord, snapshot: out.snapshot, reviewPage: out.reviewPage, priceRows: out.priceRows }
     } catch {
       /* 저장 실패해도 분석 결과는 그대로 보여줘요 */
     }

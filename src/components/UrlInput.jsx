@@ -4,6 +4,8 @@ import { Thumb, VerdictLine } from './Wardrobe.jsx'
 import { CATEGORY_LABEL } from '../data/measurements.js'
 import { NO_SERVER, apiUrl } from '../lib/runtime.js'
 import { productUrlOfReviewPage } from '../lib/reviewPages.js'
+import { requestSnapshot } from '../lib/syncClient.js'
+import { mergeSnapshot } from '../lib/pageSnapshot.js'
 
 // 다른 쇼핑몰 상품 링크를 붙여넣으면 서버(/api/product)가 페이지를 읽어 상품·사이즈표·리뷰를 가져옵니다.
 // 아래 '최근 담은 옷'은 옷장에 담은 옷 중 최근 것이고, 누르면 그 상품을 다시 분석해요.
@@ -57,7 +59,8 @@ export default function UrlInput({ onProduct, recent = [] }) {
         product.sizeChart = saved.sizeChart
         product.notes = [...product.notes.filter((n) => !/사이즈표를 찾지 못/.test(n)), '사이즈표는 옷장에 담을 때 읽어 둔 것을 썼어요.']
       }
-      onProduct(product)
+      // 같은 상품을 확장으로 본 적이 있으면 그때 읽은 사이즈표·후기를 그대로 써요.
+      onProduct(mergeSnapshot(product, await requestSnapshot(target)))
     } catch {
       setError('연결하지 못했어요. 인터넷 연결을 확인해 주세요.')
     } finally {

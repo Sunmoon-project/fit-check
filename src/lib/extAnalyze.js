@@ -14,6 +14,7 @@ import { toSamples } from './learnSamples.js'
 import { chartRecordFromProduct } from './sizeChartDb.js'
 import { usedSiteOf, readListing, listingText } from './usedListing.js'
 import { productUrlOfReviewPage } from './reviewPages.js'
+import { makeSnapshot } from './pageSnapshot.js'
 import { analyzeUsedListing } from './usedAnalyze.js'
 import { isKreamUrl, readKream } from './kream.js'
 // 사용자가 직접 적은 사이즈표: 열 이름(예: 어깨 가슴 총장)과 줄(예: M 50 57 68) → buildSizeChart 입력 모양.
@@ -35,7 +36,7 @@ export const NOT_PRODUCT_MESSAGE = '상품 상세 페이지가 아니에요. 무
 const MIN_REVIEWS_WITHOUT_CHART = 3
 const MAX_SHOWN = { matched: 50, others: 100 }
 
-// 카드에서 "페이지에서 읽은 그대로"를 보여주기 위한 값. 이 브라우저 화면에만 쓰고 저장·전송하지 않아요.
+// 카드에서 "페이지에서 읽은 그대로"를 보여주기 위한 값. 이 브라우저 화면에만 쓰고 서버로 전송하지 않아요.
 // 읽지 못한 항목은 null로 남겨서 화면에서 '못 읽음'으로 표시합니다.
 function reviewView(r, disp = (x) => x) {
   const v = r.view
@@ -221,6 +222,8 @@ export function analyzePage(root, pageUrl, profile, extVersion = '', opts = {}) 
     learning: result.learning || null,
     // 사이즈표를 읽은 경우에만 사이즈표 모음에 저장할 입력(후기·체형 없음). 요청했을 때만 만들어요.
     chartRecord: opts.collectSamples ? chartRecordFromProduct(product, { pageUrl }) : null,
+    // 웹에서 같은 상품을 분석할 때 그대로 쓰는 사이즈표·후기 (이 브라우저에만 저장)
+    snapshot: opts.collectSamples ? makeSnapshot(product, pageUrl) : null,
     learnSamples: opts.collectSamples ? toSamples(product, { pageUrl }) : [],
     compareView: cmpView.view,
     // 전체 후기 사이즈 감으로 추천했으면(KREAM) 리뷰 더 불러오기·리뷰 원문은 보여주지 않아요.
