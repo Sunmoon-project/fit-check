@@ -2116,7 +2116,7 @@ test('가짜 HTML: 진단 리포트와 기여 기록에는 닉네임·상품명�
   for (const piece of [rv.view.nick, rv.view.productName, rv.view.body, 'img.example.com', '지루한']) assert.ok(!rec.includes(piece), piece)
 })
 
-await atest('content.js(가짜 DOM, vm): 문장별 블록·사진 썸네일·닉네임/상품명이 그려지고 저장·전송은 없다', async () => {
+await atest('content.js(가짜 DOM, vm): 문장별 블록·사진 썸네일·닉네임/상품명이 그려지고, 리뷰 저장은 웹 전달용 보관 한 곳뿐이다', async () => {
   const { texts, created, storageCalls } = await runContentInFakeDom(RB_FULL)
   assert.ok(!texts.some((t) => t.includes('분석 중 문제가 생겼어요')), '오류 카드가 나오면 안 돼요')
   assert.ok(texts.includes('지루한플럼반바지'))
@@ -2127,7 +2127,7 @@ await atest('content.js(가짜 DOM, vm): 문장별 블록·사진 썸네일·닉
   assert.ok(imgs.length >= 1 && imgs.every((e) => e.src === RB_PHOTO && e.loading === 'lazy' && e.referrerPolicy === 'no-referrer'))
   assert.ok(!created.some((e) => /^(javascript|data):/i.test(e.src || '')))
   assert.ok(!created.some((e) => e.tagName === 'A'))
-  assert.equal(storageCalls.length, 0, '리뷰 데이터를 저장하면 안 돼요')
+  assert.ok(storageCalls.every(([op, args]) => op === 'set' && Object.keys(args[0]).join() === 'fitcheck.snapshots.v1'), '리뷰는 웹 전달용 보관(이 브라우저) 말고는 저장하지 않아요')
 })
 
 await atest('content.js(가짜 DOM, vm): 본문이 3문장보다 길면 더보기로 전체 문장을 펼친다', async () => {
@@ -6863,6 +6863,31 @@ test('웹 → 확장 체형 전달: 직접 잰 치수·체형·평소 사이즈�
   assert.equal(bad.shape, undefined)
   assert.equal(bad.usual.bottom, '')
   assert.equal(bad.photoBody, undefined)
+})
+test('확장이 읽은 사이즈표·후기는 같은 상품 주소로 웹에 그대로 넘어간다', async () => {
+  const { snapshotKey, makeSnapshot, putSnapshot, findSnapshot, mergeSnapshot } = await import('../src/lib/pageSnapshot.js')
+  const { requestSnapshot } = await import('../src/lib/syncClient.js')
+  const { parseSnapshotRequest, makeSnapshotMessage } = await import('../src/lib/wardrobeSync.js')
+  const chart = { unit: 'cm', headers: ['사이즈', '가슴단면'], rows: [['M', '58.5']], measures: { M: { chest: 117 } } }
+  const reviews = [{ id: 1, nick: 'a', text: '175 70 M 정사이즈', height: 175, weight: 70, size: 'M' }]
+  const snap = makeSnapshot({ category: 'outer', sizeChart: chart, reviews }, 'https://www.musinsa.com/products/123?utm_source=x', 5)
+  assert.equal(snapshotKey('https://musinsa.com/products/123'), snap.key)
+  assert.equal(snapshotKey('https://www.musinsa.com/review/goods/123?gf=A'), snap.key, '후기 전체보기 주소도 같은 상품')
+  assert.notEqual(snapshotKey('https://shop.example/p?no=1'), snapshotKey('https://shop.example/p?no=2'))
+  // 나중에 사이즈표를 못 읽거나 후기가 줄어도 예전 것을 남긴다
+  const list = putSnapshot([snap], makeSnapshot({ category: 'outer', reviews: [] , sizeChart: chart}, 'https://musinsa.com/products/123', 6))
+  assert.equal(list.length, 1)
+  assert.equal(list[0].reviews.length, 1)
+  const merged = mergeSnapshot({ category: 'top', sizeChart: null, reviews: [], notes: ['페이지에서 사이즈표를 찾지 못했어요.', '페이지에 리뷰가 들어 있지 않았어요.'] }, findSnapshot(list, 'https://www.musinsa.com/products/123'))
+  assert.deepEqual(merged.sizeChart, chart, '적힌 값 그대로')
+  assert.deepEqual(merged.reviews, reviews)
+  assert.equal(merged.category, 'outer')
+  assert.equal(merged.notes.length, 1)
+  assert.equal(mergeSnapshot(merged, null), merged)
+  // 웹 ↔ 브리지 왕복
+  let on
+  const win = { location: { protocol: 'http:', origin: 'http://localhost:5173', hostname: 'localhost' }, addEventListener: (_, f) => (on = f), removeEventListener() {}, postMessage: (m) => { const url = parseSnapshotRequest(m); if (url) queueMicrotask(() => on({ source: win, origin: win.location.origin, data: makeSnapshotMessage(url, snap) })) } }
+  assert.deepEqual(await requestSnapshot('https://musinsa.com/products/123', win), snap)
 })
 test('옷장 항목은 사이즈표를 함께 담아 웹에서 다시 쓸 수 있어요', () => {
   const sizeChart = { unit: 'cm', headers: ['사이즈', '가슴'], rows: [['M', 55]], measures: { M: { chest: 110 } } }

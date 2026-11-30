@@ -11,6 +11,7 @@ import { EXT_PROFILE_KEY, isUsableProfile } from '../src/lib/extProfile.js'
 import { chromeAdapter, loadLearning, addSamples, resetLearning } from '../src/lib/learnStore.js'
 import { createSizeChartDb, SIZE_CHART_DB_STORAGE_NOTE, cleanUrl, chartRecordFromProduct } from '../src/lib/sizeChartDb.js'
 import { productUrlOfReviewPage, reviewPageOfProduct } from '../src/lib/reviewPages.js'
+import { SNAPSHOT_KEY, putSnapshot } from '../src/lib/pageSnapshot.js'
 import { createPriceStore, comparePrices, searchLinks, won } from '../src/lib/priceInfo.js'
 import { LEARNING_NOTE, LEARNING_STORAGE_NOTE } from '../src/lib/learnedModel.js'
 import { isUsedListingPage, usedSiteOf, readListing, listingText } from '../src/lib/usedListing.js'
@@ -765,7 +766,7 @@ function compareBlock(cv) {
 const REVIEW_PREVIEW = 120
 const SENT_PREVIEW = 3
 
-// 리뷰 한 건: 닉네임·상품명 / 태그 / 문장별 본문 / 사진. 모두 textContent와 createElement로만 만들고 저장·전송하지 않아요.
+// 리뷰 한 건: 닉네임·상품명 / 태그 / 문장별 본문 / 사진. 모두 textContent와 createElement로만 만들어요. 서버로 전송하지 않아요(웹 전달용으로 이 브라우저에만 보관: pageSnapshot.js).
 function reviewItem(rv) {
   const li = el('li', rv.excluded ? 'rv excl' : 'rv')
   if (rv.nick || rv.productName) {
@@ -1417,7 +1418,7 @@ function findReviewPageUrl() {
 }
 
 // 후기 전체보기 페이지를 보이지 않는 창(같은 사이트 iframe)으로 열고, 그 안에서 스크롤·더보기를 반복해 리뷰를 모아요.
-// 모은 카드는 이 페이지의 숨긴 상자에 복사돼 분석에 함께 쓰여요(같은 리뷰는 글이 같아 한 번만 세요). 저장·전송하지 않아요.
+// 모은 카드는 이 페이지의 숨긴 상자에 복사돼 분석에 함께 쓰여요(같은 리뷰는 글이 같아 한 번만 세요). 서버로 전송하지 않아요.
 // 창은 화면 위에 투명하게 겹쳐 두고 누를 수 없게 해요(화면 밖에 두면 사이트가 리뷰를 그리지 않아요). 끝나면 지워요.
 async function loadFromReviewPage(onProgress) {
   const url = findReviewPageUrl()
@@ -1551,6 +1552,14 @@ async function analyzeLearning(profile, opts) {
       /* 무시 */
     }
   }
+  // 읽은 사이즈표·후기를 남겨 웹에서 같은 상품을 볼 때 그대로 써요(이 브라우저에만, 최근 상품 몇 개). 실패해도 분석 결과는 그대로예요.
+  if (out.status === 'ok' && out.snapshot) {
+    try {
+      await adapter.set(SNAPSHOT_KEY, putSnapshot(await adapter.get(SNAPSHOT_KEY), out.snapshot))
+    } catch {
+      /* 무시 */
+    }
+  }
   // 리뷰를 불러오느라 스크롤한 뒤에는 위쪽 가격 영역을 화면 글에서 빼는 사이트(무신사)가 있어요: 이 페이지에서 먼저 읽은 가격이 더 자세하면 그걸 써요.
   if (out.status === 'ok' && out.prices) {
     const score = (p) => ['list', 'sale', 'coupon', 'first'].filter((k) => p?.[k] != null).length
@@ -1570,7 +1579,7 @@ async function analyzeLearning(profile, opts) {
   if (out.status === 'ok' && out.learnSamples?.length) {
     try {
       const r = await addSamples(adapter, out.learnSamples)
-      if (r.added > 0) out = { ...analyzePage(document, location.href, profile, EXT_VERSION, { ...opts, learned: r.model, collectSamples: false }), chartRecord: out.chartRecord, reviewPage: out.reviewPage, priceRows: out.priceRows }
+      if (r.added > 0) out = { ...analyzePage(document, location.href, profile, EXT_VERSION, { ...opts, learned: r.model, collectSamples: false }), chartRecord: out.chartRecord, snapshot: out.snapshot, reviewPage: out.reviewPage, priceRows: out.priceRows }
     } catch {
       /* 저장 실패해도 분석 결과는 그대로 보여줘요 */
     }
@@ -1907,6 +1916,11 @@ function pricePane(r) {
 // '사이즈 추천 | 가격 비교' 탭: 머리(상품·분류줄) 뒤의 카드 내용을 사이즈 탭으로 옮기고 가격 탭을 따로 둬요.
 function addPriceTabs(card, r, after) {
   if (!r.prices) return
+  const others = (r.priceRows || []).length - 1
+  addTabs(card, after, pricePane(r), others > 0 ? `가격 비교 · ${others + 1}곳` : '가격 비교')
+}
+
+function addTabs(card, after, price, priceLabel) {
   const sizePane = el('div')
   let n = after.nextSibling
   while (n) {
@@ -1914,13 +1928,11 @@ function addPriceTabs(card, r, after) {
     sizePane.append(n)
     n = next
   }
-  const price = pricePane(r)
   price.hidden = true
   const tabs = el('div', 'ptabs')
   tabs.setAttribute('role', 'tablist')
-  const others = (r.priceRows || []).length - 1
   const t1 = el('button', 'ptab on', '사이즈 추천')
-  const t2 = el('button', 'ptab', others > 0 ? `가격 비교 · ${others + 1}곳` : '가격 비교')
+  const t2 = el('button', 'ptab', priceLabel)
   for (const [t, pane] of [[t1, sizePane], [t2, price]]) {
     t.type = 'button'
     t.setAttribute('role', 'tab')
@@ -1932,6 +1944,32 @@ function addPriceTabs(card, r, after) {
   }
   tabs.append(t1, t2)
   card.append(tabs, sizePane, price)
+}
+
+// 중고 판매글의 가격 비교 탭: 판매글 가격 + 같은 상품의 새 상품을 찾아보는 쇼핑몰 검색 링크.
+// 확장은 네트워크를 쓰지 않아서 최저가 숫자 비교는 웹 앱 '중고 상품 분석'에서 해요.
+function usedPricePane(r) {
+  const box = el('div', 'pp')
+  if (r.price && r.price.currency === 'KRW') {
+    const now = el('div', 'pnow')
+    now.append(el('span', 'pbest', won(r.price.amount)))
+    box.append(el('p', 'tiny', '이 판매글 가격'), now)
+  }
+  const links = searchLinks([r.brand, r.model].filter(Boolean).join(' ') || r.title || '', '', r.brand || '')
+  if (links.length) {
+    box.append(el('p', 'tiny', '새 상품 가격 비교 — 같은 상품을 쇼핑몰에서 찾아보기'))
+    const lw = el('div', 'plinks')
+    for (const l of links) {
+      const a = el('a', null, l.label)
+      a.href = l.url
+      a.target = '_blank'
+      a.rel = 'noopener noreferrer'
+      lw.append(a)
+    }
+    box.append(lw)
+  }
+  box.append(el('p', 'tiny ex', '판매 가격과 새 상품 가격을 비교해 보세요. 최저가 비교는 핏체크 사이트의 중고 상품 분석에서 볼 수 있어요.'))
+  return box
 }
 
 function usedCard(card, r) {
@@ -1952,23 +1990,6 @@ function usedCard(card, r) {
   photoLink.target = '_blank'
   photoLink.rel = 'noopener noreferrer'
   if (!MOBILE) card.append(photoLink) // 모바일 앱에는 웹 앱이 없어요
-  // 가격 비교: 확장은 네트워크를 쓰지 않아서 같은 상품의 새 상품을 다른 쇼핑몰에서 찾아보는 검색 링크를 열어줘요(최저가 숫자 비교는 웹 앱 '중고 상품 분석'에서 해요).
-  const priceName = [r.brand, r.model].filter(Boolean).join(' ') || r.title || ''
-  const plinks = searchLinks(priceName, '', r.brand || '')
-  if (plinks.length) {
-    const pbox = el('div', 'price')
-    pbox.append(el('p', 'tiny', '새 상품 가격 비교 — 같은 상품을 쇼핑몰에서 찾아보기'))
-    const lw = el('div', 'plinks')
-    for (const l of plinks) {
-      const a = el('a', null, l.label)
-      a.href = l.url
-      a.target = '_blank'
-      a.rel = 'noopener noreferrer'
-      lw.append(a)
-    }
-    pbox.append(lw, el('p', 'tiny ex', '판매 가격과 새 상품 가격을 비교해 보세요. 최저가 비교는 핏체크 사이트의 중고 상품 분석에서 볼 수 있어요.'))
-    card.append(pbox)
-  }
   // 판매 사이즈와 부위별 치수를 읽었으면 내 옷장으로 보낼 수 있어요(판매글 본문은 담지 않아요).
   if (buildUsedExportEnvelope(r, { url: location.href })) card.append(exportBlock(r))
   else card.append(el('p', 'tiny', '판매 사이즈나 부위별 치수를 글에서 읽지 못해 옷장으로 보낼 수 없어요. 글에 사이즈와 실측이 있는지 확인해 주세요.'))
@@ -1998,6 +2019,7 @@ function usedCard(card, r) {
     fold.append(rep.det)
   }
   card.append(fold)
+  addTabs(card, row, usedPricePane(r), '가격 비교') // 상품 페이지와 같은 '사이즈 추천 | 가격 비교' 탭
 }
 
 function renderResult(r) {
