@@ -6796,6 +6796,26 @@ test('패딩도 선호 핏 목표(레귤러 +3~4cm)는 그대로, 껴입기 보�
   const measures = { S: { shoulder: 53, chest: 112, arm: 60 }, M: { shoulder: 54, chest: 116, arm: 61 }, L: { shoulder: 55, chest: 120, arm: 62 }, XL: { shoulder: 56, chest: 124, arm: 63 } }
   assert.equal(recLayer({ ...body, layer: pad.layer }, { measures }, 'outer', 'regular').bestSize, recLayer(body, { measures }, 'outer', 'regular').bestSize)
 })
+test('베스트 옷 기반 추천: 잘 맞는 옷으로 표시한 옷과 가장 비슷한 사이즈를 고르고, 표시 없으면 없다', async () => {
+  const { bestFitPick, compareRowsFor } = await import('../src/lib/wardrobe.js')
+  const chart = { measures: { M: { shoulder: 46, chest: 104, topLength: 68 }, L: { shoulder: 49, chest: 112, topLength: 71 }, XL: { shoulder: 52, chest: 120, topLength: 74 } } }
+  const product = { category: 'top', sizeChart: chart }
+  const mine = { id: 'a', best: true, product: { category: 'top', name: '내 후드' }, size: 'M', measures: { shoulder: 49.5, chest: 111, topLength: 70 } }
+  const other = { id: 'b', product: { category: 'top', name: '다른 옷' }, size: 'S', measures: { shoulder: 40, chest: 90, topLength: 60 } }
+  const pick = bestFitPick(product, [other, mine])
+  assert.equal(pick.size, 'L', '베스트 옷(어깨 49.5·가슴 111)과 가장 비슷한 L')
+  assert.equal(pick.item.id, 'a')
+  assert.equal(bestFitPick(product, [other]), null, '표시한 옷이 없으면 없음')
+  assert.equal(bestFitPick({ category: 'bottom', sizeChart: chart }, [mine]), null, '다른 종류(하의)와는 비교하지 않음')
+  // 비교표 내 치수: 사진 추정이 있으면 사진 값, 없으면 처음 입력한 값
+  const prof = { gender: 'male', height: 175, weight: 70, preferredFit: 'regular', usual: {}, measurements: { shoulder: 46 } }
+  const noPhoto = compareRowsFor(prof, product, chart.measures.M)
+  assert.equal(noPhoto.rows.find((r) => r.part === 'shoulder').body, 46)
+  assert.equal(noPhoto.source.shoulder, 'measured')
+  const withPhoto = compareRowsFor({ ...prof, photoBody: { shoulder: 42.5, at: 1 } }, product, chart.measures.M)
+  assert.equal(withPhoto.rows.find((r) => r.part === 'shoulder').body, 42.5)
+  assert.equal(withPhoto.source.shoulder, 'photo')
+})
 test('옷장 항목은 사이즈표를 함께 담아 웹에서 다시 쓸 수 있어요', () => {
   const sizeChart = { unit: 'cm', headers: ['사이즈', '가슴'], rows: [['M', 55]], measures: { M: { chest: 110 } } }
   const item = sanitizeItem({ product: { name: '티', category: 'top', url: 'https://example.com/p/1' }, size: 'M', measures: { chest: 110 }, verdicts: [], reviews: [], sizeChart })

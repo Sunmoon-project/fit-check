@@ -173,6 +173,11 @@ export default function App() {
     setWardrobe(saveWardrobe(wardrobe.map((w) => (w.id === id ? { ...w, reviews: [] } : w))).list)
   }
 
+  // 옷장의 '내게 잘 맞는 옷' 표시를 켜고 꺼요 (새 옷 사이즈 추천의 기준이 돼요)
+  function handleToggleBest(id) {
+    setWardrobe(saveWardrobe(wardrobe.map((w) => (w.id === id ? { ...w, best: !w.best } : w))).list)
+  }
+
   function handleDeleteWardrobe(id) {
     setWardrobe(saveWardrobe(wardrobe.filter((w) => w.id !== id)).list)
   }
@@ -248,7 +253,7 @@ export default function App() {
             뒤로
           </button>
         )}
-        {active === 'wardrobe' && <Wardrobe items={wardrobe} profile={profile} onDelete={handleDeleteWardrobe} onBack={() => go('home')} onImport={handleImportWardrobe} onClearReviews={handleClearReviews} />}
+        {active === 'wardrobe' && <Wardrobe items={wardrobe} profile={profile} onDelete={handleDeleteWardrobe} onToggleBest={handleToggleBest} onBack={() => go('home')} onImport={handleImportWardrobe} onClearReviews={handleClearReviews} />}
         {active === 'charts' && <SizeChartLibrary db={chartDb} initialEntries={chartEntries} onBack={() => go('home')} onChanged={() => setChartEntries([])} />}
         {active === 'tryon' && <TryOnStudio wardrobe={wardrobe} profile={profile} current={tryOnCurrent} onSaveImage={handleWardrobeImage} onBack={() => go('home')} onProfile={(p) => { saveProfile(p); sendProfileToExtension(p); setProfile(p) }} />}
         {active === 'price' && <PriceCompare wardrobe={wardrobe} onBack={() => go('home')} />}

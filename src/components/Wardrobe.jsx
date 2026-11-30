@@ -1,12 +1,11 @@
 import { useMemo, useRef, useState } from 'react'
 import { CATEGORY_LABEL } from '../data/measurements.js'
-import { findSimilar, describeDiff } from '../lib/wardrobe.js'
+import { findSimilar, describeDiff, compareRowsFor } from '../lib/wardrobe.js'
 import { parseImportText, LIMITS } from '../lib/wardrobeImport.js'
 import { trimNote } from '../lib/storage.js'
 import { SHOE_UNSUPPORTED_NOTE } from '../lib/shoeFit.js'
 import ReviewTab from './ReviewTab.jsx'
 import { EaseGauge, FitDistBar, SizeCompareTable } from './FitVisuals.jsx'
-import { bodyValuesForProfile, partVerdicts } from '../lib/fitEngine.js'
 import { PART_LABEL, EXTRA_PART_LABEL, toSection } from '../data/measurements.js'
 
 const MAX_COMPARE = 4
@@ -40,13 +39,8 @@ const partName = (k) => PART_LABEL[k] || EXTRA_PART_LABEL[k] || LENGTH_KEYS[k] |
 // 확장(또는 결과 화면)에서 담은 정보 그대로: 부위별 여유 게이지, 그 사이즈 실측, 후기 핏 분포, 리뷰·사진
 // 내 반영값 vs 이 사이즈 실측 비교 (신발·실측 없는 옷은 null → 예전 게이지)
 function compareOf(item, profile) {
-  const cat = item.product?.category
-  if (!profile || !item.measures || !cat || cat === 'shoes') return null
-  const { values, measured, photo } = bodyValuesForProfile(profile, item.product)
-  const rows = partVerdicts(values, item.measures, cat)
-  const source = {}
-  for (const r of rows) source[r.part] = measured.has(r.part) ? 'measured' : photo.has(r.part) ? 'photo' : null
-  return rows.length ? { rows, source } : null
+  if (item.product?.category === 'shoes') return null
+  return compareRowsFor(profile, item.product, item.measures)
 }
 
 function ItemDetail({ item, onClear, profile }) {
@@ -151,7 +145,7 @@ function ImportPanel({ onImport }) {
   )
 }
 
-export default function Wardrobe({ items, profile = null, onDelete, onBack, onImport, onClearReviews }) {
+export default function Wardrobe({ items, profile = null, onToggleBest, onDelete, onBack, onImport, onClearReviews }) {
   const [selected, setSelected] = useState([])
   const compared = items.filter((w) => selected.includes(w.id))
 
@@ -208,6 +202,9 @@ export default function Wardrobe({ items, profile = null, onDelete, onBack, onIm
                     <div className="wd-actions">
                       {w.product.url?.startsWith('http') && (
                         <a className="small source-link" href={w.product.url} target="_blank" rel="noopener noreferrer">상품 보기</a>
+                      )}
+                      {onToggleBest && w.product.category !== 'shoes' && w.measures && (
+                        <button type="button" className={`btn text wd-best ${w.best ? 'on' : ''}`} aria-pressed={!!w.best} onClick={() => onToggleBest(w.id)}>{w.best ? '★ 내게 잘 맞는 옷' : '☆ 잘 맞는 옷으로 표시'}</button>
                       )}
                       <button type="button" className="btn text danger" onClick={() => remove(w.id)}>삭제</button>
                     </div>

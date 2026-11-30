@@ -7,7 +7,7 @@ import { CATEGORY_LABEL } from '../data/measurements.js'
 import { recategorizeProduct } from '../lib/recategorize.js'
 import CategoryPicker from './CategoryPicker.jsx'
 import { trimNote } from '../lib/storage.js'
-import { makeWardrobeItem } from '../lib/wardrobe.js'
+import { makeWardrobeItem, bestFitPick } from '../lib/wardrobe.js'
 import FitComment from './FitComment.jsx'
 import MeasureMatch from './MeasureMatch.jsx'
 import ShoeCompare from './ShoeCompare.jsx'
@@ -20,6 +20,24 @@ import TryOnPanel from './TryOnPanel.jsx'
 import { SimilarInWardrobe } from './Wardrobe.jsx'
 import { FitDistBar } from './FitVisuals.jsx'
 import FitWhy from './FitWhy.jsx'
+
+// 내가 '잘 맞는 옷'으로 표시한 옷을 기준으로 한 사이즈 추천
+function BestFitCard({ pick, hasWardrobe, recommended, labelOf, onSelect }) {
+  if (!pick) {
+    return hasWardrobe ? <p className="muted small best-hint">옷장에서 잘 맞는 옷을 ‘★ 잘 맞는 옷’으로 표시하면, 그 옷과 가장 비슷한 사이즈도 알려드려요.</p> : null
+  }
+  const same = pick.size === recommended
+  const diff = pick.diffs.filter((d) => Math.abs(d.diff) >= 1).map((d) => `${d.part === 'shoulder' ? '어깨' : d.part === 'chest' ? '가슴' : d.part === 'arm' ? '소매' : d.part === 'waist' ? '허리' : d.part === 'hip' ? '엉덩이' : d.part === 'thigh' ? '허벅지' : '총장'} ${d.diff > 0 ? '+' : ''}${d.diff}`)
+  return (
+    <div className="card best-fit">
+      <div className="section-head"><h3>내 베스트 옷 기준</h3></div>
+      <p className="best-pick"><b>{labelOf(pick.size)}</b> <span className="muted">사이즈가 가장 비슷해요</span></p>
+      <p className="small">‘{pick.item.product.name}’({pick.item.size || '-'})과 부위별 평균 {pick.score}cm 차이예요{diff.length ? ` (${diff.join(', ')}cm)` : ''}.</p>
+      <p className="small muted">{same ? '체형 기반 추천 사이즈와도 같아요.' : `체형 기반 추천은 ${labelOf(recommended)}예요. 평소 입는 핏을 기준으로 하려면 ${labelOf(pick.size)}도 고려해 보세요.`}</p>
+      {!same && <button type="button" className="btn" onClick={() => onSelect(pick.size)}>{labelOf(pick.size)} 사이즈 보기</button>}
+    </div>
+  )
+}
 
 export default function ResultView({ product: parsedProduct, profile, calibration, feedbackCount, existingFeedback, onFeedback, onRestart, wardrobe = [], onSaveWardrobe, learningModel = null, onLearn, onResetLearning, onExportLearning, onTryOn }) {
   // 분류 신뢰도가 낮을 때 사용자가 고른 카테고리로 다시 분석해요 (자동 분류보다 우선).
@@ -48,6 +66,7 @@ export default function ResultView({ product: parsedProduct, profile, calibratio
     return (size) => names[size] || size
   }, [compare])
   const [picked, setPicked] = useState(null)
+  const bestPick = useMemo(() => bestFitPick(product, wardrobe), [product, wardrobe])
   const [saving, setSaving] = useState(false)
   const [saveNote, setSaveNote] = useState('')
   const captureRef = useRef(null)
@@ -143,6 +162,8 @@ export default function ResultView({ product: parsedProduct, profile, calibratio
       ) : (
         <TryOnPanel product={product} profile={profile} selectedSize={selectedSize} verdicts={verdicts} captureRef={captureRef} />
       )}
+
+      {!isShoes && <BestFitCard pick={bestPick} hasWardrobe={wardrobe.length > 0} recommended={result.recommendedSize} labelOf={labelOf} onSelect={setPicked} />}
 
       <SimilarInWardrobe target={currentTarget} wardrobe={wardrobe} />
 

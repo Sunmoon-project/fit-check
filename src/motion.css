@@ -314,3 +314,9 @@ details[open] > summary::after { transform: translateY(1px) rotate(-135deg); }
 
 .pc-saved { cursor: pointer; transition: box-shadow .2s, border-color .2s; }
 .pc-saved:hover, .pc-saved:focus-visible { box-shadow: 0 4px 16px rgba(0,0,0,.08); }
+
+.wd-best.on { color: #b07a00; font-weight: 700; }
+.best-fit { border-left: 4px solid #e0a800; }
+.best-pick { margin: 4px 0; font-size: 18px; }
+.best-pick b { font-size: 24px; }
+.best-hint { margin: 0; }

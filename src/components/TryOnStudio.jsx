@@ -4,7 +4,7 @@ import { useMemo, useRef, useState } from 'react'
 import { CATEGORY_LABEL } from '../data/measurements.js'
 import TryOnPanel from './TryOnPanel.jsx'
 import { EaseGauge, SizeCompareTable, withLevels } from './FitVisuals.jsx'
-import { bodyValuesForProfile, partVerdicts } from '../lib/fitEngine.js'
+import { compareRowsFor } from '../lib/wardrobe.js'
 import BodyScan from './BodyScan.jsx'
 import { loadPhoto, savePhoto } from '../lib/storage.js'
 
@@ -44,11 +44,7 @@ export default function TryOnStudio({ wardrobe = [], profile, current = null, on
   // 내 반영값(직접 잰 값·사진 추정 포함)과 이 사이즈 실측을 비교한 부위별 결과
   const compare = useMemo(() => {
     if (!chosen?.measures || !profile || !chosen.product?.category) return null
-    const { values, measured, photo } = bodyValuesForProfile(profile, chosen.product)
-    const rows = partVerdicts(values, chosen.measures, chosen.product.category)
-    const source = {}
-    for (const r of rows) source[r.part] = measured.has(r.part) ? 'measured' : photo.has(r.part) ? 'photo' : null
-    return rows.length ? { rows, source } : null
+    return compareRowsFor(profile, chosen.product, chosen.measures)
   }, [chosen, profile])
 
   function choose(key) {
@@ -107,7 +103,7 @@ export default function TryOnStudio({ wardrobe = [], profile, current = null, on
           {compare ? (
             <>
               <SizeCompareTable rows={compare.rows} size={chosen.size} source={compare.source} />
-              <p className="muted small">내 치수는 ‘내 정보’의 반영값이에요(직접 잰 값 → 사진 추정 → 키·몸무게 추정 순). 가슴·허리·엉덩이·허벅지는 단면(둘레의 절반)이에요.</p>
+              <p className="muted small">내 치수는 ‘내 정보’의 반영값이에요(사진 추정이 있으면 그 값, 없으면 처음 체형 입력 때 나온 값). 가슴·허리·엉덩이·허벅지는 단면(둘레의 절반)이에요.</p>
             </>
           ) : (
             <EaseGauge verdicts={chosen.verdicts} />
