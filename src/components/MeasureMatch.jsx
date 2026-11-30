@@ -68,6 +68,9 @@ export default function MeasureMatch({ perSize, compare, selectedSize, recommend
                 </span>
                 <span className={`verdict-label v-${v.key}`}>{v.verdict}</span>
               </div>
+              {Math.abs(v.adjust || 0) >= 0.5 && (
+                <p className="muted small">판정 기준을 {v.adjust > 0 ? '+' : ''}{Math.round(v.adjust * 10) / 10}{v.unit} 옮겨 계산했어요 (겹쳐 입을 옷·내 피드백·브랜드 경향).</p>
+              )}
               <div className="verdict-track" aria-hidden>
                 {VERDICTS.map((d, i) => (
                   <span key={d.key} className={`seg ${i === v.level ? `on v-bg-${d.key}` : ''}`} />

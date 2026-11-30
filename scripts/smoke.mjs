@@ -5616,6 +5616,19 @@ test('후기 전체보기 주소(쿼리 포함)는 상품 메인 주소로 바�
   assert.equal(productUrlOfReviewPage('https://www.musinsa.com/products/996501'), null)
 })
 
+test('판정 보정: 브랜드 오프셋은 폭 부위에만, 80cm 넘는 소매는 화장으로 환산', () => {
+  const body = { chest: 105.6, topLength: 73.8, arm: 62 }
+  const m = { chest: 122, topLength: 68.5, arm: 62 }
+  const plain = partVerdicts(body, m, 'top', {}, null)
+  const shifted = partVerdicts(body, m, 'top', {}, { offset: 8, rules: {} })
+  const by = (r, k) => r.find((x) => x.part === k)
+  assert.equal(by(shifted, 'topLength').verdict, by(plain, 'topLength').verdict, '브랜드 오프셋이 기장 판정을 밀면 안 돼요')
+  assert.equal(by(shifted, 'arm').level, by(plain, 'arm').level)
+  assert.ok(by(shifted, 'chest').adjust === 8 && by(plain, 'chest').adjust === 0)
+  const c = buildSizeChart([[['사이즈', '어깨', '가슴', '소매길이'], ['M', '50', '61', '91']]], 'top')
+  assert.equal(c.measures.M.arm, 66, '91 - 어깨 50/2')
+})
+
 test('중고 가격 비교: 새 상품 최저가와 견준 문장', () => {
   assert.match(usedVsNewText(60000, 100000), /약 40% 저렴/)
   assert.match(usedVsNewText(120000, 100000), /비싸요/)

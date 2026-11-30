@@ -505,7 +505,8 @@ export function analyzeSizeCharts(rowsListIn, category, optionLabels = []) {
       cells[i - 1].converted = cells[i - 1].value !== v
     })
     // 화장 → 팔길이: 어깨너비의 절반을 빼요 (어깨가 없으면 화장 값은 비교에 쓰지 않아요).
-    if (m.arm != null && mapping.some((x) => x?.key === 'arm' && x.fromNeck)) {
+    // '소매 길이'라고 적혀 있어도 80cm를 넘으면 사람 팔 길이가 아니라 목 뒤 중심부터 잰 화장(예: 91)이라 같은 방식으로 바꿔요.
+    if (m.arm != null && (mapping.some((x) => x?.key === 'arm' && x.fromNeck) || m.arm > 80)) {
       if (m.shoulder != null) m.arm = Math.round((m.arm - m.shoulder / 2) * 10) / 10
       else delete m.arm
     }

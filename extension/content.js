@@ -1941,6 +1941,23 @@ function usedCard(card, r) {
   photoLink.target = '_blank'
   photoLink.rel = 'noopener noreferrer'
   if (!MOBILE) card.append(photoLink) // 모바일 앱에는 웹 앱이 없어요
+  // 가격 비교: 확장은 네트워크를 쓰지 않아서 같은 상품의 새 상품을 다른 쇼핑몰에서 찾아보는 검색 링크를 열어줘요(최저가 숫자 비교는 웹 앱 '중고 상품 분석'에서 해요).
+  const priceName = [r.brand, r.model].filter(Boolean).join(' ') || r.title || ''
+  const plinks = searchLinks(priceName, '', r.brand || '')
+  if (plinks.length) {
+    const pbox = el('div', 'price')
+    pbox.append(el('p', 'tiny', '새 상품 가격 비교 — 같은 상품을 쇼핑몰에서 찾아보기'))
+    const lw = el('div', 'plinks')
+    for (const l of plinks) {
+      const a = el('a', null, l.label)
+      a.href = l.url
+      a.target = '_blank'
+      a.rel = 'noopener noreferrer'
+      lw.append(a)
+    }
+    pbox.append(lw, el('p', 'tiny ex', '판매 가격과 새 상품 가격을 비교해 보세요. 최저가 비교는 핏체크 사이트의 중고 상품 분석에서 볼 수 있어요.'))
+    card.append(pbox)
+  }
   // 판매 사이즈와 부위별 치수를 읽었으면 내 옷장으로 보낼 수 있어요(판매글 본문은 담지 않아요).
   if (buildUsedExportEnvelope(r, { url: location.href })) card.append(exportBlock(r))
   else card.append(el('p', 'tiny', '판매 사이즈나 부위별 치수를 글에서 읽지 못해 옷장으로 보낼 수 없어요. 글에 사이즈와 실측이 있는지 확인해 주세요.'))

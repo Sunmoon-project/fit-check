@@ -106,7 +106,9 @@ export function classifyEase(part, ease, offset = 0, rule = null) {
 // 반환: [{ part, label, body, garment, ease, verdict, level, key, unit, isLength }]
 // 학습값(resolveLearned 결과)이 있으면 부위별 기준과 브랜드 오프셋(cm)을 더해 써요. 신발(mm)에는 브랜드 오프셋을 쓰지 않아요.
 const ruleOf = (part, learned) => learned?.rules?.[part] || EASE_RULES[part]
-const offsetOf = (part, calibration, learned) => (calibration[part]?.offset || 0) + (part === 'footLength' ? 0 : learned?.offset || 0)
+// 브랜드·지역 오프셋은 가슴·어깨 같은 '폭' 후기에서 모은 값이라 폭 부위에만 써요. 기장·소매·신발에 섞으면 짧음/김 판정이 엉뚱하게 밀려요.
+const WIDTH_PARTS = ['shoulder', 'chest', 'waist', 'hip', 'thigh']
+const offsetOf = (part, calibration, learned) => (calibration[part]?.offset || 0) + (WIDTH_PARTS.includes(part) ? learned?.offset || 0 : 0)
 // 아우터는 안에 옷(니트·후드 등)을 입고 걸쳐요: 그 두께만큼 기준을 올려요(가슴은 둘레 cm, 단면으로는 절반).
 // 패딩은 충전재가 안쪽 공간을 차지해서 더 올려요. 설계상 값이고 실측으로 검증하지 않았어요.
 export const LAYER_ALLOWANCE = {
@@ -148,6 +150,8 @@ export function partVerdicts(bodyValues, measuresForSize, category, calibration 
       unit: part === 'footLength' ? 'mm' : 'cm',
       isLength,
       ...(shift ? { shift } : {}),
+      // 판정 기준을 얼마나 옮겼는지(겹쳐 입을 옷 + 내 피드백 + 브랜드 경향). 화면에서 '여유'와 판정이 달라 보이는 이유를 알려줘요.
+      adjust: round1(offsetOf(part, calibration, learned) + shift),
     })
   }
   return out
