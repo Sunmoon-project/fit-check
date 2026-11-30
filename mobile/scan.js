@@ -47,9 +47,19 @@ input.addEventListener('change', async () => {
   btn.disabled = true
   try {
     say('사진을 읽는 중이에요…')
-    const img = await shrink(file)
+    let img
+    try {
+      img = await shrink(file)
+    } catch {
+      return say('사진을 읽지 못했어요. 다른 사진(JPG·PNG)으로 다시 시도해 주세요.', true)
+    }
     say('체형 분석 모델을 불러오는 중이에요 (처음 한 번 약 9MB)…')
-    const pose = await detectPose(img)
+    let pose
+    try {
+      pose = await detectPose(img)
+    } catch {
+      return say('체형 분석 모델을 불러오지 못했어요. 인터넷 연결을 확인하고 다시 눌러 주세요.', true)
+    }
     const f = form.elements
     const profile = { gender: f.gender.value || 'male', height: Number(f.height.value), weight: Number(f.weight.value) || 0 }
     const formula = profile.weight ? estimateBody(profile).values : {}
@@ -60,7 +70,7 @@ input.addEventListener('change', async () => {
     form.querySelector('details').open = true
     say(`${got.map(([k, n]) => `${n} ${r.values[k]}cm`).join(' · ')}로 채웠어요. 옷·자세에 따라 3~6cm 차이 날 수 있어요. 확인하고 저장하기를 눌러 주세요.${r.warnings.length ? ` ${r.warnings.join(' ')}` : ''}`)
   } catch {
-    say('체형 분석 모델을 불러오지 못했어요. 인터넷 연결을 확인하고 다시 눌러 주세요.', true)
+    say('사진에서 치수를 읽지 못했어요. 전신이 나온 다른 사진으로 다시 시도해 주세요.', true)
   } finally {
     btn.disabled = false
   }

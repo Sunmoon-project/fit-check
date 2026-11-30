@@ -6,7 +6,7 @@ import { priceEntryOf, comparePrices, rankPrices, isSameItem, searchLinks, won }
 import { NO_SERVER, apiUrl } from '../lib/runtime.js'
 
 const MAX_URLS = 6
-const MALL_LABEL = { 'musinsa.com': '무신사', '29cm.co.kr': '29CM', 'wconcept.co.kr': 'W컨셉', 'arcteryx.co.kr': '아크테릭스' }
+const MALL_LABEL = { 'musinsa.com': '무신사', '29cm.co.kr': '29CM', 'wconcept.co.kr': 'W컨셉', 'arcteryx.co.kr': '아크테릭스', 'kream.co.kr': 'KREAM' }
 const mallName = (m) => MALL_LABEL[m] || m
 
 function PriceRows({ rows }) {

@@ -160,7 +160,7 @@ details[open] > summary::after { transform: translateY(1px) rotate(-135deg); }
 /* AI 결과: 원래 사진과 손잡이로 비교 */
 .ba { position: relative; overflow: hidden; border-radius: var(--radius-sm); animation: fc-zin .45s var(--e); }
 .ba img { display: block; width: 100%; height: auto; }
-.ba .ba-before { position: absolute; inset: 0; height: 100%; object-fit: cover; clip-path: inset(0 calc(100% - var(--pos)) 0 0); }
+.ba .ba-before { position: absolute; inset: 0; height: 100%; object-fit: fill; clip-path: inset(0 calc(100% - var(--pos)) 0 0); }
 .ba-line { position: absolute; top: 0; bottom: 0; left: var(--pos); width: 2px; margin-left: -1px; background: #fff; box-shadow: 0 0 0 1px rgba(0, 0, 0, .15); pointer-events: none; }
 .ba input { position: absolute; inset: 0; width: 100%; height: 100%; margin: 0; opacity: 0; cursor: ew-resize; }
 .ba:focus-within .ba-line { box-shadow: 0 0 0 3px rgba(17, 17, 17, .35); }

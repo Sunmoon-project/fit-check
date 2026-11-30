@@ -304,6 +304,7 @@ tr.rec .cv{color:#9fe0ba}
 .wrap.m p,.wrap.m li,.wrap.m .sum,.wrap.m .note,.wrap.m .tiny,.wrap.m .prd b{text-wrap:pretty}
 /* 내리기: 머리줄(약 46px)만 남기고 아래로. 내용은 그대로 두고 시트만 움직여요. */
 .wrap.m .card{transition:transform .38s var(--e)}
+.wrap.m.dragging .card{visibility:hidden}
 .wrap.m .card.min{transform:translateY(calc(100% - 46px - env(safe-area-inset-bottom) / 1.25));overflow:hidden}
 .wrap.m .card.min .fold{display:block}
 .wrap.m .card.min .hd{cursor:pointer}
@@ -385,6 +386,7 @@ function makeDraggable(handle) {
       const dy = ev.clientY - sy
       if (!moved && Math.hypot(dx, dy) < 4) return
       moved = true
+      wrapEl.classList.add('dragging') // 누르기만 할 때는 시트를 숨기지 않고, 실제로 끌기 시작하면 숨겨요
       // 화면 밖으로 나가지 않게 막아요.
       const cx = Math.min(Math.max(dx, -box.left), window.innerWidth - box.right)
       const cy = Math.min(Math.max(dy, -box.top), window.innerHeight - box.bottom)
@@ -408,7 +410,6 @@ function makeDraggable(handle) {
       window.addEventListener('click', eat, { capture: true, once: true })
       setTimeout(() => window.removeEventListener('click', eat, { capture: true }), 0)
     }
-    wrapEl.classList.add('dragging')
     // 글자 선택·브라우저 끌어놓기가 시작되면 중간에 pointercancel로 끊겨요. 기본 동작을 막아요 (클릭은 그대로 와요).
     e.preventDefault()
     handle.setPointerCapture?.(e.pointerId)
@@ -443,6 +444,10 @@ function anchorWrap() {
 
 // 닫았던 카드가 같은 페이지 것이면 다시 분석하지 않고 그대로 열어요. 새로 분석하려면 카드의 ↻를 눌러요.
 let cardUrl = null
+// 내 정보를 바꾸면 닫아 둔 카드의 이전 결과는 낡은 것이라 다시 분석하게 해요.
+chrome.storage?.onChanged?.addListener?.((changes) => {
+  if (changes?.[EXT_PROFILE_KEY]) cardUrl = null
+})
 function openOrRun() {
   const card = panel?.firstElementChild
   if (card?.classList.contains('off') && cardUrl === location.href) {

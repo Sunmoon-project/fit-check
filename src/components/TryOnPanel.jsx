@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState } from 'react'
 import { loadPhoto, savePhoto } from '../lib/storage.js'
-import { fileToDataUrl } from '../lib/imageTools.js'
+import { fileToDataUrl, padToAspect, cropToRect } from '../lib/imageTools.js'
 import { CATEGORY_LABEL } from '../data/measurements.js'
 import { NO_SERVER, apiUrl } from '../lib/runtime.js'
 import { shoeWardrobeFields, SHOE_UNSUPPORTED_NOTE } from '../lib/shoeFit.js'
@@ -109,15 +109,19 @@ export default function TryOnPanel({ product, profile, verdicts, selectedSize, c
     if (!garmentImage) return setAi((a) => ({ ...a, error: '옷 사진을 올려 주세요.' }))
     setAi({ loading: true, image: null, error: '' })
     try {
+      // 3:4가 아닌 사진은 여백을 넣어 보내고, 결과에서 원래 영역만 잘라 원본 비율을 지켜요.
+      const padded = await padToAspect(photo).catch(() => ({ dataUrl: photo, rect: null }))
       const r = await fetch(apiUrl('/api/tryon'), {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ personImage: photo, garmentImage, category: product.category, garmentName: product.name, model: 'idm' }),
+        body: JSON.stringify({ personImage: padded.dataUrl, garmentImage, category: product.category, garmentName: product.name, model: 'idm' }),
       })
       const data = await r.json().catch(() => ({}))
       if (!r.ok) return setAi({ loading: false, image: null, error: data.message || '가상 피팅에 실패했어요. 잠시 후 다시 시도해 주세요.' })
-      setAi({ loading: false, image: data.image, error: '' })
-      onResult?.({ image: data.image, kind: 'ai' })
+      const image = await cropToRect(data.image, padded.rect).catch(() => null)
+      if (!image) return setAi({ loading: false, image: null, error: '결과 이미지를 원본 비율로 자르지 못했어요. 다시 시도해 주세요.' })
+      setAi({ loading: false, image, error: '' })
+      onResult?.({ image, kind: 'ai' })
     } catch {
       setAi({ loading: false, image: null, error: '연결하지 못했어요. 인터넷 연결을 확인해 주세요.' })
     }
