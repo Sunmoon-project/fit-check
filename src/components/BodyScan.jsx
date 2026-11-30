@@ -1,5 +1,6 @@
 // 사진·웹캠으로 체형 추정: 브라우저 안에서 MediaPipe Pose로 관절·윤곽을 찾고(사진은 보내지 않음), 내 키로 cm를 계산해요.
 // 결과는 확인 후 '내 정보에 반영'을 눌러야 profile.photoBody로 저장되고, 그때부터 사이즈 추천과 합성 미리보기에 쓰여요.
+import { createPortal } from 'react-dom'
 import { useEffect, useRef, useState } from 'react'
 import { estimateBody } from '../lib/bodyEstimate.js'
 import { measureFromPose } from '../lib/photoBody.js'
@@ -15,6 +16,7 @@ function Webcam({ onShot, onClose }) {
   const videoRef = useRef(null)
   const [err, setErr] = useState('')
   const [left, setLeft] = useState(null)
+  const [ratio, setRatio] = useState(3 / 4) // 웹캠 원본 가로/세로 (메타데이터가 오면 갱신)
   useEffect(() => {
     let stream = null
     let alive = true
@@ -49,10 +51,11 @@ function Webcam({ onShot, onClose }) {
     const t = setTimeout(() => setLeft((n) => n - 1), 1000)
     return () => clearTimeout(t)
   }, [left, onShot])
-  return (
+  // body 로 올려요: 카드의 등장 애니메이션(transform 채움)이 있으면 position:fixed 가 화면이 아니라 카드 기준이 돼요.
+  return createPortal(
     <div className="bs-cam" role="dialog" aria-modal="true" aria-label="웹캠으로 찍기">
-      <div className="bs-cam-stage">
-        <video ref={videoRef} autoPlay playsInline muted />
+      <div className="bs-cam-stage" style={{ '--r': ratio }}>
+        <video ref={videoRef} autoPlay playsInline muted onLoadedMetadata={(e) => { const { videoWidth: w, videoHeight: h } = e.currentTarget; if (w && h) setRatio(w / h) }} />
         <span className="bs-guide" aria-hidden />
         {left != null && left > 0 && <span key={left} className="bs-count">{left}</span>}
       </div>
@@ -61,7 +64,8 @@ function Webcam({ onShot, onClose }) {
         <button type="button" className="btn ghost" onClick={onClose}>취소</button>
         <button type="button" className="btn primary" disabled={!!err || left != null} onClick={() => setLeft(COUNTDOWN)}>{COUNTDOWN}초 뒤 찍기</button>
       </div>
-    </div>
+    </div>,
+    document.body,
   )
 }
 
