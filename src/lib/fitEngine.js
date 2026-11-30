@@ -38,7 +38,7 @@ export function classifyShoeEase(ease) {
 // arm, footLength(mm), 기장 항목은 일반적인 착용감을 바탕으로 정한 휴리스틱이에요.
 export const EASE_RULES = {
   // 너비·둘레 판정(단면 기준): -1 미만 작을 수 있음 · -1~2 타이트 · 2~4 적당(2~3) · 4~6 넉넉(4~5) · 6 이상 매우 넉넉.
-  // 선호 핏 범위(FIT_BANDS: 슬림 ±1, 레귤러 +2~3, 오버핏 +4 이상)와 맞췄어요. 어깨는 너비라 그대로, 둘레 부위는 2배예요.
+  // 선호 핏 범위(FIT_BANDS: 슬림 +0~1, 레귤러 +3~4, 오버핏 +5 이상)와 맞췄어요. 어깨는 너비라 그대로, 둘레 부위는 2배예요.
   shoulder: { tight: -1, snug: 2, regular: 4, relaxed: 6 },
   chest: { tight: -2, snug: 4, regular: 8, relaxed: 12 },
   waist: { tight: -2, snug: 4, regular: 8, relaxed: 12 },
@@ -164,7 +164,7 @@ export function partVerdicts(bodyValues, measuresForSize, category, calibration 
 
 // 선호 핏 허용 범위: 단면(어깨는 너비) 기준 몸보다 큰 cm. 슬림 -1~+1, 레귤러 +2~+3, 오버핏 +5 이상.
 // 가슴·허리·엉덩이·허벅지는 둘레로 비교하니 2배(슬림 -2~+2, 레귤러 +4~+6, 오버핏 +10 이상)로 써요.
-export const FIT_BANDS = { slim: [-1, 1], regular: [2, 3], relaxed: [4, Infinity] }
+export const FIT_BANDS = { slim: [0, 1], regular: [3, 4], relaxed: [5, Infinity] }
 const BAND_SCALE = { shoulder: 1, chest: 2, waist: 2, hip: 2, thigh: 2 }
 const BAND_PARTS = new Set(Object.keys(BAND_SCALE))
 
@@ -173,7 +173,7 @@ export function partBand(part, preferredFit = 'regular', calibration = {}, learn
   if (!BAND_PARTS.has(part)) return null
   const pref = part === 'waist' && preferredFit === 'relaxed' ? 'regular' : preferredFit
   const [lo, hi] = FIT_BANDS[pref] || FIT_BANDS.regular
-  const off = offsetOf(part, calibration, learned) + shift
+  const off = offsetOf(part, calibration, learned) // 겹쳐 입기(shift)는 목표에 더하지 않아요: 레귤러 +3~4cm가 그대로 보이게
   const k = BAND_SCALE[part]
   return [round1(lo * k + off), hi === Infinity ? Infinity : round1(hi * k + off)]
 }
@@ -205,7 +205,7 @@ export function partTarget(part, preferredFit = 'regular', calibration = {}, lea
   if (band) return band[1] === Infinity ? band[0] : round1((band[0] + band[1]) / 2)
   const rule = ruleOf(part, learned)
   const pref = part === 'waist' && preferredFit === 'relaxed' ? 'regular' : preferredFit
-  return round1(targetEase(rule, pref) + offsetOf(part, calibration, learned) + shift)
+  return round1(targetEase(rule, pref) + offsetOf(part, calibration, learned))
 }
 
 // 사이즈 추천 근거: 선호 핏 목표 여유분과 추천 사이즈의 실제 여유분을 부위별로 비교하고, 바로 옆 사이즈와도 비교해요.
@@ -337,11 +337,11 @@ export function recommendSize(bodyValues, sizeChart, category, preferredFit = 'r
       const rule = ruleOf(v.part, learned)
       const span = rule.relaxed - rule.tight
       // 너비·둘레는 선호 핏 범위 안이면 감점 없이, 벗어난 만큼만 감점해요(범위가 좁아 1cm 벗어남도 크게 봐요).
-      const range = partBand(v.part, preferredFit, calibration, learned, v.shift)
+      const range = partBand(v.part, preferredFit, calibration, learned)
       const gap = range ? bandGap(v.ease, range) : 0
       let p = range
         ? drop && v.part === 'shoulder' && gap > 0 ? 0 : (Math.abs(gap) / 10) * 100
-        : (Math.abs(v.ease - partTarget(v.part, preferredFit, calibration, learned, v.shift)) / span) * 100
+        : (Math.abs(v.ease - partTarget(v.part, preferredFit, calibration, learned)) / span) * 100
       if (v.level === 0) p += 40
       // 허리는 크면 흘러내려요: 넉넉 이상이면 감점하고, 하의에서는 다른 부위보다 무겁게 봐요.
       if (v.part === 'waist' && v.level >= 3) p += v.level === 4 ? 40 : 15

@@ -6643,8 +6643,8 @@ test('모바일 앱 소스: 쇼핑몰 화면은 전신 사진(fitcheckPhoto)을 
 // ---- 사이즈 추천 근거 (fitRationale) ----
 {
   const { generateFitComment: gen, fitRationale, eunNeun } = await import('../src/lib/fitEngine.js')
-  // 178/75 남성(어깨 45.5, 가슴 98.5): M이 레귤러 범위(어깨 +2~3, 가슴 둘레 +4~6)
-  const TEE = { unit: 'cm', rows: [['S'], ['M'], ['L'], ['XL']], measures: { S: { shoulder: 45, chest: 98, topLength: 68 }, M: { shoulder: 48, chest: 103.5, topLength: 70 }, L: { shoulder: 51, chest: 110, topLength: 72 }, XL: { shoulder: 53, chest: 116, topLength: 74 } } }
+  // 178/75 남성(어깨 45.5, 가슴 98.5): M이 레귤러 범위(어깨 +3~4, 가슴 단면 +3~4)
+  const TEE = { unit: 'cm', rows: [['S'], ['M'], ['L'], ['XL']], measures: { S: { shoulder: 45, chest: 98, topLength: 68 }, M: { shoulder: 48, chest: 106, topLength: 70 }, L: { shoulder: 51, chest: 112, topLength: 72 }, XL: { shoulder: 53, chest: 118, topLength: 74 } } }
   const prof = (f) => ({ gender: 'male', height: 178, weight: 75, preferredFit: f, shape: { shoulder: 'normal', belly: 'none', lower: 'normal' }, usual: {}, measurements: {} })
   test('추천 근거: 선호 핏 목표 여유분과 실제 여유분을 부위별로 비교하고, 옆 사이즈를 함께 알려준다', () => {
     const r = gen(prof('regular'), { name: 't', category: 'top', sizeChart: TEE, reviews: [], url: 'x' })
@@ -6652,12 +6652,12 @@ test('모바일 앱 소스: 쇼핑몰 화면은 전신 사진(fitcheckPhoto)을 
     assert.equal(why.size, 'M')
     assert.ok(why.lines[0].includes('레귤러 핏') && why.lines[1].startsWith('M은'))
     const chest = why.parts.find((p) => p.part === 'chest')
-    // 화면 값은 단면: 옷 51.8, 여유 = 옷 단면 − 몸 단면, 레귤러 범위 +2~+3cm. 둘레 원본은 calc에 있어요.
-    assert.equal(chest.garment, 51.8)
-    assert.equal(chest.calc.garment, 103.5)
+    // 화면 값은 단면: 옷 51.8, 여유 = 옷 단면 − 몸 단면, 레귤러 범위 +3~+4cm. 둘레 원본은 calc에 있어요.
+    assert.equal(chest.garment, 53)
+    assert.equal(chest.calc.garment, 106)
     assert.equal(chest.ease, Math.round(chest.calc.ease / 2 * 10) / 10)
     assert.equal(chest.status, 'good')
-    assert.ok(why.lines[0].includes('가슴 +2~+3cm'), why.lines[0])
+    assert.ok(why.lines[0].includes('가슴 +3~+4cm'), why.lines[0])
     assert.ok(['good', 'tighter', 'looser'].includes(chest.status))
     assert.deepEqual(why.neighbors.map((n) => [n.size, n.dir]), [['S', 'smaller'], ['L', 'larger']])
     const slim = fitRationale({ perSize: r.perSize, size: 'M', preferredFit: 'slim' }).parts.find((p) => p.part === 'chest')
@@ -6781,16 +6781,14 @@ test('아우터·상의는 허리·엉덩이를 판정하지 않아요', () => {
   assert.deepEqual(v.map((x) => x.part), ['shoulder', 'chest'])
   assert.deepEqual(pvLayer({ chest: 100, waist: 84 }, { chest: 110, waist: 90 }, 'top').map((x) => x.part), ['chest'])
 })
-test('패딩은 껴입기·충전재만큼 크게, 드롭숄더 어깨는 감점하지 않아요 (가짜 표)', () => {
+test('패딩도 선호 핏 목표(레귤러 +3~4cm)는 그대로, 껴입기 보정은 목표를 키우지 않고, 드롭숄더 어깨는 감점하지 않아요 (가짜 표)', () => {
   const profile = { gender: 'male', height: 178, weight: 75 }
   const pad = bvLayer(profile, { name: '미드웨이트 패딩', category: 'outer' }).values
   assert.deepEqual(pad.layer, { chest: 12, shoulder: 2 })
   assert.equal(bvLayer(profile, { name: '반팔 티', category: 'top' }).values.layer, undefined)
   const body = { shoulder: 46, chest: 101.6, arm: 62 }
   const measures = { S: { shoulder: 53, chest: 112, arm: 60 }, M: { shoulder: 54, chest: 116, arm: 61 }, L: { shoulder: 55, chest: 120, arm: 62 }, XL: { shoulder: 56, chest: 124, arm: 63 } }
-  assert.equal(recLayer({ ...body, layer: pad.layer }, { measures }, 'outer', 'regular').bestSize, 'L')
-  // 티셔츠(껴입기 없음)라면 같은 표에서 더 작은 사이즈
-  assert.notEqual(recLayer(body, { measures }, 'top', 'regular').bestSize, 'L')
+  assert.equal(recLayer({ ...body, layer: pad.layer }, { measures }, 'outer', 'regular').bestSize, recLayer(body, { measures }, 'outer', 'regular').bestSize)
 })
 test('옷장 항목은 사이즈표를 함께 담아 웹에서 다시 쓸 수 있어요', () => {
   const sizeChart = { unit: 'cm', headers: ['사이즈', '가슴'], rows: [['M', 55]], measures: { M: { chest: 110 } } }
