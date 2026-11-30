@@ -5604,6 +5604,13 @@ test('서버가 사이즈표를 못 읽은 상품: 직접 붙여넣은 사이즈
   assert.deepEqual(manualChartRows('어깨 가슴', 'M 1'), []) // 개수가 안 맞는 줄은 버려요
 })
 
+test('사이즈표 열 이름: 총길이·상의길이·옷길이도 옷 총장으로 읽어 어깨·가슴·팔길이와 함께 반영한다', () => {
+  for (const h of ['총길이', '총 길이', '상의길이', '옷길이', '총기장', '총장']) {
+    const c = buildSizeChart([[['사이즈', '어깨', '가슴', '팔길이', h], ['M', '57', '58', '62', '71'], ['L', '59', '60', '63', '73']]], 'top')
+    assert.deepEqual(c.measures.M, { shoulder: 57, chest: 116, arm: 62, topLength: 71 }, h)
+  }
+})
+
 test('중고 가격 비교: 새 상품 최저가와 견준 문장', () => {
   assert.match(usedVsNewText(60000, 100000), /약 40% 저렴/)
   assert.match(usedVsNewText(120000, 100000), /비싸요/)
