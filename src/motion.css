@@ -311,3 +311,6 @@ details[open] > summary::after { transform: translateY(1px) rotate(-135deg); }
 .wd-detail-body .fv-cmp .fv-seg { display: none; }
 .wd-detail-body .fv-src { display: none; }
 .wd-detail-body .fv-cmp .fv-verdict { font-size: 13px; }
+
+.pc-saved { cursor: pointer; transition: box-shadow .2s, border-color .2s; }
+.pc-saved:hover, .pc-saved:focus-visible { box-shadow: 0 4px 16px rgba(0,0,0,.08); }
