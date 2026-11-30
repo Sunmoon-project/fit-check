@@ -1,7 +1,7 @@
 // 가격 비교 탭: 같은 옷의 쇼핑몰별 정가·판매가·쿠폰/혜택가를 모아 최대 할인가가 가장 싼 곳을 알려줘요.
 // 가격은 (1) 브랜드·상품명으로 서버(/api/price-search, 네이버 쇼핑 검색)가 찾은 쇼핑몰별 최저가, (2) 확장에서 옷장으로 보낸 상품의 가격(본 시점)이에요.
 // 카드·간편결제 할인, 적립금처럼 조건이 붙은 혜택은 빼고 비교해요.
-import { useMemo, useState } from 'react'
+import { useEffect, useMemo, useState } from 'react'
 import { priceEntryOf, comparePrices, searchLinks, won, usedVsNewText } from '../lib/priceInfo.js'
 import { NO_SERVER, apiUrl } from '../lib/runtime.js'
 
@@ -64,7 +64,7 @@ function SearchRows({ rows }) {
 
 // 가격 검색 폼 + 결과. 가격 비교 탭과 중고 분석 결과가 같이 써요.
 // usedPrice(원)를 주면 새 상품 최저가와 비교한 문장을 덧붙여요(중고 판매가 vs 새 상품).
-export function PriceSearch({ initialBrand = '', initialName = '', usedPrice = null }) {
+export function PriceSearch({ initialBrand = '', initialName = '', usedPrice = null, autoRun = false }) {
   const [brand, setBrand] = useState(initialBrand)
   const [name, setName] = useState(initialName)
   const [rows, setRows] = useState([])
@@ -73,7 +73,7 @@ export function PriceSearch({ initialBrand = '', initialName = '', usedPrice = n
   const [searched, setSearched] = useState('')
 
   async function search(e) {
-    e.preventDefault()
+    e?.preventDefault()
     const q = `${brand} ${name}`.replace(/\s+/g, ' ').trim()
     if (name.trim().length < 2) return setError('상품명을 2자 이상 입력해 주세요.')
     if (NO_SERVER) return setError('지금은 가격을 찾을 수 없어요. 잠시 후 다시 시도해 주세요.')
@@ -97,6 +97,9 @@ export function PriceSearch({ initialBrand = '', initialName = '', usedPrice = n
     setLoading(false)
   }
 
+  // 담아 둔 옷에서 '가격 찾기'로 열면 바로 한 번 찾아요.
+  useEffect(() => { if (autoRun) search() }, []) // eslint-disable-line react-hooks/exhaustive-deps
+
   return (
     <form className="card" onSubmit={search}>
       <input className="pc-input" value={brand} onChange={(e) => setBrand(e.target.value)} placeholder="브랜드 (예: 나이키)" aria-label="브랜드" />
@@ -118,6 +121,19 @@ export function PriceSearch({ initialBrand = '', initialName = '', usedPrice = n
 
 function UsedVsNew({ used, lowest }) {
   return <p className="pc-verdict" role="status">{usedVsNewText(used, lowest)}</p>
+}
+
+// 담아 둔 옷 한 벌: 가격 줄 + '가격 찾기'(이 옷 이름으로 다른 쇼핑몰 검색)
+function SavedGroup({ g }) {
+  const [open, setOpen] = useState(false)
+  const name = String(g[0].name || '').replace(/\[[^\]]*\]|[©®™]/g, ' ').replace(/\s+/g, ' ').trim()
+  return (
+    <div className="card">
+      <p className="small"><b>{g[0].name}</b> · {g.length}곳</p>
+      <PriceRows rows={g} />
+      {open ? <PriceSearch initialName={name} autoRun /> : <button type="button" className="btn" onClick={() => setOpen(true)}>가격 찾기</button>}
+    </div>
+  )
 }
 
 export default function PriceCompare({ wardrobe = [], onBack }) {
@@ -150,11 +166,9 @@ export default function PriceCompare({ wardrobe = [], onBack }) {
       {groups.length > 0 && (
         <>
           <h3 className="pc-sub">쇼핑하며 담아 둔 가격</h3>
+          <p className="muted small">확장 프로그램으로 쇼핑몰을 보다가 담은 옷의 가격이에요. ‘가격 찾기’를 누르면 같은 옷을 다른 쇼핑몰에서 찾아봐요.</p>
           {groups.map((g) => (
-            <div key={g[0].url} className="card">
-              <p className="small"><b>{g[0].name}</b> · {g.length}곳</p>
-              <PriceRows rows={g} />
-            </div>
+            <SavedGroup key={g[0].url} g={g} />
           ))}
           <p className="muted small">담아 둔 시점의 가격이라 지금은 다를 수 있어요.</p>
         </>
