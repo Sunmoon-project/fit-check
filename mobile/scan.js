@@ -23,16 +23,17 @@ const say = (t, err = false) => {
 }
 
 // 큰 사진은 1024px로 줄여요(분석 속도·메모리).
-const shrink = (file) =>
-  loadImage(URL.createObjectURL(file)).then((img) => {
+const shrink = (file) => {
+  const url = URL.createObjectURL(file)
+  return loadImage(url).then((img) => {
     const k = Math.min(1, 1024 / Math.max(img.naturalWidth, img.naturalHeight))
     const c = document.createElement('canvas')
     c.width = Math.round(img.naturalWidth * k)
     c.height = Math.round(img.naturalHeight * k)
     c.getContext('2d').drawImage(img, 0, 0, c.width, c.height)
-    URL.revokeObjectURL(img.src)
     return loadImage(c.toDataURL('image/jpeg', 0.9))
-  })
+  }).finally(() => URL.revokeObjectURL(url))
+}
 
 btn.addEventListener('click', () => {
   const height = Number(form.elements.height.value)
