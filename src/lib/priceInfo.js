@@ -6,6 +6,7 @@
 import { detectBrand, normalizeCode, modelTokens, modelSimilarity, cleanUrl } from './sizeChartDb.js'
 
 const PRICE_LINE_RE = /^[￦₩]?\s?(\d{1,3}(?:,\d{3})+|\d{4,8})\s*원?$/
+const WON_MARK_RE = /원|[￦₩]/ // 단위 표시가 있어야 가격으로 봐요: 후기 수·찜 수 같은 숫자만 있는 줄 제외
 const PCT_RE = /^\d{1,2}\s?%$/
 const BENEFIT_RE = /최대\s?혜택\s?가|최대\s?할인\s?가|쿠폰\s?(?:적용)?\s?가|혜택\s?가|할인\s?적용\s?가/
 // '추가혜택가'(W컨셉)는 아래 카드·결제 할인 목록의 제목이라 쿠폰가 표시로 보지 않아요.
@@ -13,7 +14,7 @@ const isBenefit = (t) => BENEFIT_RE.test(t) && !/추가/.test(t)
 const FIRST_RE = /첫\s?구매/
 const SKIP_RE = /적립|이상\s?결제|포인트|카드|페이|배송|할부/
 const STOP_RE = /^(?:장바구니|구매하기|바로\s?구매|결제\s?혜택|상품\s?정보|사이즈\s?정보|옵션\s?선택)$/
-const MIN_PRICE = 1000
+const MIN_PRICE = 3000 // 옷 가격으로 보기엔 너무 싼 숫자(후기 수·번호 등)는 걸러요
 const MAX_PRICE = 50000000
 const WINDOW = 30
 
@@ -42,6 +43,7 @@ function readWindow(win) {
     if (STOP_RE.test(l)) break
     const m = l.match(PRICE_LINE_RE)
     if (!m) continue
+    if (!WON_MARK_RE.test(l) && !/^\s*원$/.test(String(win[i + 1] || ''))) continue
     const v = num(m[1])
     if (!okPrice(v)) continue
     // 가격 옆 표시('첫 구매가', '최대혜택가')는 짧은 줄만 봐요. '첫 구매 20% 쿠폰 받으러 가기' 같은 배너 문구는 표시가 아니에요.
