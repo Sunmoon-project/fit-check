@@ -85,7 +85,7 @@ export function bodyValuesForProfile(profile, product = null) {
   if (outer) out.outerLength = round1(profile.height * outer.ratio)
   if (product?.category === 'outer') out.layer = LAYER_ALLOWANCE[LAYER_GROUP[outer?.kind]] || LAYER_ALLOWANCE.jacket
   // 다리길이를 직접 쟀으면 바지 총장 기준을 키 대신 다리길이 비율로 잡아요 (평균 다리길이 = 키 × LEG_RATIO).
-  if (measured.has('leg')) out.inseam = round1(values.leg * (LENGTH_RATIO.inseam / LEG_RATIO))
+  if (measured.has('leg') || photo.has('leg')) out.inseam = round1(values.leg * (LENGTH_RATIO.inseam / LEG_RATIO))
   return { values: out, measured, photo }
 }
 

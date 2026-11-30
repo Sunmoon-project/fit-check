@@ -25,7 +25,7 @@ function base(gender, h, w) {
 }
 
 const round = (v, step = 0.5) => Math.round(v / step) * step
-export const PHOTO_PARTS = ['shoulder', 'chest', 'waist', 'hip']
+export const PHOTO_PARTS = ['shoulder', 'chest', 'waist', 'hip', 'arm', 'leg']
 
 // 반환: { values: {부위: 값}, measured: Set(직접 입력한 부위), photo: Set(사진으로 추정한 부위) }
 export function estimateBody(profile) {

@@ -102,7 +102,7 @@ export default function Onboarding({ initial, onComplete, onCancel }) {
     if (!r.ok) return r.reason
     setProfile((p) => {
       const m = { ...p.measurements }
-      for (const k of ['shoulder', 'chest', 'waist', 'hip']) if (Number.isFinite(r.values[k])) m[k] = String(toSection(k, r.values[k]))
+      for (const k of ['shoulder', 'chest', 'waist', 'hip', 'arm', 'leg']) if (Number.isFinite(r.values[k])) m[k] = String(toSection(k, r.values[k]))
       return { ...p, measurements: m }
     })
     setCamMsg(`카메라로 잰 값을 채웠어요(가슴·허리·엉덩이는 단면). 옷 두께·자세에 따라 ±2~3cm 오차가 날 수 있어요.${r.warnings.length ? ` ${r.warnings.join(' ')}` : ''}`)

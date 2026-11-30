@@ -7,7 +7,7 @@ import { detectPose, loadImage } from '../lib/poseRuntime.js'
 import { PART_LABEL, toSection } from '../data/measurements.js'
 import LiveCam from './LiveCam.jsx'
 
-const PARTS = ['shoulder', 'chest', 'waist', 'hip']
+const PARTS = ['shoulder', 'chest', 'waist', 'hip', 'arm', 'leg']
 const BONES = [[11, 12], [11, 13], [13, 15], [12, 14], [14, 16], [11, 23], [12, 24], [23, 24], [23, 25], [25, 27], [24, 26], [26, 28]]
 export default function BodyScan({ profile, photo, onPhoto, onProfile, onAnchors }) {
   const [state, setState] = useState({ status: 'idle', msg: '' }) // idle | loading | done | error
@@ -63,7 +63,7 @@ export default function BodyScan({ profile, photo, onPhoto, onProfile, onAnchors
         <h3>사진·캠으로 체형 추정</h3>
         {profile?.photoBody && <span className="tag-rough">반영됨</span>}
       </div>
-      <p className="muted small">정면 전신 사진에서 어깨너비와 가슴·허리·엉덩이 단면(둘레의 절반)을 대략 재요. 사진은 이 브라우저 안에서만 분석하고 어디로도 보내지 않아요.</p>
+      <p className="muted small">정면 사진에서 어깨너비·가슴·허리·엉덩이 단면(둘레의 절반)과 팔길이·다리길이를 대략 재요. 전신이 아니어도 돼요: 상체만 나오면 상체 치수만, 하체만 나오면 하체 치수만 재요. 사진은 이 브라우저 안에서만 분석하고 어디로도 보내지 않아요.</p>
       <div className="bs-actions">
         <button type="button" className="btn" disabled={!photo || state.status === 'loading'} onClick={() => run(photo)}>
           {photo ? '올린 사진으로 추정' : '아래에서 전신 사진을 먼저 올려 주세요'}

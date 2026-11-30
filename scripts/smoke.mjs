@@ -6324,6 +6324,34 @@ test('사진 체형 추정(가짜 관절·윤곽): 키로 축척을 잡아 어�
   assert.ok(bottom.topPct > top.topPct)
 })
 
+test('사진 체형 추정: 상체만 나오면 상체 치수만, 하체만 나오면 하체 치수만 재고 팔길이·다리길이도 잰다 (가짜 관절)', () => {
+  const formula = { shoulder: 45.5, chest: 97.5, waist: 80, hip: 94, arm: 60, leg: 79 }
+  const hide = (pose, idx) => { for (const i of idx) pose.landmarks[i] = { ...pose.landmarks[i], visibility: 0 }; return pose }
+  const full = measureFromPose({ ...fakePose(), heightCm: 175, formula })
+  assert.equal(full.scope, 'full')
+  const cmPerPx = 175 / (800 / 0.935)
+  const armPx = Math.hypot(115 - -100, 400 - 250) + 160 // 어깨(115,250)→팔꿈치(-100,400)→손목(-100,560)
+  assert.ok(Math.abs(full.raw.arm - armPx * cmPerPx) <= 1, `팔길이 ${full.raw.arm}`)
+  assert.ok(Math.abs(full.raw.leg - 330 * cmPerPx * 0.924) <= 1, `다리길이 ${full.raw.leg}`)
+  for (const k of ['arm', 'leg']) assert.ok(full.values[k] >= formula[k] * 0.88 - 0.5 && full.values[k] <= formula[k] * 1.12 + 0.5, `${k} ±12%`)
+  // 상체만: 발목·발뒤꿈치가 안 보여도 성공, 하체 치수는 없다
+  const up = measureFromPose({ ...hide(fakePose(), [27, 28, 29, 30]), heightCm: 175, formula })
+  assert.equal(up.ok, true)
+  assert.equal(up.scope, 'upper')
+  assert.ok(['shoulder', 'chest', 'waist', 'arm'].every((k) => Number.isFinite(up.raw[k])), JSON.stringify(up.raw))
+  assert.ok(!('leg' in up.raw))
+  assert.ok(up.warnings.some((w) => w.includes('상체만')))
+  // 하체만: 눈·어깨·팔이 안 보여도 성공, 상체 치수는 없다
+  const low = measureFromPose({ ...hide(fakePose(), [2, 5, 11, 12, 13, 14, 15, 16]), heightCm: 175, formula })
+  assert.equal(low.ok, true)
+  assert.equal(low.scope, 'lower')
+  assert.ok(Number.isFinite(low.raw.leg) && Number.isFinite(low.raw.hip), JSON.stringify(low.raw))
+  assert.ok(!('shoulder' in low.raw) && !('chest' in low.raw) && !('arm' in low.raw))
+  assert.ok(low.warnings.some((w) => w.includes('하체만')))
+  // 상체도 하체도 안 보이면 실패
+  assert.equal(measureFromPose({ ...hide(fakePose(), [11, 12, 27, 28]), heightCm: 175, formula }).ok, false)
+})
+
 test('사진 추정값 반영: 직접 잰 값 > 사진 추정 > 키·몸무게 공식 순서로 쓰고 비교 표에 (사진 추정)으로 표시한다 (가짜 데이터)', () => {
   const base = { gender: 'male', height: 175, weight: 70, preferredFit: 'regular', usual: { top: '', bottom: '' }, measurements: {} }
   const plain = estimateBody(base)
