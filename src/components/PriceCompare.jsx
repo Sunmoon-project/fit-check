@@ -83,7 +83,9 @@ export function PriceSearch({ initialBrand = '', initialName = '', usedPrice = n
     try {
       const res = await fetch(apiUrl('/api/price-search'), { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ q }) })
       const data = await res.json().catch(() => null)
-      if (!res.ok) setError(data?.message || '가격을 찾지 못했어요.')
+      // 서버에 가격 검색 키가 없으면 오류로 겁주지 않고 쇼핑몰별 검색 결과 바로가기를 크게 보여줘요.
+      if (!res.ok && data?.error === 'DISABLED') setError('')
+      else if (!res.ok) setError(data?.message || '가격을 찾지 못했어요.')
       else {
         setRows(data.rows || [])
         if (!data.rows?.length) setError('파는 곳을 찾지 못했어요. 상품명을 조금 줄여서 다시 검색해 보세요.')
@@ -106,7 +108,7 @@ export function PriceSearch({ initialBrand = '', initialName = '', usedPrice = n
       {rows.length > 0 && <p className="muted small">네이버 쇼핑에 올라온 판매가예요. 쿠폰·카드 할인은 빠져 있고, 색상·옵션이 다른 상품이 섞일 수 있어요.</p>}
       {searched && (
         <div className="pc-links">
-          <span className="muted small">쇼핑몰에서 직접 찾아보기</span>
+          <span className="muted small">{rows.length ? '쇼핑몰에서 직접 찾아보기' : `‘${searched}’ 검색 결과를 쇼핑몰별로 바로 열어요`}</span>
           {searchLinks(name, '', brand).map((l) => <a key={l.url} href={l.url} target="_blank" rel="noopener noreferrer" className="chip small">{l.label}</a>)}
         </div>
       )}
