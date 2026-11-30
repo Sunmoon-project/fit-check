@@ -6848,6 +6848,22 @@ test('베스트 옷 기반 추천: 잘 맞는 옷으로 표시한 옷과 가장 
   assert.equal(withPhoto.rows.find((r) => r.part === 'shoulder').body, 42.5)
   assert.equal(withPhoto.source.shoulder, 'photo')
 })
+test('웹 → 확장 체형 전달: 직접 잰 치수·체형·평소 사이즈·사진 추정값이 빠지지 않아 두 곳의 내 치수가 같다', async () => {
+  const { buildProfile: bp } = await import('../src/lib/extProfile.js')
+  const { estimateBody: est } = await import('../src/lib/bodyEstimate.js')
+  const web = { gender: 'male', height: 175, weight: 70, preferredFit: 'relaxed', shape: { shoulder: 'wide', belly: 'some', lower: 'thick' }, usual: { top: 'L', bottom: '32' }, measurements: { chest: 104, arm: 61, leg: 80 }, photoBody: { shoulder: 47, waist: 82, at: 5 } }
+  const { profile: ext } = bp(web)
+  assert.deepEqual(ext.shape, web.shape)
+  assert.equal(ext.usual.top, 'L')
+  assert.equal(ext.usual.bottom, 32)
+  assert.deepEqual(ext.photoBody, { shoulder: 47, waist: 82, at: 5 })
+  assert.deepEqual(est(ext).values, est({ ...web, usual: { top: 'L', bottom: 32 } }).values, '웹과 확장의 내 치수가 같다')
+  // 잘못된 값은 버린다
+  const { profile: bad } = bp({ ...web, shape: { shoulder: 'huge' }, usual: { bottom: 'x' }, photoBody: { shoulder: -3 } })
+  assert.equal(bad.shape, undefined)
+  assert.equal(bad.usual.bottom, '')
+  assert.equal(bad.photoBody, undefined)
+})
 test('옷장 항목은 사이즈표를 함께 담아 웹에서 다시 쓸 수 있어요', () => {
   const sizeChart = { unit: 'cm', headers: ['사이즈', '가슴'], rows: [['M', 55]], measures: { M: { chest: 110 } } }
   const item = sanitizeItem({ product: { name: '티', category: 'top', url: 'https://example.com/p/1' }, size: 'M', measures: { chest: 110 }, verdicts: [], reviews: [], sizeChart })

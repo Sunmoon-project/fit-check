@@ -35,8 +35,11 @@ function fillForm(p) {
   for (const k of MEASURE_KEYS) form.elements[`m-${k}`].value = toSection(k, p.measurements?.[k]) ?? ''
 }
 
+// 팝업 칸에 없는 항목(웹에서 온 체형·평소 사이즈·사진 추정값)은 저장된 값을 그대로 이어요.
+let stored = null
+
 function save() {
-  const { profile, error } = buildProfile(readForm())
+  const { profile, error } = buildProfile({ ...readForm(), shape: stored?.shape, usual: stored?.usual, photoBody: stored?.photoBody })
   if (error) {
     say(error, true)
     return Promise.resolve(false)
@@ -113,4 +116,7 @@ form.addEventListener('focusin', (e) => {
   if (k && GUIDE.some((g) => g.key === k)) showGuide(k)
 })
 
-chrome.storage.local.get(EXT_PROFILE_KEY, (v) => fillForm(v?.[EXT_PROFILE_KEY]))
+chrome.storage.local.get(EXT_PROFILE_KEY, (v) => {
+  stored = v?.[EXT_PROFILE_KEY] || null
+  fillForm(stored)
+})
