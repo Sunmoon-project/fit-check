@@ -50,6 +50,15 @@ export default function App() {
   const active = step === 'onboarding' ? 'home' : view
   const mainView = active === 'home'
 
+  // 뒤로 가기: 지금 화면 바로 앞 단계로. 첫 소개 화면에서는 없어요.
+  const back = !profile && intro ? null
+    : active !== 'home' ? () => go('home')
+    : step === 'result' ? () => setProduct(null)
+    : step === 'product' ? () => setEditing(true)
+    : editing && profile ? () => setEditing(false)
+    : !intro ? () => setIntro(true)
+    : null
+
   function go(v) {
     setView(v)
     window.scrollTo(0, 0)
@@ -239,6 +248,12 @@ export default function App() {
       )}
 
       <main className="app-main">
+        {back && (
+          <button type="button" className="back-btn" onClick={() => { back(); window.scrollTo(0, 0) }} aria-label="뒤로 가기">
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.4" strokeLinecap="round" strokeLinejoin="round" aria-hidden><path d="M15 5l-7 7 7 7" /></svg>
+            뒤로
+          </button>
+        )}
         {active === 'wardrobe' && <Wardrobe items={wardrobe} onDelete={handleDeleteWardrobe} onBack={() => go('home')} onImport={handleImportWardrobe} onClearReviews={handleClearReviews} />}
         {active === 'charts' && <SizeChartLibrary db={chartDb} initialEntries={chartEntries} onBack={() => go('home')} onChanged={() => setChartEntries([])} />}
         {active === 'tryon' && <TryOnStudio wardrobe={wardrobe} profile={profile} current={tryOnCurrent} onSaveImage={handleWardrobeImage} onBack={() => go('home')} onProfile={(p) => { saveProfile(p); sendProfileToExtension(p); setProfile(p) }} />}

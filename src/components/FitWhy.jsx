@@ -85,13 +85,44 @@ function Silhouette({ parts, body, height, category, label }) {
   const notes = parts.filter((p) => !p.isLength || p.status !== 'good').map((p) => `${p.label} ${sign(p.ease)}cm`)
   const aria = `${label} 실루엣: ${notes.join(', ')}`
   return (
-    <svg className="fit-sil" viewBox="-150 -24 300 330" role="img" aria-label={aria}>
+    <svg className="fit-sil" viewBox="-150 -48 300 290" role="img" aria-label={aria}>
       {bottom ? <Pants by={by} body={body} height={height} k={k} /> : <Top by={by} body={body} height={height} k={k} category={category} />}
     </svg>
   )
 }
 
 const num = (...v) => v.find((x) => typeof x === 'number' && Number.isFinite(x))
+
+// 꼭짓점 목록을 모서리를 둥글린 부드러운 윤곽(path d)으로 바꿔요.
+function rounded(pts, r) {
+  const n = pts.length
+  const at = (i) => pts[(i + n) % n]
+  const toward = (a, b, d) => {
+    const L = Math.hypot(b[0] - a[0], b[1] - a[1]) || 1
+    const t = Math.min(d, L / 2) / L
+    return [a[0] + (b[0] - a[0]) * t, a[1] + (b[1] - a[1]) * t]
+  }
+  let d = ''
+  for (let i = 0; i < n; i++) {
+    const p = at(i)
+    const a = toward(p, at(i - 1), r)
+    const b = toward(p, at(i + 1), r)
+    d += `${i ? 'L' : 'M'} ${a[0].toFixed(1)} ${a[1].toFixed(1)} Q ${p[0].toFixed(1)} ${p[1].toFixed(1)} ${b[0].toFixed(1)} ${b[1].toFixed(1)} `
+  }
+  return `${d}Z`
+}
+const mirror = (half) => [...half, ...half.slice().reverse().map(([x, y]) => [-x, y])]
+const tint = (status) => (status === 'tighter' ? 's-tighter' : status === 'looser' ? 's-looser' : 's-good')
+
+function Defs() {
+  return (
+    <defs>
+      <linearGradient id="silBody" x1="0" x2="1">
+        <stop offset="0" stopColor="#ece8dc" /><stop offset=".5" stopColor="#f6f3ea" /><stop offset="1" stopColor="#e6e1d3" />
+      </linearGradient>
+    </defs>
+  )
+}
 
 function Top({ by, body, height, k, category }) {
   const lengthPart = by.topLength || by.outerLength || by.dressLength
@@ -105,42 +136,45 @@ function Top({ by, body, height, k, category }) {
   const long = typeof by.arm?.garment === 'number'
   const sleeve = long ? by.arm.garment : 20
   const s = (cm) => cm * k
-  // 몸: 어깨선 y=10, 가슴 y=10+22, 허리 y=10+bLen*0.75
+  // 몸: 어깨선 y=0, 가슴 y=22cm, 허리, 엉덩이까지 부드럽게. 팔은 굵은 둥근 선으로 어깨 끝에서 내려와요.
   const bx = s(bShoulder / 2), cx = s(bChest / 4), wx = s(bWaist / 4)
-  const bodyPath = `M ${-s(7)} 0 L ${-bx} ${s(3)} L ${-cx} ${s(22)} L ${-wx} ${s(bLen * 0.78)} L ${-cx * 0.98} ${s(bLen + 6)} L ${cx * 0.98} ${s(bLen + 6)} L ${wx} ${s(bLen * 0.78)} L ${cx} ${s(22)} L ${bx} ${s(3)} L ${s(7)} 0`
-  // 옷
-  const gx = s(gShoulder / 2), gcx = s(gChest / 4), drop = s(1.5)
-  const sleeveEnd = (dir) => {
-    // 소매: 어깨 끝에서 몸 옆으로 내려오게 (긴소매는 거의 수직, 반팔은 조금 벌어져요). 각도는 수직에서 잰 라디안.
-    const ang = long ? 0.28 : 0.75
-    return [dir * (gx + Math.sin(ang) * s(sleeve)), drop + Math.cos(ang) * s(sleeve)]
-  }
-  const [lx, ly] = sleeveEnd(-1)
-  const [rx, ry] = sleeveEnd(1)
-  const cuff = s(long ? 6 : 8)
-  const garment = [
-    `M ${-s(8)} ${-s(0.5)}`,
-    `L ${-gx} ${drop}`,
-    `L ${lx} ${ly}`,
-    `L ${lx + cuff} ${ly + cuff * 0.25}`,
-    `L ${-gcx} ${Math.min(s(22), ly)}`,
-    `L ${-gcx} ${s(gLen)}`,
-    `L ${gcx} ${s(gLen)}`,
-    `L ${gcx} ${Math.min(s(22), ry)}`,
-    `L ${rx - cuff} ${ry + cuff * 0.25}`,
-    `L ${rx} ${ry}`,
-    `L ${gx} ${drop}`,
-    `L ${s(8)} ${-s(0.5)}`,
-    `Q 0 ${s(category === 'outer' ? 10 : 5)} ${-s(8)} ${-s(0.5)} Z`,
-  ].join(' ')
+  const hx = Math.max(cx * 0.98, wx + s(3))
+  const torso = rounded(mirror([[s(6), -s(2)], [bx, s(2)], [cx, s(22)], [wx, s(bLen * 0.72)], [hx, s(bLen + 8)]]), s(4))
+  const armLen = s(num(body.arm, 60))
+  const arm = (dir) => `M ${dir * (bx - s(1.5))} ${s(4)} L ${dir * (bx + s(5))} ${s(4) + armLen * 0.92}`
+  // 옷: 소매는 어깨 끝에서 바깥으로 내려가고(긴소매는 거의 수직), 끝단 폭만큼 열려요.
+  const gx = s(gShoulder / 2), gcx = s(gChest / 4), drop = s(2.2)
+  const ang = long ? 0.2 : 0.62
+  const sx = Math.sin(ang), sy = Math.cos(ang)
+  const open = s(long ? 9 : 13)
+  const out = (dir) => [dir * (gx + sx * s(sleeve)), drop + sy * s(sleeve)]
+  const inn = (dir) => [out(dir)[0] - dir * open * sy, out(dir)[1] + open * sx * 0.9]
+  const pit = s(22)
+  const neck = category === 'outer' ? 9 : 7.5
+  const half = (dir) => [[dir * s(neck), -s(1.2)], [dir * gx, drop], out(dir), inn(dir), [dir * gcx, pit], [dir * gcx * 1.01, s(gLen)]]
+  const R = half(1), Lh = half(-1).reverse()
+  const hemDip = s(1.3)
+  const garment = rounded([...R, [0, s(gLen) + hemDip], ...Lh], s(5))
+  const collar = `M ${-s(neck)} ${-s(1.2)} Q 0 ${s(category === 'outer' ? 8 : 6.5)} ${s(neck)} ${-s(1.2)}`
+  const ease = num(by.chest?.ease, 0)
+  const folds = Math.max(0, Math.min(1, (ease - 4) / 8)) // 넉넉할수록 옆구리 주름이 보여요
+  const status = by.chest?.status
   return (
     <g>
-      <path className="sil-garment" d={garment} />
-      <path className="sil-body" d={bodyPath} />
-      <ellipse className="sil-body" cx="0" cy={-s(5)} rx={s(5)} ry={s(5.5)} />
-      <Dim y={drop - 6} x1={-gx} x2={gx} text={by.shoulder ? `어깨 ${sign(by.shoulder.ease)}` : ''} />
-      <Dim y={s(22)} x1={-gcx} x2={gcx} text={by.chest ? `가슴 ${sign(by.chest.ease)}` : ''} />
-      {lengthPart && <text className="sil-note" x={gcx + 6} y={s(gLen) - 2}>{`기장 ${sign(lengthPart.ease)}`}</text>}
+      <Defs />
+      <path className="sil-arm" d={arm(-1)} />
+      <path className="sil-arm" d={arm(1)} />
+      <path className="sil-torso" d={torso} />
+      <ellipse className="sil-head" cx="0" cy={-s(8.5)} rx={s(5.2)} ry={s(6.2)} />
+      <rect className="sil-head" x={-s(2.4)} y={-s(5)} width={s(4.8)} height={s(4)} rx={s(1.5)} />
+      <path className={`sil-garment ${tint(status)}`} d={garment} />
+      <path className="sil-collar" d={collar} />
+      {folds > 0.05 && [-1, 1].map((d) => (
+        <path key={d} className="sil-fold" style={{ opacity: 0.25 + folds * 0.5 }} d={`M ${d * gcx * 0.78} ${s(26)} q ${-d * s(3)} ${s(8)} ${-d * s(1)} ${s(16)} M ${d * gcx * 0.55} ${s(30)} q ${-d * s(2)} ${s(7)} 0 ${s(14)}`} />
+      ))}
+      <Dim y={drop - 7} x1={-gx} x2={gx} text={by.shoulder ? `어깨 ${sign(by.shoulder.ease)}` : ''} />
+      <Dim y={pit} x1={-gcx} x2={gcx} text={by.chest ? `가슴 ${sign(by.chest.ease)}` : ''} />
+      {lengthPart && <text className="sil-note" x={gcx + 8} y={s(gLen) - 2}>{`기장 ${sign(lengthPart.ease)}`}</text>}
     </g>
   )
 }
@@ -155,31 +189,34 @@ function Pants({ by, body, height, k }) {
   const gHip = num(by.hip?.garment, bHip + 8)
   const gThigh = num(by.thigh?.garment, bThigh + 6)
   const gLen = num(by.inseam?.garment, bLen)
-  // 그림 높이를 맞추려고 기장은 0.8배로 줄여 그려요
-  const L = (cm) => s(cm) * 0.8
+  const L = (cm) => s(cm) * 0.8 // 그림 높이를 맞추려고 기장은 0.8배로 줄여 그려요
   const crotch = s(26)
-  // 앞모습 윤곽: 허리 → 엉덩이 → 바깥 밑단 → 안쪽 밑단 → 가랑이 → (반대쪽 대칭). 다리 폭은 허벅지 단면(둘레÷2).
-  const outline = (waist, hip, thigh, len, hemRatio) => {
+  // 앞모습 윤곽: 허리 → 엉덩이 → 허벅지 → 무릎 → 밑단 → 가랑이. 다리 폭은 허벅지 단면, 밑단은 허벅지의 일부예요.
+  const outline = (waist, hip, thigh, len, hemRatio, kneeRatio) => {
     const W = s(waist / 4), H = s(hip / 4)
     const leg = Math.min(s(thigh / 2) * 0.9, H - 2)
-    const inner = Math.max(H - leg, 2) // 가랑이 높이에서 다리 안쪽 선
-    const outHem = H - leg * (1 - hemRatio) * 0.35
+    const outHem = H - leg * (1 - hemRatio) * 0.5
     const inHem = outHem - leg * hemRatio
-    const half = [[W, 0], [H, s(18)], [H, crotch], [outHem, L(len)], [inHem, L(len)], [inner, crotch + 4]]
-    const pts = [...half, [0, crotch - 2], ...half.slice().reverse().map(([x, y]) => [-x, y])]
-    return 'M ' + pts.map(([x, y]) => `${x.toFixed(1)} ${y.toFixed(1)}`).join(' L ') + ' Z'
+    const outKnee = H - leg * (1 - kneeRatio) * 0.3
+    const inKnee = outKnee - leg * kneeRatio
+    const inner = Math.max(H - leg, 2)
+    const half = [[W, 0], [H, s(14)], [H, crotch], [outKnee, L(len) * 0.55], [outHem, L(len)], [inHem, L(len)], [inKnee, L(len) * 0.55], [inner, crotch + 3]]
+    return rounded([...half, [0, crotch - 3], ...half.slice().reverse().map(([x, y]) => [-x, y])], s(4))
   }
-  const garment = outline(gWaist, gHip, gThigh, gLen, 0.72)
-  const bodyPath = outline(bWaist, bHip, bThigh, bLen, 0.5)
+  const garment = outline(gWaist, gHip, gThigh, gLen, 0.72, 0.85)
+  const bodyPath = outline(bWaist, bHip, bThigh, bLen, 0.5, 0.62)
   const gW = s(gWaist / 4)
+  const hipH = s(gHip / 4)
   return (
     <g>
-      <path className="sil-garment" d={garment} />
-      <path className="sil-body" d={bodyPath} />
+      <Defs />
+      <path className="sil-torso" d={bodyPath} />
+      <path className={`sil-garment ${tint(by.hip?.status || by.waist?.status)}`} d={garment} />
+      <path className="sil-collar" d={`M ${-gW} ${s(2.5)} L ${gW} ${s(2.5)} M 0 ${s(2.5)} L 0 ${crotch - 3}`} />
       <Dim y={-6} x1={-gW} x2={gW} text={by.waist ? `허리 ${sign(by.waist.ease)}` : ''} />
-      <Dim y={s(18)} x1={-s(gHip / 4)} x2={s(gHip / 4)} text={by.hip ? `엉덩이 ${sign(by.hip.ease)}` : ''} />
-      {by.thigh && <text className="sil-note" x={s(gHip / 4) + 6} y={s(34)}>{`허벅지 ${sign(by.thigh.ease)}`}</text>}
-      {by.inseam && <text className="sil-note" x={s(gHip / 4) + 6} y={L(gLen) - 2}>{`기장 ${sign(by.inseam.ease)}`}</text>}
+      <Dim y={s(14)} x1={-hipH} x2={hipH} text={by.hip ? `엉덩이 ${sign(by.hip.ease)}` : ''} />
+      {by.thigh && <text className="sil-note" x={hipH + 8} y={s(34)}>{`허벅지 ${sign(by.thigh.ease)}`}</text>}
+      {by.inseam && <text className="sil-note" x={hipH + 8} y={L(gLen) - 2}>{`기장 ${sign(by.inseam.ease)}`}</text>}
     </g>
   )
 }
@@ -189,7 +226,9 @@ function Dim({ y, x1, x2, text }) {
   return (
     <g className="sil-dim">
       <line x1={x1} x2={x2} y1={y} y2={y} />
-      <text x={x2 + 6} y={y + 4}>{text}</text>
+      <line x1={x1} x2={x1} y1={y - 4} y2={y + 4} />
+      <line x1={x2} x2={x2} y1={y - 4} y2={y + 4} />
+      <text x={x2 + 8} y={y + 4}>{text}</text>
     </g>
   )
 }
