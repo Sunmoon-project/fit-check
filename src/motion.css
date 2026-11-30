@@ -277,7 +277,8 @@ details[open] > summary::after { transform: translateY(1px) rotate(-135deg); }
 .sil-collar { fill: none; stroke: color-mix(in srgb, var(--ink) 55%, transparent); stroke-width: 1.3; stroke-linecap: round; }
 .sil-fold { fill: none; stroke: color-mix(in srgb, var(--ink) 35%, transparent); stroke-width: 1.1; stroke-linecap: round; }
 .sil-dim line { stroke: var(--ink-2); stroke-width: 1; }
-.sil-dim text, .sil-note { font-size: 10px; font-weight: 700; fill: var(--ink-2); font-family: inherit; }
+.sil-dim text, .sil-note { font-size: 10px; font-weight: 700; fill: var(--ink-2); font-family: inherit; paint-order: stroke; stroke: #fff; stroke-width: 3px; stroke-linejoin: round; }
+.sil-garment.body { fill-opacity: .95; }
 @media (prefers-reduced-motion: reduce) { .sil-garment { transition: none; } }
 @media (max-width: 420px) {
   .fit-why-table { font-size: 13px; }
