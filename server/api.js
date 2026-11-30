@@ -10,7 +10,7 @@ import { safeFetchHtml, FetchError } from './safeFetch.js'
 import { parseProductHtml } from './productParser.js'
 import { createImageSearchService, ImageSearchError } from './imageSearch.js'
 import { createPriceSearch, PriceSearchError } from './priceSearch.js'
-import { runHfTryOn, isValidSpaceId, isTryOnSupported, DEFAULT_SPACE } from './hfTryOn.js'
+import { runHfTryOn, isValidSpaceId, isTryOnSupported, selfHostOrigin, DEFAULT_SPACE } from './hfTryOn.js'
 
 const MAX_BODY = 15 * 1024 * 1024 // 사진 두 장(data URI) 기준
 // ZeroGPU 대기열이 길 수 있어요. 중간에 끊어도 Space의 작업은 취소되지 않고 쿼터를 쓰므로 넉넉히 기다려요.
@@ -94,7 +94,11 @@ async function handleProduct(req, res) {
 }
 
 async function handleTryOn(req, res, hf) {
-  const { personImage, garmentImage, category, garmentName, model } = await readJson(req)
+  const body = await readJson(req)
+  const { personImage, garmentImage, category, garmentName } = body
+  // 'auto'는 우리 서버(TRYON_URL)가 있으면 Leffa(상의·아우터·하의·원피스), 없으면 무료 IDM-VTON(상의·아우터)이에요.
+  const model = body.model === 'auto' ? (hf.selfUrl ? 'leffa' : 'idm') : body.model
+  const maskImage = isImageInput(body.maskImage) ? body.maskImage : undefined // IDM 전용: 긴 아우터용 마스크
   if (!isImageInput(personImage) || !isImageInput(garmentImage)) {
     return send(res, 400, { error: 'INVALID_IMAGE', message: '사진 형식을 확인해주세요 (PNG, JPG, WEBP).' })
   }
@@ -115,6 +119,8 @@ async function handleTryOn(req, res, hf) {
       token: hf.token,
       signal: ctrl.signal,
       model,
+      baseUrl: hf.selfUrl,
+      maskImage,
     })
     return send(res, 200, result)
   } catch (e) {
@@ -159,7 +165,8 @@ export function createApiMiddleware(env = {}, opts = {}) {
     console.warn(`[api] HF_SPACE 형식이 올바르지 않아 기본값(${DEFAULT_SPACE})을 써요.`)
     space = DEFAULT_SPACE
   }
-  const hf = { space, token: env.HF_TOKEN || '' }
+  const hf = { space, token: env.HF_TOKEN || '', selfUrl: selfHostOrigin(env.TRYON_URL) || '' }
+  if (env.TRYON_URL && !hf.selfUrl) console.warn('[api] TRYON_URL 형식이 올바르지 않아 쓰지 않아요 (예: http://gpu-host:7860).')
   const imageSearch = opts.imageSearch || createImageSearchService(env)
   const priceSearch = opts.priceSearch || createPriceSearch(env)
   const allowedOrigins = parseAllowedOrigins(env.ALLOWED_ORIGINS)
@@ -180,7 +187,7 @@ export function createApiMiddleware(env = {}, opts = {}) {
       }
     }
     try {
-      if (path === '/api/status' && req.method === 'GET') return send(res, 200, { tryon: true, provider: 'huggingface', space, token: Boolean(hf.token), ...imageSearch.status(), ...priceSearch.status() })
+      if (path === '/api/status' && req.method === 'GET') return send(res, 200, { tryon: true, provider: hf.selfUrl ? 'self-hosted' : 'huggingface', space, token: Boolean(hf.token), selfHosted: Boolean(hf.selfUrl), ...imageSearch.status(), ...priceSearch.status() })
       if (req.method === 'POST') {
         const bad = checkPostRequest(req.headers, allowedOrigins)
         if (bad) return send(res, bad.status, { error: bad.error, message: bad.message })

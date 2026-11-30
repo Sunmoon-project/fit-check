@@ -7,6 +7,8 @@ import { shoeWardrobeFields, SHOE_UNSUPPORTED_NOTE } from '../lib/shoeFit.js'
 
 // 공개 IDM-VTON 모델은 상반신만 인식해서 상의·아우터만 입혀요 (server/hfTryOn.js의 TRYON_CATEGORIES와 같아요).
 const TRYON_CATEGORIES = ['top', 'outer']
+// 우리 서버에 Leffa를 올렸으면(status.selfHosted) 하의·원피스도 입혀요.
+const SELF_CATEGORIES = ['top', 'outer', 'bottom', 'dress']
 
 // AI 결과와 원래 사진을 손잡이로 나눠 비교해요 (왼쪽 = 원래 사진).
 function BeforeAfter({ before, after }) {
@@ -33,12 +35,13 @@ export default function TryOnPanel({ product, profile, verdicts, selectedSize, c
   const [uploaded, setUploaded] = useState(null)
   const [error, setError] = useState('')
   const [aiAvailable, setAiAvailable] = useState(null) // null=확인 중
+  const [selfHosted, setSelfHosted] = useState(false)
+  const supported = (selfHosted ? SELF_CATEGORIES : TRYON_CATEGORIES).includes(product.category)
   const [ai, setAi] = useState({ loading: false, image: null, error: '' })
   const [elapsed, setElapsed] = useState(0)
   const personInput = useRef(null)
   const garmentInput = useRef(null)
   const garmentImage = source === 'upload' ? uploaded : canProductImage ? product.image : null
-  const supported = TRYON_CATEGORIES.includes(product.category)
 
   // 서버에서 가상 피팅을 쓸 수 있는지만 확인해요 (사진은 보내지 않아요)
   useEffect(() => {
@@ -49,7 +52,7 @@ export default function TryOnPanel({ product, profile, verdicts, selectedSize, c
     }
     fetch(apiUrl('/api/status'))
       .then((r) => r.json())
-      .then((d) => alive && setAiAvailable(Boolean(d.tryon)))
+      .then((d) => { if (!alive) return; setAiAvailable(Boolean(d.tryon)); setSelfHosted(Boolean(d.selfHosted)) })
       .catch(() => alive && setAiAvailable(false))
     return () => { alive = false }
   }, [])
@@ -112,7 +115,7 @@ export default function TryOnPanel({ product, profile, verdicts, selectedSize, c
       const r = await fetch(apiUrl('/api/tryon'), {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ personImage: photo, garmentImage, category: product.category, garmentName: product.name, model: 'idm' }),
+        body: JSON.stringify({ personImage: photo, garmentImage, category: product.category, garmentName: product.name, model: 'auto' }),
       })
       const data = await r.json().catch(() => ({}))
       if (!r.ok) return setAi({ loading: false, image: null, error: data.message || '가상 피팅에 실패했어요. 잠시 후 다시 시도해 주세요.' })
@@ -204,7 +207,7 @@ export default function TryOnPanel({ product, profile, verdicts, selectedSize, c
       </div>
 
       {!supported ? (
-        <p className="muted small">가상 피팅은 상의·아우터만 할 수 있어요.</p>
+        <p className="muted small">가상 피팅은 {selfHosted ? '상의·아우터·하의·원피스만' : '상의·아우터만'} 할 수 있어요. 하의는 우리 서버에 Leffa 모델을 연결(TRYON_URL)하면 돼요.</p>
       ) : (
         <>
           <button type="button" className="btn primary block tryon-run" disabled={!ready || ai.loading} onClick={runTryOn}>
@@ -213,7 +216,7 @@ export default function TryOnPanel({ product, profile, verdicts, selectedSize, c
           {ai.error && <p className="error">{ai.error}</p>}
           {aiAvailable === false && <p className="muted small">지금은 가상 피팅을 쓸 수 없어요. 잠시 후 다시 시도해 주세요.</p>}
           {ai.image && <p className="muted small">가운데 손잡이를 밀면 원래 사진과 비교할 수 있어요. 실제 핏과는 다를 수 있어요.</p>}
-          {!ai.image && aiAvailable !== false && <p className="muted small">입어 보기를 누르면 내 사진과 옷 사진이 외부 AI 서비스(Hugging Face)로 전송돼요.</p>}
+          {!ai.image && aiAvailable !== false && <p className="muted small">입어 보기를 누르면 내 사진과 옷 사진이 {selfHosted ? '우리 서버의 AI 모델로 전송돼요.' : '외부 AI 서비스(Hugging Face)로 전송돼요.'}</p>}
         </>
       )}
     </div>

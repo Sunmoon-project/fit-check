@@ -6,7 +6,10 @@
 //   4) GET  {base}{prefix}/call/tryon/{id}    → SSE로 결과(FileData) 수신
 //   5) 결과 이미지를 내려받아 data URI로 돌려줌 (브라우저는 hf.space에 접속하지 않고, 링크 만료도 없음)
 //      결과 주소는 Space 자신의 주소(origin)일 때만 내려받아요. 토큰도 그 주소로만 보내요.
+// 우리 서버에 직접 올린 Leffa(TRYON_URL)를 쓰면 같은 Gradio API를 그 주소로 불러요(토큰·쿼터 제한 없음, 설정은 docs/self-host-tryon.md).
 // 토큰(HF_TOKEN)은 선택이에요. 없어도 무료 ZeroGPU 쿼터로 동작하고, 있으면 하루 쿼터가 늘어나요.
+
+import { outerKindOf } from '../src/lib/outerKind.js'
 
 export const DEFAULT_SPACE = 'yisol/IDM-VTON'
 // 같은 IDM-VTON /tryon API를 쓰는 Space 목록 (기본 Space가 잠들었거나 붐빌 때 HF_SPACE로 바꿔 쓸 수 있어요)
@@ -25,6 +28,8 @@ export const TRYON_MODELS = {
 export const resolveTryOnModel = (m) => (typeof m === 'string' && Object.hasOwn(TRYON_MODELS, m) ? m : 'idm')
 export const isTryOnSupported = (category, model = 'idm') => category == null || TRYON_MODELS[resolveTryOnModel(model)].categories.includes(category)
 // Leffa 입력: 옷 종류와 그에 맞는 체크포인트 (viton_hd는 상의 전용, dress_code는 상의·하의·원피스)
+// 롱코트·롱패딩처럼 긴 아우터(총장 비율 0.5 이상)는 상체 마스크로 입히면 짧게 합성돼요: 전신 길이 체크포인트('dresses')로 그려요.
+export const isLongOuter = (garmentName) => (outerKindOf(garmentName || '', 'outer')?.ratio ?? 0) >= 0.5
 const LEFFA_GARMENT = { top: ['viton_hd', 'upper_body'], outer: ['viton_hd', 'upper_body'], bottom: ['dress_code', 'lower_body'], dress: ['dress_code', 'dresses'] }
 // 옷 설명은 SDXL의 영어 CLIP 프롬프트("model is wearing ...")로 들어가요. 한글 상품명은 거의 도움이 안 돼서
 // 영어(ASCII) 이름일 때만 쓰고, 아니면 카테고리별 영어 문구를 써요.
@@ -34,6 +39,16 @@ const DENOISE_STEPS = 30
 const SEED = 42
 const CACHE_MAX = 20
 const LOG_MAX = 300
+
+// 자체 호스팅 주소(TRYON_URL): http(s) 출처만 받아요. 경로·쿼리는 버려요.
+export function selfHostOrigin(url) {
+  try {
+    const u = new URL(String(url || '').trim())
+    return u.protocol === 'https:' || u.protocol === 'http:' ? u.origin : null
+  } catch {
+    return null
+  }
+}
 
 export const isValidSpaceId = (id) => typeof id === 'string' && /^[\w.-]+\/[\w.-]+$/.test(id)
 
@@ -149,6 +164,8 @@ export async function runHfTryOn({
   fetchImpl = fetch,
   signal,
   model: modelId = 'idm',
+  baseUrl = '', // 자체 호스팅 Leffa 주소(TRYON_URL). 있으면 Leffa를 Hugging Face 대신 이 주소로 불러요.
+  maskImage, // IDM-VTON 전용: 옷을 입힐 자리(흰색)·나머지(검정) 마스크. 주면 자동 마스크 대신 이걸 써요.
 } = {}) {
   const which = resolveTryOnModel(modelId)
   if (!isTryOnSupported(category, which)) {
@@ -156,18 +173,19 @@ export async function runHfTryOn({
       ? 'AI 합성은 상의·아우터·하의·원피스만 지원해요.'
       : '가상 피팅은 상의·아우터만 할 수 있어요.')
   }
+  const selfBase = which === 'leffa' ? selfHostOrigin(baseUrl) : null
   if (which === 'leffa') {
     space = TRYON_MODELS.leffa.space
     // 운영자가 HF_SPACE로 고르지 않은 제3자 Space라서 HF_TOKEN을 보내지 않아요 (토큰 노출 방지).
     token = ''
   }
   const garmentDesc = garmentDescription(category, garmentName)
-  const model = `${TRYON_MODELS[which].label} (Hugging Face ${space})`
-  const key = await sha256Hex([which, space, category, garmentDesc, personImage, garmentImage].join('\n'))
+  const model = selfBase ? `${TRYON_MODELS[which].label} (자체 서버)` : `${TRYON_MODELS[which].label} (Hugging Face ${space})`
+  const key = await sha256Hex([which, selfBase || space, category, garmentDesc, personImage, garmentImage, maskImage || '', isLongOuter(garmentName) ? 'long' : ''].join('\n'))
   const hit = key && cache.get(key)
   if (hit) return { ...hit, cached: true }
 
-  const base = spaceBaseUrl(space)
+  const base = selfBase || spaceBaseUrl(space)
   const auth = token ? { Authorization: `Bearer ${token}` } : {}
   const hasToken = Boolean(token)
 
@@ -215,15 +233,16 @@ export async function runHfTryOn({
   }
   const personFD = await toFileData(personImage, 'person')
   const garmentFD = await toFileData(garmentImage, 'garment')
+  const maskFD = which === 'idm' && maskImage ? await toFileData(maskImage, 'mask') : null
 
   // 3) 작업 시작
   //   IDM-VTON /tryon: 사람 ImageEditor, 옷, 옷 설명, 자동 마스크, 자동 크롭, 단계 수, 시드
   //   Leffa /leffa_predict_vt: 사람, 옷, 참조 가속, 단계 수, 가이던스, 시드, 체크포인트, 옷 종류, 다시 그리기
   const endpoint = which === 'leffa' ? 'leffa_predict_vt' : 'tryon'
-  const [vtModel, vtGarment] = LEFFA_GARMENT[category] || LEFFA_GARMENT.top
+  const [vtModel, vtGarment] = category === 'outer' && isLongOuter(garmentName) ? LEFFA_GARMENT.dress : LEFFA_GARMENT[category] || LEFFA_GARMENT.top
   const data = which === 'leffa'
     ? [personFD, garmentFD, 'False', DENOISE_STEPS, 2.5, SEED, vtModel, vtGarment, 'False']
-    : [{ background: personFD, layers: [], composite: null }, garmentFD, garmentDesc, true, false, DENOISE_STEPS, SEED]
+    : [{ background: personFD, layers: maskFD ? [maskFD] : [], composite: null }, garmentFD, garmentDesc, !maskFD, false, DENOISE_STEPS, SEED]
   const callRes = await hf(`${api}/call/${endpoint}`, {
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },

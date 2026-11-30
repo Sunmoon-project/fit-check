@@ -53,7 +53,7 @@ import {
   confusionMatrix, accuracy, precisionRecall, neighborVotePredictions, trueRateByBucket, evaluate,
 } from './lib/fitMetrics.mjs'
 import { bodySimilarity, splitReviews, matchReviews, BODY_SIM } from '../src/lib/fitEngine.js'
-import { runHfTryOn, parseSse, spaceBaseUrl, isValidSpaceId, clearTryOnCache, garmentDescription, isTryOnSupported, DEFAULT_SPACE } from '../server/hfTryOn.js'
+import { runHfTryOn, parseSse, spaceBaseUrl, isValidSpaceId, clearTryOnCache, garmentDescription, isTryOnSupported, selfHostOrigin, DEFAULT_SPACE } from '../server/hfTryOn.js'
 
 import { toContribution, toBand, toDomain, contributionKey, ALLOWED_DOMAINS, SCHEMA_VERSION } from '../src/lib/contribution.js'
 import { MAX_STEPS, MAX_MS, STALL_LIMIT, STOP_REASONS, AUTO_TARGET, MORE_STEP, shouldStop, isSafeMoreButton, isReviewTab, isInnerScroller, loadTarget, reviewPageLink, loadResultText, toReportStop } from '../src/lib/reviewLoader.js'
@@ -6183,6 +6183,31 @@ test('평가 모듈: 네트워크를 쓰지 않고, README·문서는 실제 측
 })
 
 import { TRYON_MODELS } from '../server/hfTryOn.js'
+
+await atest('hfTryOn(자체 서버 TRYON_URL): 같은 Leffa API를 그 주소로 부르고, 롱코트는 dresses로, 일반 아우터는 upper_body로 그린다 (가짜 fetch)', async () => {
+  clearTryOnCache()
+  const B = 'http://gpu.local:7860'
+  const calls = []
+  const f = async (url, opts = {}) => {
+    calls.push({ url, opts })
+    if (url === `${B}/config`) return resp({})
+    if (url === `${B}/upload`) return resp([`/tmp/up${calls.length}.png`])
+    if (url === `${B}/call/leffa_predict_vt`) return resp({ event_id: 'e1' })
+    if (url === `${B}/call/leffa_predict_vt/e1`) return resp(`event: complete\ndata: ${JSON.stringify([{ path: '/tmp/o.png' }])}\n\n`, { type: 'text/event-stream' })
+    if (url === `${B}/file=/tmp/o.png`) return resp(new Uint8Array([9]), { type: 'image/png' })
+    return resp('nf', { status: 404, type: 'text/plain' })
+  }
+  assert.equal(selfHostOrigin('http://gpu.local:7860/x?y=1'), B)
+  assert.equal(selfHostOrigin('ftp://a'), null)
+  const run = (garmentName) => runHfTryOn({ personImage: PNG_1PX, garmentImage: PNG_1PX, category: 'outer', garmentName, model: 'leffa', baseUrl: B, fetchImpl: f })
+  const r = await run('롱코트')
+  assert.ok(r.model.includes('자체 서버'))
+  const body = (n) => JSON.parse(calls.filter((c) => c.url === `${B}/call/leffa_predict_vt`)[n].opts.body).data
+  assert.deepEqual(body(0).slice(6, 8), ['dress_code', 'dresses'], '긴 아우터는 전신 길이로')
+  await run('울 자켓')
+  assert.deepEqual(body(1).slice(6, 8), ['viton_hd', 'upper_body'])
+  assert.ok(calls.every((c) => !String(c.url).includes('hf.space')), 'Hugging Face로 가지 않는다')
+})
 
 await atest('hfTryOn(Leffa, 가짜 fetch): 하의는 dress_code·lower_body로 leffa_predict_vt를 부르고, 이유 없는 거절(null)은 토큰 안내로 바꾼다', async () => {
   clearTryOnCache()
