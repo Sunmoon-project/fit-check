@@ -6889,6 +6889,23 @@ test('확장이 읽은 사이즈표·후기는 같은 상품 주소로 웹에 �
   const win = { location: { protocol: 'http:', origin: 'http://localhost:5173', hostname: 'localhost' }, addEventListener: (_, f) => (on = f), removeEventListener() {}, postMessage: (m) => { const url = parseSnapshotRequest(m); if (url) queueMicrotask(() => on({ source: win, origin: win.location.origin, data: makeSnapshotMessage(url, snap) })) } }
   assert.deepEqual(await requestSnapshot('https://musinsa.com/products/123', win), snap)
 })
+test('핏 그림 옷 모양은 상품명·카테고리를 따른다', async () => {
+  const { garmentKind: g } = await import('../src/lib/garmentKind.js')
+  assert.equal(g('경량 패딩 자켓', 'outer').type, 'jacket')
+  assert.equal(g('경량 패딩 자켓', 'outer').puffer, true)
+  assert.equal(g('울 싱글 코트', 'outer').type, 'coat')
+  assert.equal(g('오버핏 티셔츠', 'top').type, 'tee')
+  assert.equal(g('오버핏 티셔츠', 'top').short, true)
+  assert.equal(g('긴팔 티셔츠', 'top').short, false)
+  assert.equal(g('옥스포드 셔츠', 'top').type, 'shirt')
+  assert.equal(g('스웨트셔츠', 'top').type, 'sweat')
+  assert.equal(g('후드 티셔츠', 'top').type, 'hoodie')
+  assert.equal(g('후드 집업', 'top').type, 'jacket')
+  assert.equal(g('와이드 데님 팬츠', 'bottom').type, 'pants')
+  assert.equal(g('버뮤다 쇼츠', 'bottom').short, true)
+  assert.equal(g('플리츠 스커트', 'bottom').type, 'skirt')
+  assert.equal(g('니트 원피스', 'dress').type, 'dress')
+})
 test('옷장 항목은 사이즈표를 함께 담아 웹에서 다시 쓸 수 있어요', () => {
   const sizeChart = { unit: 'cm', headers: ['사이즈', '가슴'], rows: [['M', 55]], measures: { M: { chest: 110 } } }
   const item = sanitizeItem({ product: { name: '티', category: 'top', url: 'https://example.com/p/1' }, size: 'M', measures: { chest: 110 }, verdicts: [], reviews: [], sizeChart })
