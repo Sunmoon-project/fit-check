@@ -40,7 +40,7 @@ export default function MatchedReviews({ matched, others, excluded = [] }) {
 
       {matched.length === 0 ? (
         <p className="muted small">
-          {total === 0 ? '이 페이지에서 가져온 후기가 없어요.' : '키·몸무게가 비슷한 사람의 후기가 아직 없어요.'}
+          {total === 0 ? '이 페이지에서 가져온 후기가 없어요. 후기를 화면에서 따로 불러오는 쇼핑몰은 크롬 확장으로 분석하면 읽을 수 있어요.' : '키·몸무게가 비슷한 사람의 후기가 아직 없어요.'}
         </p>
       ) : (
         <ul className="review-list">

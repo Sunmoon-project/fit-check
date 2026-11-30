@@ -23,7 +23,7 @@ import {
   fitLinear,
 } from './lib/bodyMetrics.mjs'
 import { PRODUCTS } from '../src/data/mockData.js'
-import { parseReviewText, analyzeSizeCharts, stripColumnNumbers } from '../src/lib/productCore.js'
+import { parseReviewText, analyzeSizeCharts, stripColumnNumbers, buildSizeChart } from '../src/lib/productCore.js'
 import { parseProductHtml } from '../server/productParser.js'
 import { setRectProvider, readOptionLabels, parsePage, isProductPage, splitSentences, extractCardView, parseGender } from '../src/lib/pageParser.js'
 import { analyzePage, manualChartRows } from '../src/lib/extAnalyze.js'
@@ -5591,6 +5591,17 @@ test('옷장 상품 보기 주소: 후기 전체보기에서 보내도 상품 �
   const env = (url) => sanitizeItem({ product: { name: '니트', mall: 'musinsa.com', category: 'top', url }, size: 'M', measures: { chest: 100 }, verdicts: [] })
   assert.equal(env('https://www.musinsa.com/review/goods/1234567?sort=new').product.url, 'https://www.musinsa.com/products/1234567')
   assert.equal(env('https://www.musinsa.com/products/1234567').product.url, 'https://www.musinsa.com/products/1234567')
+})
+
+test('서버가 사이즈표를 못 읽은 상품: 직접 붙여넣은 사이즈표로 판정한다', () => {
+  const chart = buildSizeChart(manualChartRows('어깨 가슴 총장', 'M 46 106 68\nL 48 112 70\n잘못된 줄'), 'top')
+  assert.ok(chart && chart.rows.length === 2)
+  const base = { url: 'https://shop.example/p/9', source: 'live', name: '셔츠', category: 'top', sizeChart: null, reviews: [], notes: [] }
+  const before = generateFitComment(profile, base)
+  const after = generateFitComment(profile, { ...base, sizeChart: chart })
+  assert.equal(before.perSize.length, 0)
+  assert.ok(after.perSize.length === 2 && ['M', 'L'].includes(after.recommendedSize))
+  assert.deepEqual(manualChartRows('어깨 가슴', 'M 1'), []) // 개수가 안 맞는 줄은 버려요
 })
 
 test('중고 가격 비교: 새 상품 최저가와 견준 문장', () => {
