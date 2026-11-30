@@ -6326,10 +6326,11 @@ test('사진 체형 추정(가짜 관절·윤곽): 키로 축척을 잡아 어�
   const small = measureFromPose({ ...fakePose({ shoulderPx: 150, chestPx: 150 }), heightCm: 175, formula })
   assert.ok(big.values.shoulder > r.values.shoulder && small.values.shoulder < r.values.shoulder)
   assert.ok(big.values.chest > small.values.chest)
-  // 팔이 붙어 몸통이 너무 넓으면 가슴·허리는 빼고 안내
+  // 팔이 붙어 몸통이 너무 넓으면 허리는 빼고, 가슴은 비우지 않고 어깨너비로 짐작해 안내
   const arms = measureFromPose({ ...fakePose({ chestPx: 300, waistPx: 290 }), heightCm: 175, formula })
-  assert.equal(arms.values.chest, undefined)
-  assert.ok(arms.warnings.some((w) => w.includes('팔을 몸에서')))
+  assert.equal(arms.raw.waist, undefined)
+  assert.ok(Math.abs(arms.raw.chest - ellipseCircumference(170 * 0.95 * cmPerPx, 0.72) * 1.08) <= 0.5, `가슴 ${arms.raw.chest}`)
+  assert.ok(arms.warnings.some((w) => w.includes('가슴은 어깨너비로 짐작')))
   // 팔이 허리 옆에 붙어 윤곽에 섞이면(허리 윤곽 280px) 두 팔 중심선 안쪽까지만 몸통으로 봐요
   const merged = measureFromPose({ ...fakePose({ waistPx: 250, armGap: 260 }), heightCm: 175, formula })
   const armHalfCm = (0.055 * (800 / 0.935) / 2) * cmPerPx

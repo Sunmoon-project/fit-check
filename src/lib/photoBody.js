@@ -160,17 +160,19 @@ export function measureFromPose({ landmarks, width, height, mask = null, maskW =
         if (w > 0) ws.push(w)
       }
       if (!ws.length) continue
-      // 팔에 가려 몸통 윤곽의 20% 넘게 잘라냈다면 그 높이는 믿기 어려워 쓰지 않아요.
-      if (cutMax > 0.2) {
-        if (!warnings.some((w) => w.startsWith('팔'))) warnings.push('팔이 몸에 붙어 있어 일부 둘레를 재지 못했어요. 팔을 몸에서 살짝 떼고 찍어 주세요.')
-        continue
-      }
       ws.sort((a, b) => a - b)
-      const wPx = part === 'waist' ? ws[0] : part === 'hip' ? ws[ws.length - 1] : ws[Math.floor(ws.length / 2)]
-      // 팔이 몸통에 붙으면 너비가 크게 나와요: 어깨 관절 거리의 1.45배를 넘으면 그 부위는 쓰지 않아요.
-      if (upper && part !== 'hip' && wPx > shPx * 1.45) {
-        if (!warnings.some((w) => w.startsWith('팔'))) warnings.push('팔이 몸에 붙어 있어 가슴·허리를 재지 못했어요. 팔을 몸에서 살짝 떼고 찍어 주세요.')
-        continue
+      let wPx = part === 'waist' ? ws[0] : part === 'hip' ? ws[ws.length - 1] : ws[Math.floor(ws.length / 2)]
+      // 팔이 몸통에 붙어 윤곽의 20% 넘게 잘라냈거나 너비가 어깨 관절 거리의 1.45배를 넘으면 그 높이 윤곽은 믿기 어려워요.
+      const armBlocked = cutMax > 0.2 || (upper && part !== 'hip' && wPx > shPx * 1.45)
+      if (armBlocked) {
+        if (part === 'chest') {
+          // 가슴은 비워 두지 않고 어깨 관절 거리 기준으로 짐작해요 (평균 체형에서 가슴 너비 ≈ 어깨 관절 거리의 0.95배).
+          wPx = shPx * 0.95
+          warnings.push('팔이 몸에 붙어 있어 가슴은 어깨너비로 짐작했어요(정확도 낮음). 팔을 몸에서 살짝 떼고 찍으면 더 정확해요.')
+        } else {
+          if (!warnings.some((w) => w.startsWith('팔'))) warnings.push('팔이 몸에 붙어 있어 일부 둘레를 재지 못했어요. 팔을 몸에서 살짝 떼고 찍어 주세요.')
+          continue
+        }
       }
       raw[part] = ellipseCircumference(wPx * cmPerPx, DEPTH[part]) * GIRTH_K[part]
     }
