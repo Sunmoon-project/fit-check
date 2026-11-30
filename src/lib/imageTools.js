@@ -44,13 +44,29 @@ export async function fileToDataUrl(file, maxSide = 1024) {
 // 결과를 받으면 rect(0~1 비율) 영역만 잘라 원본 비율로 되돌려요.
 export const TRYON_ASPECT = 3 / 4
 
+// 가장자리 픽셀(RGBA 배열들)의 알파 가중 평균색. 투명 픽셀(rgba 0,0,0,0)이 평균을 검정으로 끌지 않게 해요.
+// 불투명한 픽셀이 하나도 없으면 흰색.
+export function edgeAverageColor(edges) {
+  let r = 0, g = 0, b = 0, a = 0
+  for (const d of edges) {
+    for (let i = 0; i + 3 < d.length; i += 4) {
+      const al = d[i + 3]
+      r += d[i] * al; g += d[i + 1] * al; b += d[i + 2] * al; a += al
+    }
+  }
+  if (a === 0) return [255, 255, 255]
+  return [Math.round(r / a), Math.round(g / a), Math.round(b / a)]
+}
+
 export async function padToAspect(src, aspect = TRYON_ASPECT) {
   const img = await loadImage(src)
   const w = img.naturalWidth
   const h = img.naturalHeight
-  if (Math.abs(w / h - aspect) < 0.01) return { dataUrl: src, rect: null }
-  const cw = w / h > aspect ? w : Math.round(h * aspect)
-  const ch = w / h > aspect ? Math.round(w / aspect) : h
+  const fits = Math.abs(w / h - aspect) < 0.01
+  // 3:4에 가깝고 알파가 있을 수 있는 형식(PNG·WebP·GIF)이 아니면 원본 그대로 보내요.
+  if (fits && !/^data:image\/(png|webp|gif)/i.test(src)) return { dataUrl: src, rect: null }
+  const cw = fits ? w : w / h > aspect ? w : Math.round(h * aspect)
+  const ch = fits ? h : w / h > aspect ? Math.round(w / aspect) : h
   const x = Math.round((cw - w) / 2)
   const y = Math.round((ch - h) / 2)
   const canvas = document.createElement('canvas')
@@ -63,20 +79,17 @@ export async function padToAspect(src, aspect = TRYON_ASPECT) {
   probe.height = h
   const pctx = probe.getContext('2d', { willReadFrequently: true })
   pctx.drawImage(img, 0, 0)
-  let r = 255, g = 255, b = 255
+  let [r, g, b] = [255, 255, 255]
   try {
-    const edge = [pctx.getImageData(0, 0, w, 1).data, pctx.getImageData(0, h - 1, w, 1).data, pctx.getImageData(0, 0, 1, h).data, pctx.getImageData(w - 1, 0, 1, h).data]
-    let n = 0
-    r = g = b = 0
-    for (const d of edge) for (let i = 0; i < d.length; i += 4) { r += d[i]; g += d[i + 1]; b += d[i + 2]; n++ }
-    r = Math.round(r / n); g = Math.round(g / n); b = Math.round(b / n)
+    ;[r, g, b] = edgeAverageColor([pctx.getImageData(0, 0, w, 1).data, pctx.getImageData(0, h - 1, w, 1).data, pctx.getImageData(0, 0, 1, h).data, pctx.getImageData(w - 1, 0, 1, h).data])
   } catch {
     // 픽셀을 못 읽으면 흰색
   }
   ctx.fillStyle = `rgb(${r},${g},${b})`
   ctx.fillRect(0, 0, cw, ch)
   ctx.drawImage(img, x, y, w, h)
-  return { dataUrl: canvas.toDataURL('image/jpeg', 0.92), rect: { x: x / cw, y: y / ch, w: w / cw, h: h / ch } }
+  // 투명 영역은 위에서 칠한 배경색 위에 합성돼 JPEG로 바꿔도 검정이 되지 않아요.
+  return { dataUrl: canvas.toDataURL('image/jpeg', 0.92), rect: fits ? null : { x: x / cw, y: y / ch, w: w / cw, h: h / ch } }
 }
 
 export async function cropToRect(src, rect) {
