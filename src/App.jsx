@@ -175,7 +175,13 @@ export default function App() {
 
   // 옷장의 '내게 잘 맞는 옷' 표시를 켜고 꺼요 (새 옷 사이즈 추천의 기준이 돼요)
   function handleToggleBest(id) {
-    setWardrobe(saveWardrobe(wardrobe.map((w) => (w.id === id ? { ...w, best: !w.best } : w))).list)
+    // 잘 맞는 옷은 가지고 있는 옷만 될 수 있어서, 표시하면 '보유'로도 바뀌어요
+    setWardrobe(saveWardrobe(wardrobe.map((w) => (w.id === id ? { ...w, best: !w.best, ...(!w.best ? { owned: true } : {}) } : w))).list)
+  }
+
+  // 가지고 있는 옷 ↔ 안 가진 옷(고민 중). 안 가진 옷으로 바꾸면 '잘 맞는 옷' 표시도 풀어요.
+  function handleToggleOwned(id) {
+    setWardrobe(saveWardrobe(wardrobe.map((w) => (w.id === id ? { ...w, owned: !w.owned, ...(w.owned ? { best: false } : {}) } : w))).list)
   }
 
   function handleDeleteWardrobe(id) {
@@ -253,7 +259,7 @@ export default function App() {
             뒤로
           </button>
         )}
-        {active === 'wardrobe' && <Wardrobe items={wardrobe} profile={profile} onDelete={handleDeleteWardrobe} onToggleBest={handleToggleBest} onBack={() => go('home')} onImport={handleImportWardrobe} onClearReviews={handleClearReviews} />}
+        {active === 'wardrobe' && <Wardrobe items={wardrobe} profile={profile} onDelete={handleDeleteWardrobe} onToggleBest={handleToggleBest} onToggleOwned={handleToggleOwned} onBack={() => go('home')} onImport={handleImportWardrobe} onClearReviews={handleClearReviews} />}
         {active === 'charts' && <SizeChartLibrary db={chartDb} initialEntries={chartEntries} onBack={() => go('home')} onChanged={() => setChartEntries([])} />}
         {active === 'tryon' && <TryOnStudio wardrobe={wardrobe} profile={profile} current={tryOnCurrent} onSaveImage={handleWardrobeImage} onBack={() => go('home')} onProfile={(p) => { saveProfile(p); sendProfileToExtension(p); setProfile(p) }} />}
         {active === 'price' && <PriceCompare wardrobe={wardrobe} onBack={() => go('home')} />}

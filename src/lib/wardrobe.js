@@ -40,6 +40,7 @@ export function makeWardrobeItem({ product, size, verdicts = [], image = null, i
     product: {
       name: product.name,
       mall: product.mall,
+      brand: product.chartBrand || product.pageBrand || product.brand || '',
       category: product.category,
       image: product.image || null,
       emoji: product.emoji || null,

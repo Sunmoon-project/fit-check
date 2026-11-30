@@ -4,9 +4,11 @@
 import { useEffect, useMemo, useState } from 'react'
 import { priceEntryOf, comparePrices, searchLinks, won, usedVsNewText } from '../lib/priceInfo.js'
 import { NO_SERVER, apiUrl } from '../lib/runtime.js'
+import { brandLabelOf } from '../lib/sizeChartDb.js'
 
 const MALL_LABEL = { 'musinsa.com': '무신사', '29cm.co.kr': '29CM', 'wconcept.co.kr': 'W컨셉', 'arcteryx.co.kr': '아크테릭스' }
 const mallName = (m) => MALL_LABEL[m] || m
+const BRAND_SITES = { 'arcteryx.co.kr': '아크테릭스', 'arcteryx.com': '아크테릭스' }
 
 function PriceRows({ rows }) {
   if (!rows.length) return null
@@ -126,7 +128,8 @@ function UsedVsNew({ used, lowest }) {
 // 담아 둔 옷 한 벌: 카드를 누르면 맨 위 검색칸에 브랜드·상품명이 채워져요.
 function SavedGroup({ g, onPick }) {
   const name = String(g[0].name || '').replace(/\[[^\]]*\]|[©®™]/g, ' ').replace(/\s+/g, ' ').trim()
-  const brand = String(g[0].brand || '')
+  // 브랜드: 저장된 값 → 상품명에서 알아낸 브랜드 → 브랜드 공식몰이면 그 이름 (못 찾으면 비워 둬요)
+  const brand = String(g[0].brand || '') || brandLabelOf(g[0].brandKey) || BRAND_SITES[g[0].mall] || ''
   const pick = (e) => { if (!e.target.closest('a')) onPick({ brand, name }) }
   return (
     <div className="card pc-saved" role="button" tabIndex={0} onClick={pick} onKeyDown={(e) => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); onPick({ brand, name }) } }}>
@@ -141,7 +144,7 @@ export default function PriceCompare({ wardrobe = [], onBack }) {
   const groups = useMemo(() => {
     const entries = wardrobe
       .filter((w) => w.prices?.best && w.product?.url)
-      .map((w) => ({ ...priceEntryOf({ name: w.product.name, url: w.product.url, image: w.product.image }, w.prices, { now: w.priceSeenAt || w.savedAt }) }))
+      .map((w) => ({ ...priceEntryOf({ name: w.product.name, url: w.product.url, image: w.product.image, brand: w.product.brand }, w.prices, { now: w.priceSeenAt || w.savedAt }) }))
       .filter((e) => e.url)
     const used = new Set()
     const out = []

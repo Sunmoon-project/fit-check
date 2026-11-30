@@ -145,9 +145,11 @@ function ImportPanel({ onImport }) {
   )
 }
 
-export default function Wardrobe({ items, profile = null, onToggleBest, onDelete, onBack, onImport, onClearReviews }) {
+export default function Wardrobe({ items, profile = null, onToggleBest, onToggleOwned, onDelete, onBack, onImport, onClearReviews }) {
   const [selected, setSelected] = useState([])
+  const [filter, setFilter] = useState('all') // all | owned | wish
   const compared = items.filter((w) => selected.includes(w.id))
+  const shown = items.filter((w) => filter === 'all' || (filter === 'owned') === !!w.owned)
 
   // 각 항목의 비슷한 옷은 items가 바뀔 때만 한 번 계산 (매 렌더 O(N²) 재계산 방지)
   const peers = useMemo(() => {
@@ -183,8 +185,14 @@ export default function Wardrobe({ items, profile = null, onToggleBest, onDelete
       ) : (
         <>
           <p className="muted small">사진을 눌러 최대 {MAX_COMPARE}벌을 나란히 비교할 수 있어요.</p>
+          <div className="seg wd-filter" role="radiogroup" aria-label="옷 구분">
+            {[['all', '전체', items.length], ['owned', '가지고 있는 옷', items.filter((w) => w.owned).length], ['wish', '안 가진 옷', items.filter((w) => !w.owned).length]].map(([k, label, n]) => (
+              <button key={k} type="button" role="radio" aria-checked={filter === k} className={filter === k ? 'on' : ''} onClick={() => setFilter(k)}>{label} {n}</button>
+            ))}
+          </div>
+          {shown.length === 0 && <p className="muted small">{filter === 'owned' ? '가지고 있는 옷으로 표시한 옷이 없어요. 옷마다 ‘안 가진 옷’ 버튼을 눌러 바꿔 보세요.' : '해당하는 옷이 없어요.'}</p>}
           <ul className="wd-grid">
-            {items.map((w) => {
+            {shown.map((w) => {
               const peer = peers[w.id]
               return (
                 <li key={w.id} className={`wd-item ${selected.includes(w.id) ? 'selected' : ''}`}>
@@ -193,7 +201,7 @@ export default function Wardrobe({ items, profile = null, onToggleBest, onDelete
                     {w.imageKind && <span className="wd-kind">{w.imageKind === 'ai' ? 'AI' : '미리보기'}</span>}
                   </button>
                   <div className="wd-info">
-                    <strong className="wd-name">{w.product.name}</strong>
+                    <strong className="wd-name"><span className={`wd-own ${w.owned ? 'on' : ''}`}>{w.owned ? '보유' : '미보유'}</span>{w.product.name}</strong>
                     <span className="muted small">{w.product.mall} · {CATEGORY_LABEL[w.product.category]} · {w.size || '-'}</span>
                     <VerdictLine verdicts={w.verdicts} item={w} />
                     {peer && (
@@ -203,7 +211,10 @@ export default function Wardrobe({ items, profile = null, onToggleBest, onDelete
                       {w.product.url?.startsWith('http') && (
                         <a className="small source-link" href={w.product.url} target="_blank" rel="noopener noreferrer">상품 보기</a>
                       )}
-                      {onToggleBest && w.product.category !== 'shoes' && w.measures && (
+                      {onToggleOwned && (
+                        <button type="button" className="btn text" onClick={() => onToggleOwned(w.id)}>{w.owned ? '안 가진 옷으로 바꾸기' : '가지고 있는 옷으로 표시'}</button>
+                      )}
+                      {onToggleBest && w.owned && w.product.category !== 'shoes' && w.measures && (
                         <button type="button" className={`btn text wd-best ${w.best ? 'on' : ''}`} aria-pressed={!!w.best} onClick={() => onToggleBest(w.id)}>{w.best ? '★ 내게 잘 맞는 옷' : '☆ 잘 맞는 옷으로 표시'}</button>
                       )}
                       <button type="button" className="btn text danger" onClick={() => remove(w.id)}>삭제</button>

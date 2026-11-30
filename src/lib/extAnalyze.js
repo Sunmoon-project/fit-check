@@ -89,6 +89,7 @@ function exportData(product, pageUrl, result) {
   return {
     mall,
     category: product.category,
+    brand: String(product.chartBrand || product.pageBrand || product.brand || ''),
     image: product.image || null,
     // 후기 전체보기 페이지에서 눌러도 옷장의 '상품 보기'는 그 옷의 메인(상품) 페이지로 가요.
     url: /^https?:\/\//i.test(pageUrl || '') ? productUrlOfReviewPage(pageUrl) || pageUrl : '',

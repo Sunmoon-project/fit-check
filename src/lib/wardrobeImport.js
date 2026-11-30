@@ -15,6 +15,7 @@ export const LIMITS = {
   text: 300000,
   name: 120,
   mall: 30,
+  brand: 40,
   nick: 20,
   review: 600,
   reviews: 20,
@@ -162,6 +163,7 @@ export function sanitizeItem(raw, { now = Date.now() } = {}) {
     product: {
       name,
       mall: str(p.mall, LIMITS.mall) || '',
+      brand: str(p.brand, LIMITS.brand) || '',
       category: p.category,
       image: safeUrl(p.image),
       emoji: null,
@@ -195,7 +197,7 @@ export function buildExportEnvelope(result, { now = Date.now() } = {}) {
   const views = [...(result.reviewViews?.matched || []), ...(result.reviewViews?.others || [])]
   const item = sanitizeItem(
     {
-      product: { name: result.name, mall: ex.mall, category: ex.category, image: ex.image, url: ex.url },
+      product: { name: result.name, mall: ex.mall, brand: ex.brand, category: ex.category, image: ex.image, url: ex.url },
       size: ex.size,
       measures: ex.measures,
       sizeChart: ex.sizeChart,
