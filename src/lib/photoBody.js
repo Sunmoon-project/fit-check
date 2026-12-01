@@ -5,7 +5,7 @@
 // - 결과는 키·몸무게 공식값과 섞고 공식값의 ±MAX_DEV 안으로 묶어요. 옷 두께·자세·렌즈 왜곡 때문에 오차가 커서 '사진 추정'으로만 써요.
 // 상수는 앱의 공식 추정값과 평균 체형에서 맞도록 정한 휴리스틱이고, 실제 줄자 측정으로 검증하지 않았어요.
 
-const L = { nose: 0, eyeL: 2, eyeR: 5, shL: 11, shR: 12, elL: 13, elR: 14, wrL: 15, wrR: 16, hipL: 23, hipR: 24, ankL: 27, ankR: 28, heelL: 29, heelR: 30 }
+const L = { nose: 0, eyeL: 2, eyeR: 5, shL: 11, shR: 12, elL: 13, elR: 14, wrL: 15, wrR: 16, hipL: 23, hipR: 24, knL: 25, knR: 26, ankL: 27, ankR: 28, heelL: 29, heelR: 30 }
 const EYE_RATIO = 0.935 // 눈높이 ≈ 키의 93.5%
 const ANKLE_RATIO = 0.045 // 발목 높이 ≈ 키의 4.5%
 const SHOULDER_K = 1.27
@@ -28,6 +28,11 @@ const isNum = (v) => typeof v === 'number' && Number.isFinite(v)
 const half = (v) => Math.round(v * 2) / 2
 const mid = (a, b) => ({ x: (a.x + b.x) / 2, y: (a.y + b.y) / 2 })
 const dist = (a, b) => Math.hypot(a.x - b.x, a.y - b.y)
+
+// 거리 보정: 카메라 화각을 몰라 긴 변 65도로 가정해요 (ponytail: 기기별 초점거리를 알 수 있으면 FOCAL만 바꾸면 돼요).
+const FOCAL = 0.785 // 초점거리(px) ÷ 사진 긴 변(px)
+// 가까이서 찍으면 몸의 앞뒤 두께(반두께 b) 때문에 윤곽이 실제보다 넓게 보여요: 실제 너비 = 보이는 너비 × √(1 − (b/거리)²)
+export const perspectiveWidth = (wCm, depthRatio, distCm) => wCm * Math.sqrt(1 - Math.min(0.5, (wCm * depthRatio) / 2 / distCm) ** 2)
 
 // 타원 둘레 (라마누잔 근사)
 export function ellipseCircumference(width, depthRatio) {
@@ -67,16 +72,20 @@ function armXAt(pts, y) {
  * mask: Float32Array(maskW*maskH, 0~1) 또는 null, heightCm: 내 키, formula: 키·몸무게 공식 추정값 { shoulder, chest, waist, hip }
  * @returns {{ ok: true, values, raw, anchors, warnings } | { ok: false, reason }}
  */
-export function measureFromPose({ landmarks, width, height, mask = null, maskW = 0, maskH = 0, heightCm, formula = {} }) {
+export function measureFromPose({ landmarks, width, height, mask = null, maskW = 0, maskH = 0, heightCm, formula = {}, want = 'full' }) {
   if (!Array.isArray(landmarks) || landmarks.length < 31) return { ok: false, reason: '사람을 찾지 못했어요. 정면 전신이 나온 밝은 사진으로 다시 해 주세요.' }
   if (!(heightCm >= 130 && heightCm <= 220) || !(width > 0 && height > 0)) return { ok: false, reason: '내 정보의 키를 먼저 입력해 주세요.' }
   const P = (i) => ({ x: landmarks[i].x * width, y: landmarks[i].y * height, v: landmarks[i].visibility ?? 1 })
   const seen = (i) => landmarks[i] && (landmarks[i].visibility ?? 1) >= MIN_VIS
-  // 보이는 만큼만 재요: 상체(어깨·골반)가 보이면 상체 치수, 하체(골반·발목)가 보이면 하체 치수.
-  const upper = [L.shL, L.shR, L.hipL, L.hipR].every(seen)
-  const lower = [L.hipL, L.hipR, L.ankL, L.ankR].every(seen)
+  // up/lo: 상체(어깨·골반)·하체(골반·발목)가 보이는지. want('upper'|'lower')를 고르면 그쪽이 꼭 보여야 하고 그쪽만 재요.
+  // 'full'(기본)은 보이는 만큼 재요.
+  const up = [L.shL, L.shR, L.hipL, L.hipR].every(seen)
+  const lo = [L.hipL, L.hipR, L.ankL, L.ankR].every(seen)
+  const upper = up && want !== 'lower'
+  const lower = lo && want !== 'upper'
   if (!upper && !lower) {
-    return { ok: false, reason: '상체(어깨·골반)나 하체(골반·발목) 중 한쪽은 다 보여야 해요. 몸이 화면 안에 들어오게 조금 멀리서 찍어 주세요.' }
+    const reason = want === 'upper' ? '상체는 머리부터 골반까지 나와야 해요.' : want === 'lower' ? '하체는 골반부터 발끝까지 나와야 해요.' : '상체(어깨·골반)나 하체(골반·발목) 중 한쪽은 다 보여야 해요. 몸이 화면 안에 들어오게 조금 멀리서 찍어 주세요.'
+    return { ok: false, reason }
   }
   const scope = upper && lower ? 'full' : upper ? 'upper' : 'lower'
   const eyesOk = seen(L.eyeL) && seen(L.eyeR)
@@ -84,11 +93,11 @@ export function measureFromPose({ landmarks, width, height, mask = null, maskW =
   const hipC = mid(P(L.hipL), P(L.hipR))
   // 사진 속 키(px): 눈~발이 다 보이면 기존 방식, 아니면 보이는 구간을 평균 비율로 키로 환산해요.
   let statPx
-  if (eyesOk && lower) {
+  if (eyesOk && lo) {
     const eye = mid(P(L.eyeL), P(L.eyeR))
     const foot = heelsOk ? Math.max(P(L.heelL).y, P(L.heelR).y) : Math.max(P(L.ankL).y, P(L.ankR).y)
     statPx = (foot - eye.y) / (heelsOk ? EYE_RATIO : EYE_RATIO - ANKLE_RATIO)
-  } else if (lower) {
+  } else if (lo) {
     const ank = Math.max(P(L.ankL).y, P(L.ankR).y)
     statPx = (ank - hipC.y) / (HIP_H - ANKLE_H)
   } else if (eyesOk) {
@@ -96,44 +105,54 @@ export function measureFromPose({ landmarks, width, height, mask = null, maskW =
   } else {
     statPx = (hipC.y - mid(P(L.shL), P(L.shR)).y) / (SHOULDER_H - HIP_H)
   }
-  if (!(statPx > height * (scope === 'full' ? 0.3 : 0.2))) return { ok: false, reason: '사람이 너무 작게 나왔어요. 화면을 거의 채우도록 찍어 주세요.' }
+  if (!(statPx > height * (up && lo ? 0.3 : 0.2))) return { ok: false, reason: '사람이 너무 작게 나왔어요. 화면을 거의 채우도록 찍어 주세요.' }
   const cmPerPx = heightCm / statPx
 
+  // 카메라까지 추정 거리(cm): 1px가 몇 cm인지 × 초점거리(px)
+  const distanceCm = cmPerPx * FOCAL * Math.max(width, height)
   const warnings = []
   const raw = {}
+  const marks = {} // 부위별로 잰 위치 (사진 대비 0~1 점들): 화면에 선과 cm를 그려요
+  const mark = (k, ...pts) => { marks[k] = pts.map((p) => ({ x: p.x / width, y: p.y / height })) }
+  const girth = (wPx, depth) => ellipseCircumference(perspectiveWidth(wPx * cmPerPx, depth, distanceCm), depth)
   const shL = P(L.shL)
   const shR = P(L.shR)
   const shC = mid(shL, shR)
   const shPx = dist(shL, shR)
   if (upper) {
     const tilt = (Math.abs(Math.atan2(shR.y - shL.y, shR.x - shL.x)) * 180) / Math.PI
-    if (Math.min(tilt, 180 - tilt) > 8) warnings.push('어깨가 기울어져 있어요. 똑바로 서서 찍으면 더 정확해요.')
-    if (shPx < dist(P(L.hipL), P(L.hipR)) * 1.1) warnings.push('몸이 옆으로 돌아간 것 같아요. 정면을 보고 찍어 주세요.')
+    if (Math.min(tilt, 180 - tilt) > 8) warnings.push('어깨가 기울어짐 → 똑바로 서기')
+    if (shPx < dist(P(L.hipL), P(L.hipR)) * 1.1) warnings.push('몸이 옆으로 돌아감 → 정면 보기')
     raw.shoulder = shPx * cmPerPx * SHOULDER_K
+    const wide = (p) => ({ x: shC.x + (p.x - shC.x) * SHOULDER_K, y: p.y })
+    mark('shoulder', wide(shL), wide(shR))
+    const side = [[L.shL, L.elL, L.wrL], [L.shR, L.elR, L.wrR]].find((a) => a.every(seen))
+    if (side) mark('arm', ...side.map(P))
     // 팔길이: 어깨 관절~팔꿈치~손목 길이. 팔꿈치·손목이 한쪽이라도 보여야 하고, 양쪽이 보이면 평균이에요.
     const armLen = (s, e, w) => (seen(s) && seen(e) && seen(w) ? (dist(P(s), P(e)) + dist(P(e), P(w))) * cmPerPx : null)
     const arms = [armLen(L.shL, L.elL, L.wrL), armLen(L.shR, L.elR, L.wrR)].filter(isNum)
     if (arms.length) raw.arm = arms.reduce((x, y) => x + y, 0) / arms.length
-    else warnings.push('팔꿈치·손목이 보이지 않아 팔길이는 재지 못했어요.')
+    else warnings.push('팔길이 못 잼 → 팔꿈치·손목까지 나오게 찍기')
   }
   if (lower) {
     // 다리길이: 골반 관절~발목 거리에서 가랑이~바닥 길이로 환산
     const ank = mid(P(L.ankL), P(L.ankR))
     raw.leg = dist(hipC, ank) * cmPerPx * LEG_K
+    mark('leg', P(L.hipL), mid(P(L.hipL), P(L.ankL)), P(L.ankL))
   }
-  if (scope === 'upper') warnings.push('상체만 보여서 상체 치수(어깨·가슴·팔길이)만 쟀어요.')
-  if (scope === 'lower') warnings.push('하체만 보여서 하체 치수(허리·엉덩이·허벅지·다리길이)만 쟀어요.')
+  if (scope === 'upper') warnings.push('상체만 측정 (어깨·가슴·팔길이)')
+  if (scope === 'lower') warnings.push('하체만 측정 (허리·엉덩이·허벅지·다리길이)')
 
   if (mask && maskW > 0 && maskH > 0) {
     const sx = maskW / width
     const sy = maskH / height
     // 위쪽 기준선: 어깨가 보이면 어깨선, 아니면 골반 관절 위쪽으로 평균 몸통 길이만큼 올려 잡아요.
-    const torso = upper ? hipC.y - shC.y : (SHOULDER_H - HIP_H) * statPx
-    const topY = upper ? shC.y : hipC.y - torso
-    const topX = upper ? shC.x : hipC.x
+    const torso = up ? hipC.y - shC.y : (SHOULDER_H - HIP_H) * statPx
+    const topY = up ? shC.y : hipC.y - torso
+    const topX = up ? shC.x : hipC.x
     const arm = (s, e, w) => [P(s), seen(e) ? P(e) : null, seen(w) ? P(w) : null]
-    const armL = upper ? arm(L.shL, L.elL, L.wrL) : [null]
-    const armR = upper ? arm(L.shR, L.elR, L.wrR) : [null]
+    const armL = up ? arm(L.shL, L.elL, L.wrL) : [null]
+    const armR = up ? arm(L.shR, L.elR, L.wrR) : [null]
     const armHalf = (ARM_W * statPx) / 2
     // 상체만 보이면 어깨·가슴·팔길이만, 하체만 보이면 허리·엉덩이·허벅지·다리길이만 재요 (전신이면 모두).
     const parts = [...(upper ? ['chest'] : []), ...(lower ? ['waist', 'hip'] : [])]
@@ -148,8 +167,8 @@ export function measureFromPose({ landmarks, width, height, mask = null, maskW =
         if (!w) continue
         w /= sx
         // 팔이 몸통 옆에 붙어 있으면 윤곽에 팔까지 잡혀요: 두 팔 중심선 안쪽(팔 두께 절반씩 뺀 폭)까지만 몸통으로 봐요.
-        const xl = upper ? armXAt(armL, y) : null
-        const xr = upper ? armXAt(armR, y) : null
+        const xl = up ? armXAt(armL, y) : null
+        const xr = up ? armXAt(armR, y) : null
         if (xl != null && xr != null) {
           const inner = Math.abs(xr - xl) - 2 * armHalf
           if (inner < w) {
@@ -157,43 +176,65 @@ export function measureFromPose({ landmarks, width, height, mask = null, maskW =
             w = inner
           }
         }
-        if (w > 0) ws.push(w)
+        if (w > 0) ws.push({ w, cx, y })
       }
       if (!ws.length) continue
-      ws.sort((a, b) => a - b)
-      let wPx = part === 'waist' ? ws[0] : part === 'hip' ? ws[ws.length - 1] : ws[Math.floor(ws.length / 2)]
+      ws.sort((a, b) => a.w - b.w)
+      const row = part === 'waist' ? ws[0] : part === 'hip' ? ws[ws.length - 1] : ws[Math.floor(ws.length / 2)]
+      let wPx = row.w
       // 팔이 몸통에 붙어 윤곽의 20% 넘게 잘라냈거나 너비가 어깨 관절 거리의 1.45배를 넘으면 그 높이 윤곽은 믿기 어려워요.
-      const armBlocked = cutMax > 0.2 || (upper && part !== 'hip' && wPx > shPx * 1.45)
+      const armBlocked = cutMax > 0.2 || (up && part !== 'hip' && wPx > shPx * 1.45)
       if (armBlocked) {
         if (part === 'chest') {
           // 가슴은 비워 두지 않고 어깨 관절 거리 기준으로 짐작해요 (평균 체형에서 가슴 너비 ≈ 어깨 관절 거리의 0.95배).
           wPx = shPx * 0.95
-          warnings.push('팔이 몸에 붙어 있어 가슴은 어깨너비로 짐작했어요(정확도 낮음). 팔을 몸에서 살짝 떼고 찍으면 더 정확해요.')
+          warnings.push('가슴은 어깨너비로 짐작 (정확도 낮음) → 팔을 몸에서 떼기')
         } else {
-          if (!warnings.some((w) => w.startsWith('팔'))) warnings.push('팔이 몸에 붙어 있어 일부 둘레를 재지 못했어요. 팔을 몸에서 살짝 떼고 찍어 주세요.')
+          if (!warnings.some((w) => w.includes('팔을 몸에서'))) warnings.push('팔에 가려 일부 둘레 못 잼 → 팔을 몸에서 떼기')
           continue
         }
       }
-      raw[part] = ellipseCircumference(wPx * cmPerPx, DEPTH[part]) * GIRTH_K[part]
+      raw[part] = girth(wPx, DEPTH[part]) * GIRTH_K[part]
+      mark(part, { x: row.cx - wPx / 2, y: row.y }, { x: row.cx + wPx / 2, y: row.y })
     }
     if (lower) {
-      // 허벅지: 가랑이 바로 아래 높이에서 다리 한쪽의 너비를 재요. 두 다리가 붙어 하나로 잡히면 쓰지 않아요.
-      const y = hipC.y + 0.1 * statPx
-      const hipW = dist(P(L.hipL), P(L.hipR))
-      const ws = [L.hipL, L.hipR].map((i) => rowWidth(mask, maskW, maskH, y * sy, P(i).x * sx)).filter(isNum).map((w) => w / sx)
-      const w = ws.length ? ws.reduce((a, b) => a + b, 0) / ws.length : 0
-      if (w > 0 && w < hipW * 0.9) raw.thigh = ellipseCircumference(w * cmPerPx, DEPTH.thigh)
-      else warnings.push('두 다리가 붙어 있어 허벅지는 재지 못했어요. 다리를 어깨너비로 벌리고 찍어 주세요.')
+      if (!raw.hip) warnings.push('엉덩이 제외 (윤곽을 못 읽음)')
+      // 허벅지: 골반~무릎 사이 여러 높이에서 다리 한쪽의 너비를 재요. 다리를 벌리면 다리 중심이 골반 아래가 아니라
+      // 골반~무릎 선 위에 있어요. 두 다리가 붙어 하나로 잡힌 줄은 절반을 써요(떨어진 줄이 하나라도 있으면 그것만).
+      const legs = [[L.hipL, L.knL], [L.hipR, L.knR]].map(([h, k]) => [P(h), seen(k) ? P(k) : { x: P(h).x, y: P(h).y + 0.245 * statPx }])
+      const one = []
+      const both = []
+      for (const t of [0.3, 0.4, 0.5, 0.6]) {
+        const at = legs.map(([h, k]) => ({ x: h.x + (k.x - h.x) * t, y: h.y + (k.y - h.y) * t }))
+        for (const [n, c] of at.entries()) {
+          const px = rowWidth(mask, maskW, maskH, c.y * sy, c.x * sx)
+          if (!px) continue
+          const w = px / sx
+          const o = at[1 - n]
+          const joined = Array.from({ length: 21 }, (_, i) => c.x + ((o.x - c.x) * i) / 20)
+            .every((x) => mask[Math.round(c.y * sy) * maskW + Math.round(x * sx)] >= 0.5)
+          const leg = joined ? w / 2 : w
+          // 키의 4~15%를 벗어나면 다리가 아니라 손·배경이 섞인 것으로 보고 버려요.
+          if (leg > 0.04 * statPx && leg < 0.15 * statPx) (joined ? both : one).push({ w: leg, ...c })
+        }
+      }
+      const found = (one.length ? one : both).sort((a, b) => a.w - b.w)
+      if (found.length) {
+        const row = found[Math.floor(found.length / 2)]
+        raw.thigh = girth(row.w, DEPTH.thigh)
+        mark('thigh', { x: row.x - row.w / 2, y: row.y }, { x: row.x + row.w / 2, y: row.y })
+        if (!one.length) warnings.push('허벅지는 두 다리 폭의 절반으로 짐작 (정확도 낮음) → 다리 벌리기')
+      } else warnings.push('허벅지 못 잼 → 몸에 붙는 하의 입고 다리 벌리기')
     }
   } else {
-    warnings.push('사람 윤곽을 얻지 못해 둘레는 재지 못했어요.')
+    warnings.push('둘레 못 잼 (사람 윤곽을 못 찾음)')
   }
 
   // 허리가 가슴·엉덩이보다 넓게 나오면 헐렁한 옷이 잡힌 것으로 보고 허리는 쓰지 않아요.
   const wider = [raw.chest, raw.hip].filter(isNum)
   if (isNum(raw.waist) && wider.length && raw.waist > Math.max(...wider) * 1.05) {
     delete raw.waist
-    warnings.push('허리가 가슴·엉덩이보다 넓게 나와 헐렁한 옷 때문으로 보고 허리는 빼었어요. 몸에 붙는 옷을 입고 찍으면 더 정확해요.')
+    warnings.push('허리 제외 (헐렁한 옷) → 몸에 붙는 옷 입기')
   }
 
   const values = {}
@@ -213,6 +254,8 @@ export function measureFromPose({ landmarks, width, height, mask = null, maskW =
     scope, // 'full' | 'upper' | 'lower'
     anchors: { shoulderL: norm(shL), shoulderR: norm(shR), hipL: norm(P(L.hipL)), hipR: norm(P(L.hipR)), ankle: norm(mid(P(L.ankL), P(L.ankR))) },
     warnings,
+    marks,
+    distanceCm: Math.round(distanceCm),
   }
 }
 

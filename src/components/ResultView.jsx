@@ -130,7 +130,7 @@ export default function ResultView({ product: parsedProduct, profile, calibratio
 
       <FitComment result={shownResult} />
 
-      {!isShoes && result.recommendedSize && <FitWhy result={result} profile={profile} calibration={calibration} labelOf={labelOf} category={product.category} />}
+      {!isShoes && result.recommendedSize && <FitWhy result={result} profile={profile} calibration={calibration} labelOf={labelOf} category={product.category} name={product.name} />}
 
       <LearningNote learning={result.learning} onReset={onResetLearning} onExport={onExportLearning} />
 

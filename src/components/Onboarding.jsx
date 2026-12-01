@@ -82,6 +82,9 @@ function NumberStep({ label, unit, value, range, onChange }) {
   )
 }
 
+// 카메라로 잴 범위
+const SCAN_SCOPES = [['full', '전신', '머리~발끝'], ['upper', '상체', '머리~골반'], ['lower', '하체', '골반~발끝']]
+
 export default function Onboarding({ initial, onComplete, onCancel }) {
   // 입력 중에는 가슴·허리·엉덩이·허벅지를 단면으로 들고 있다가, 저장할 때(normalize) 둘레로 바꿔요.
   const [profile, setProfile] = useState(() => {
@@ -92,24 +95,29 @@ export default function Onboarding({ initial, onComplete, onCancel }) {
   })
   const [idx, setIdx] = useState(0)
   const [error, setError] = useState('')
-  const [cam, setCam] = useState(false)
+  const [cam, setCam] = useState(null) // 카메라로 재는 범위 ('full' | 'upper' | 'lower'), null이면 닫힘
+  const [pickScope, setPickScope] = useState(false)
   const [camMsg, setCamMsg] = useState('')
   const [busy, setBusy] = useState(false)
   const step = STEPS[idx]
 
-  // 카메라로 찍은 사진에서 어깨·가슴·허리·엉덩이를 재 칸에 채워요. 못 재면 이유 문장을 돌려줘 다시 찍게 해요.
-  async function measureShot(url) {
+  // 사진에서 치수를 재요(아직 반영 안 함). 못 재면 { fail: 이유 }.
+  async function measureShot(url, want = 'full') {
     const formula = estimateBody({ ...normalize(profile), measurements: {} }).values // 둘레
-    const r = measureFromPose({ ...(await detectPose(await loadImage(url))), heightCm: Number(profile.height), formula })
-    if (!r.ok) return r.reason
+    const pose = await detectPose(await loadImage(url))
+    const result = measureFromPose({ ...pose, heightCm: Number(profile.height), formula, want })
+    return result.ok ? { result, landmarks: pose.landmarks } : { fail: result.reason }
+  }
+
+  // 잰 값을 칸에 채워요
+  function applyMeasure(r) {
     setProfile((p) => {
       const m = { ...p.measurements }
       for (const k of ['shoulder', 'chest', 'waist', 'hip', 'thigh', 'arm', 'leg']) if (Number.isFinite(r.values[k])) m[k] = String(toSection(k, r.values[k]))
       return { ...p, measurements: m }
     })
-    setCamMsg(`사진으로 잰 값을 채웠어요(가슴·허리·엉덩이·허벅지는 단면). 옷 두께·자세에 따라 ±2~3cm 오차가 날 수 있어요.${r.warnings.length ? ` ${r.warnings.join(' ')}` : ''}`)
-    setTimeout(() => setCam(false), 1500)
-    return null
+    setCamMsg(['사진 값을 채웠어요 (오차 ±2~3cm)', ...r.warnings])
+    setCam(null)
   }
 
   // 올린 사진으로 재기: 카메라와 같은 방식으로 칸을 채워요. 실패하면 이유를 보여줘요.
@@ -120,8 +128,9 @@ export default function Onboarding({ initial, onComplete, onCancel }) {
     setBusy(true)
     setCamMsg('사진을 분석하는 중이에요…')
     try {
-      const reason = await measureShot(await fileToDataUrl(file))
-      if (reason) setCamMsg(reason)
+      const out = await measureShot(await fileToDataUrl(file))
+      if (out.fail) setCamMsg(out.fail)
+      else applyMeasure(out.result)
     } catch {
       setCamMsg('사진을 읽지 못했어요. 다른 사진으로 해 주세요.')
     }
@@ -249,17 +258,34 @@ export default function Onboarding({ initial, onComplete, onCancel }) {
         <>
           <h2 className="q-title">직접 잰 치수가 있나요?</h2>
           <p className="muted">선택 사항이에요. 비워두면 키·몸무게·체형으로 추정해요. 가슴·허리·엉덩이·허벅지는 사이즈표처럼 단면(줄자로 잰 둘레의 절반)으로 넣어요.</p>
-          <p className="muted small">사진이나 카메라로 대략 잴 수 있어요. 전신이 아니어도 돼요: 상체만 나오면 어깨·가슴·팔길이, 하체만 나오면 허리·엉덩이·허벅지·다리길이를 채워요. 사진은 이 브라우저 안에서만 분석해요.</p>
+          <p className="muted small">사진이나 카메라로 대략 잴 수 있어요. 사진은 이 브라우저 안에서만 분석해요.</p>
           <div className="bs-actions">
             <label className={`btn ${busy ? 'disabled' : ''}`}>
               사진 올려서 측정
               <input type="file" accept="image/*" hidden disabled={busy} onChange={onPhotoFile} />
             </label>
-            <button type="button" className="btn" disabled={busy} onClick={() => { setCamMsg(''); setCam(true) }}>카메라로 측정</button>
+            <button type="button" className="btn" disabled={busy} aria-expanded={pickScope} onClick={() => setPickScope((v) => !v)}>카메라로 측정</button>
             {profile.photoBody && <button type="button" className="btn text danger" onClick={() => set({ photoBody: null })}>예전 사진 추정값 지우기</button>}
           </div>
-          {camMsg && <p className="small muted" role="status">{camMsg}</p>}
-          {cam && <LiveCam onShot={measureShot} onClose={() => setCam(false)} />}
+          {pickScope && (
+            <div className="scan-pop" role="group" aria-label="카메라로 잴 범위">
+              {SCAN_SCOPES.map(([k, name, range]) => (
+                <button key={k} type="button" className="btn" onClick={() => { setCamMsg(''); setPickScope(false); setCam(k) }}>
+                  <b>{name}</b><span className="muted small">{range}</span>
+                </button>
+              ))}
+            </div>
+          )}
+          {Array.isArray(camMsg) ? (
+            // 측정 결과: '핵심 → 해결법'에서 핵심만 진하게 보여요.
+            <ul className="cam-notes small" role="status">
+              {camMsg.map((t) => {
+                const [key, fix] = t.split(' → ')
+                return <li key={t}><b>{key}</b>{fix && <span className="muted"> → {fix}</span>}</li>
+              })}
+            </ul>
+          ) : camMsg && <p className="small muted" role="status">{camMsg}</p>}
+          {cam && <LiveCam scope={cam} onMeasure={(url) => measureShot(url, cam)} onApply={applyMeasure} onClose={() => setCam(null)} />}
           <div className="measure-grid">
             {BODY_FIELDS.map((f) => (
               <label key={f.key} className="measure-field">

@@ -220,6 +220,26 @@ test('computeCalibration: ±6 제한, 1건이면 절반', () => {
   assert.deepEqual(computeCalibration([{ result: 'true', parts: { footWidth: 2 } }]), {})
 })
 
+test('parseProductHtml: 상품 사진 — ImageObject(contentUrl)·og 대체·주소 정규화', () => {
+  const page = (ld, metas = '') => `<!doctype html><html><head>${metas}<script type="application/ld+json">${JSON.stringify({ '@context': 'https://schema.org', '@type': 'Product', name: '가짜 다운', ...ld })}</script></head><body></body></html>`
+  const url = 'https://shop.example.com/products/1'
+  // 29CM 형태: image 가 [{ImageObject, contentUrl}] 배열 (예전엔 객체가 남아 null)
+  assert.equal(parseProductHtml(page({ image: [{ '@type': 'ImageObject', contentUrl: 'https://img.example.com/a.jpg', width: 1000 }] }), url).image, 'https://img.example.com/a.jpg')
+  assert.equal(parseProductHtml(page({ image: { '@type': 'ImageObject', url: 'https://img.example.com/b.jpg' } }), url).image, 'https://img.example.com/b.jpg')
+  assert.equal(parseProductHtml(page({ image: ['https://img.example.com/c.jpg', 'https://img.example.com/d.jpg'] }), url).image, 'https://img.example.com/c.jpg')
+  // JSON-LD 에서 못 읽으면 og:image → twitter:image
+  assert.equal(parseProductHtml(page({ image: [{ '@type': 'ImageObject' }] }, '<meta property="og:image" content="https://img.example.com/og.jpg">'), url).image, 'https://img.example.com/og.jpg')
+  assert.equal(parseProductHtml(page({}, '<meta name="twitter:image" content="https://img.example.com/tw.jpg">'), url).image, 'https://img.example.com/tw.jpg')
+  assert.equal(parseProductHtml(page({}, '<meta property="og:image:secure_url" content="https://img.example.com/s.jpg"><meta property="og:image" content="http://img.example.com/x.jpg">'), url).image, 'https://img.example.com/s.jpg')
+  // 주소 정규화: // → https, 상대 경로 → 절대, http → https, 위험한 형식은 버림
+  assert.equal(parseProductHtml(page({ image: '//img.example.com/e.jpg' }), url).image, 'https://img.example.com/e.jpg')
+  assert.equal(parseProductHtml(page({ image: '/static/f.jpg' }), url).image, 'https://shop.example.com/static/f.jpg')
+  assert.equal(parseProductHtml(page({ image: 'http://img.example.com/g.jpg' }), url).image, 'https://img.example.com/g.jpg')
+  assert.equal(parseProductHtml(page({ image: 'javascript:alert(1)' }), url).image, null)
+  assert.equal(parseProductHtml(page({ image: 'data:image/gif;base64,R0lGOD' }, '<meta property="og:image" content="https://img.example.com/og2.jpg">'), url).image, 'https://img.example.com/og2.jpg')
+  assert.equal(parseProductHtml(page({}), url).image, null)
+})
+
 test('parseProductHtml: JSON-LD 상품·리뷰 + 사이즈 표', () => {
   const html = `<!doctype html><html><head>
     <meta property="og:site_name" content="테스트몰">
@@ -6296,7 +6316,8 @@ test('웹 렌더: 결과 화면은 onTryOn이 있으면 가상 피팅 바로가�
   assert.ok(bottom.includes('상의·아우터만') && !bottom.includes('입어 보기'))
 })
 
-import { measureFromPose, anchorLayout, ellipseCircumference, rowWidth } from '../src/lib/photoBody.js'
+import { measureFromPose, anchorLayout, ellipseCircumference, rowWidth, perspectiveWidth } from '../src/lib/photoBody.js'
+import { checkPose as checkScopePose } from '../src/lib/poseCheck.js'
 
 // 가짜 정면 전신: 400×1000 사진, 키 175cm. 눈 y=100, 발뒤꿈치 y=900 → 사진 속 키 800/0.935 ≈ 855.6px → 0.2045cm/px
 function fakePose({ shoulderPx = 170, chestPx = 230, waistPx = 200, hipPx = 250, vis = 1, armGap = 600 } = {}) {
@@ -6307,6 +6328,7 @@ function fakePose({ shoulderPx = 170, chestPx = 230, waistPx = 200, hipPx = 250,
   set(2, 190, 100); set(5, 210, 100)
   set(11, 200 - shoulderPx / 2, 250); set(12, 200 + shoulderPx / 2, 250)
   set(23, 160, 550); set(24, 240, 550)
+  set(25, 165, 715); set(26, 235, 715)
   set(27, 170, 880); set(28, 230, 880); set(29, 170, 900); set(30, 230, 900)
   // 팔: 기본은 몸통에서 멀리(잘라내지 않음). armGap을 주면 팔 중심선 사이 거리를 그만큼으로
   const ax = armGap / 2
@@ -6330,7 +6352,7 @@ test('사진 체형 추정(가짜 관절·윤곽): 키로 축척을 잡아 어�
   assert.equal(r.ok, true)
   const cmPerPx = 175 / (800 / 0.935)
   assert.ok(Math.abs(r.raw.shoulder - 170 * cmPerPx * 1.27) <= 0.5, `어깨 ${r.raw.shoulder}`)
-  assert.ok(Math.abs(r.raw.chest - ellipseCircumference(230 * cmPerPx, 0.72) * 1.08) <= 0.5, `가슴 ${r.raw.chest}`)
+  assert.ok(Math.abs(r.raw.chest - ellipseCircumference(perspectiveWidth(230 * cmPerPx, 0.72, r.distanceCm), 0.72) * 1.08) <= 0.5, `가슴 ${r.raw.chest}`)
   assert.ok(r.raw.waist < r.raw.chest && r.raw.hip > r.raw.waist, '허리는 가장 좁고 엉덩이는 넓게')
   for (const k of ['shoulder', 'chest', 'waist', 'hip']) {
     assert.ok(r.values[k] >= formula[k] * 0.88 - 0.5 && r.values[k] <= formula[k] * 1.12 + 0.5, `${k} ±12%`)
@@ -6344,12 +6366,12 @@ test('사진 체형 추정(가짜 관절·윤곽): 키로 축척을 잡아 어�
   // 팔이 붙어 몸통이 너무 넓으면 허리는 빼고, 가슴은 비우지 않고 어깨너비로 짐작해 안내
   const arms = measureFromPose({ ...fakePose({ chestPx: 300, waistPx: 290 }), heightCm: 175, formula })
   assert.equal(arms.raw.waist, undefined)
-  assert.ok(Math.abs(arms.raw.chest - ellipseCircumference(170 * 0.95 * cmPerPx, 0.72) * 1.08) <= 0.5, `가슴 ${arms.raw.chest}`)
+  assert.ok(Math.abs(arms.raw.chest - ellipseCircumference(perspectiveWidth(170 * 0.95 * cmPerPx, 0.72, arms.distanceCm), 0.72) * 1.08) <= 0.5, `가슴 ${arms.raw.chest}`)
   assert.ok(arms.warnings.some((w) => w.includes('가슴은 어깨너비로 짐작')))
   // 팔이 허리 옆에 붙어 윤곽에 섞이면(허리 윤곽 280px) 두 팔 중심선 안쪽까지만 몸통으로 봐요
   const merged = measureFromPose({ ...fakePose({ waistPx: 250, armGap: 260 }), heightCm: 175, formula })
   const armHalfCm = (0.055 * (800 / 0.935) / 2) * cmPerPx
-  assert.ok(Math.abs(merged.raw.waist - ellipseCircumference(260 * cmPerPx - 2 * armHalfCm, 0.75)) <= 0.5, `허리 ${merged.raw.waist}`)
+  assert.ok(Math.abs(merged.raw.waist - ellipseCircumference(perspectiveWidth(260 * cmPerPx - 2 * armHalfCm, 0.75, merged.distanceCm), 0.75)) <= 0.5, `허리 ${merged.raw.waist}`)
   // 팔에 20% 넘게 가리면 그 부위는 빼고, 허리가 가슴·엉덩이보다 넓으면(헐렁한 옷) 허리를 빼요
   const hidden = measureFromPose({ ...fakePose({ waistPx: 280, armGap: 200 }), heightCm: 175, formula })
   assert.equal(hidden.raw.waist, undefined)
@@ -6391,6 +6413,36 @@ test('사진 체형 추정: 상체만 나오면 상체 치수만, 하체만 나�
   assert.ok(['waist', 'hip', 'thigh', 'leg'].every((k) => Number.isFinite(low.raw[k])), JSON.stringify(low.raw))
   assert.ok(!('shoulder' in low.raw) && !('chest' in low.raw) && !('arm' in low.raw))
   assert.ok(low.warnings.some((w) => w.includes('하체만')))
+  // 범위를 고르면 그쪽만 재고, 그쪽이 안 보이면 실패
+  const onlyUp = measureFromPose({ ...fakePose(), heightCm: 175, formula, want: 'upper' })
+  assert.equal(onlyUp.scope, 'upper')
+  assert.equal(onlyUp.raw.shoulder, full.raw.shoulder)
+  assert.ok(!('hip' in onlyUp.raw) && !('leg' in onlyUp.raw))
+  const onlyLow = measureFromPose({ ...fakePose(), heightCm: 175, formula, want: 'lower' })
+  assert.equal(onlyLow.raw.hip, full.raw.hip)
+  assert.ok(!('chest' in onlyLow.raw) && !('arm' in onlyLow.raw))
+  assert.equal(measureFromPose({ ...hide(fakePose(), [27, 28]), heightCm: 175, formula, want: 'lower' }).ok, false)
+  const noFeet = hide(fakePose(), [27, 28]).landmarks
+  assert.equal(checkScopePose(noFeet).code, 'feet')
+  assert.notEqual(checkScopePose(noFeet, 'upper').code, 'feet')
+  assert.notEqual(checkScopePose(hide(fakePose(), [2, 5, 11, 12]).landmarks, 'lower').code, 'upper')
+  // 잰 위치(선)와 추정 거리를 함께 돌려주고, 가까울수록 너비를 더 줄여 보정해요
+  assert.ok(['shoulder', 'chest', 'waist', 'hip', 'arm', 'leg'].every((k) => full.marks[k]?.length >= 2), Object.keys(full.marks).join())
+  assert.ok(full.distanceCm > 50 && full.distanceCm < 500, String(full.distanceCm))
+  assert.ok(perspectiveWidth(35, 0.72, 80) < perspectiveWidth(35, 0.72, 250) && perspectiveWidth(35, 0.72, 250) <= 35)
+  // 다리를 벌려 골반 바로 아래가 비어도(다리 중심이 골반~무릎 선) 허벅지를 재고, 두 다리가 붙으면 절반으로 짐작해요
+  const legPose = (spread, w) => {
+    const q = fakePose()
+    for (const [i, x, y] of [[25, 160 - spread, 770], [26, 240 + spread, 770]]) q.landmarks[i] = { x: x / 400, y: y / 1000, visibility: 1 }
+    for (let y = 600; y < 890; y++) {
+      q.mask.fill(0, y * 400, (y + 1) * 400)
+      for (const dir of [-1, 1]) { const c = 200 + dir * (40 + (spread * (y - 550)) / 220); for (let x = Math.round(c - w / 2); x < c + w / 2; x++) q.mask[y * 400 + x] = 1 }
+    }
+    return measureFromPose({ ...q, heightCm: 175, formula })
+  }
+  assert.ok(legPose(80, 60).raw.thigh > 0, '벌린 다리')
+  const touching = legPose(0, 90)
+  assert.ok(touching.raw.thigh > 0 && touching.warnings.some((w) => w.includes('절반')), '붙은 다리')
   // 상체도 하체도 안 보이면 실패
   assert.equal(measureFromPose({ ...hide(fakePose(), [11, 12, 27, 28]), heightCm: 175, formula }).ok, false)
 })
@@ -6888,6 +6940,23 @@ test('확장이 읽은 사이즈표·후기는 같은 상품 주소로 웹에 �
   let on
   const win = { location: { protocol: 'http:', origin: 'http://localhost:5173', hostname: 'localhost' }, addEventListener: (_, f) => (on = f), removeEventListener() {}, postMessage: (m) => { const url = parseSnapshotRequest(m); if (url) queueMicrotask(() => on({ source: win, origin: win.location.origin, data: makeSnapshotMessage(url, snap) })) } }
   assert.deepEqual(await requestSnapshot('https://musinsa.com/products/123', win), snap)
+})
+test('핏 그림 옷 모양은 상품명·카테고리를 따른다', async () => {
+  const { garmentKind: g } = await import('../src/lib/garmentKind.js')
+  assert.equal(g('경량 패딩 자켓', 'outer').type, 'jacket')
+  assert.equal(g('경량 패딩 자켓', 'outer').puffer, true)
+  assert.equal(g('울 싱글 코트', 'outer').type, 'coat')
+  assert.equal(g('오버핏 티셔츠', 'top').type, 'tee')
+  assert.equal(g('오버핏 티셔츠', 'top').short, true)
+  assert.equal(g('긴팔 티셔츠', 'top').short, false)
+  assert.equal(g('옥스포드 셔츠', 'top').type, 'shirt')
+  assert.equal(g('스웨트셔츠', 'top').type, 'sweat')
+  assert.equal(g('후드 티셔츠', 'top').type, 'hoodie')
+  assert.equal(g('후드 집업', 'top').type, 'jacket')
+  assert.equal(g('와이드 데님 팬츠', 'bottom').type, 'pants')
+  assert.equal(g('버뮤다 쇼츠', 'bottom').short, true)
+  assert.equal(g('플리츠 스커트', 'bottom').type, 'skirt')
+  assert.equal(g('니트 원피스', 'dress').type, 'dress')
 })
 test('옷장 항목은 사이즈표를 함께 담아 웹에서 다시 쓸 수 있어요', () => {
   const sizeChart = { unit: 'cm', headers: ['사이즈', '가슴'], rows: [['M', 55]], measures: { M: { chest: 110 } } }
