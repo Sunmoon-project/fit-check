@@ -43,7 +43,7 @@ export function grabFrame(video, mirror = false) {
  * marker: loadPose() 결과. onShot(): 찍을 때 불려요 — true를 돌려주면 끝, 아니면 다시 자세를 봐요.
  * onText(t): 화면 안내 문장, onCount(n): 3·2·1(0이면 숨김). 반환: 멈추는 함수.
  */
-export function runLiveScan({ video, marker, onShot, onText, onCount, speak, scope = 'full' }) {
+export function runLiveScan({ video, marker, onShot, onText, onCount, speak, scope = 'full', onPose }) {
   let alive = true
   let timer = null
   let prev = null
@@ -64,6 +64,7 @@ export function runLiveScan({ video, marker, onShot, onText, onCount, speak, sco
         lms = out.landmarks?.[0] || null
       }
     } catch {}
+    onPose?.(lms)
     const c = checkPose(lms, scope)
     const now = Date.now()
     if (!c.ok) {

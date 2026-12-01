@@ -29,6 +29,11 @@ const half = (v) => Math.round(v * 2) / 2
 const mid = (a, b) => ({ x: (a.x + b.x) / 2, y: (a.y + b.y) / 2 })
 const dist = (a, b) => Math.hypot(a.x - b.x, a.y - b.y)
 
+// 거리 보정: 카메라 화각을 몰라 긴 변 65도로 가정해요 (ponytail: 기기별 초점거리를 알 수 있으면 FOCAL만 바꾸면 돼요).
+const FOCAL = 0.785 // 초점거리(px) ÷ 사진 긴 변(px)
+// 가까이서 찍으면 몸의 앞뒤 두께(반두께 b) 때문에 윤곽이 실제보다 넓게 보여요: 실제 너비 = 보이는 너비 × √(1 − (b/거리)²)
+export const perspectiveWidth = (wCm, depthRatio, distCm) => wCm * Math.sqrt(1 - Math.min(0.5, (wCm * depthRatio) / 2 / distCm) ** 2)
+
 // 타원 둘레 (라마누잔 근사)
 export function ellipseCircumference(width, depthRatio) {
   const a = width / 2
@@ -103,8 +108,13 @@ export function measureFromPose({ landmarks, width, height, mask = null, maskW =
   if (!(statPx > height * (up && lo ? 0.3 : 0.2))) return { ok: false, reason: '사람이 너무 작게 나왔어요. 화면을 거의 채우도록 찍어 주세요.' }
   const cmPerPx = heightCm / statPx
 
+  // 카메라까지 추정 거리(cm): 1px가 몇 cm인지 × 초점거리(px)
+  const distanceCm = cmPerPx * FOCAL * Math.max(width, height)
   const warnings = []
   const raw = {}
+  const marks = {} // 부위별로 잰 위치 (사진 대비 0~1 점들): 화면에 선과 cm를 그려요
+  const mark = (k, ...pts) => { marks[k] = pts.map((p) => ({ x: p.x / width, y: p.y / height })) }
+  const girth = (wPx, depth) => ellipseCircumference(perspectiveWidth(wPx * cmPerPx, depth, distanceCm), depth)
   const shL = P(L.shL)
   const shR = P(L.shR)
   const shC = mid(shL, shR)
@@ -114,6 +124,10 @@ export function measureFromPose({ landmarks, width, height, mask = null, maskW =
     if (Math.min(tilt, 180 - tilt) > 8) warnings.push('어깨가 기울어짐 → 똑바로 서기')
     if (shPx < dist(P(L.hipL), P(L.hipR)) * 1.1) warnings.push('몸이 옆으로 돌아감 → 정면 보기')
     raw.shoulder = shPx * cmPerPx * SHOULDER_K
+    const wide = (p) => ({ x: shC.x + (p.x - shC.x) * SHOULDER_K, y: p.y })
+    mark('shoulder', wide(shL), wide(shR))
+    const side = [[L.shL, L.elL, L.wrL], [L.shR, L.elR, L.wrR]].find((a) => a.every(seen))
+    if (side) mark('arm', ...side.map(P))
     // 팔길이: 어깨 관절~팔꿈치~손목 길이. 팔꿈치·손목이 한쪽이라도 보여야 하고, 양쪽이 보이면 평균이에요.
     const armLen = (s, e, w) => (seen(s) && seen(e) && seen(w) ? (dist(P(s), P(e)) + dist(P(e), P(w))) * cmPerPx : null)
     const arms = [armLen(L.shL, L.elL, L.wrL), armLen(L.shR, L.elR, L.wrR)].filter(isNum)
@@ -124,6 +138,7 @@ export function measureFromPose({ landmarks, width, height, mask = null, maskW =
     // 다리길이: 골반 관절~발목 거리에서 가랑이~바닥 길이로 환산
     const ank = mid(P(L.ankL), P(L.ankR))
     raw.leg = dist(hipC, ank) * cmPerPx * LEG_K
+    mark('leg', P(L.hipL), mid(P(L.hipL), P(L.ankL)), P(L.ankL))
   }
   if (scope === 'upper') warnings.push('상체만 측정 (어깨·가슴·팔길이)')
   if (scope === 'lower') warnings.push('하체만 측정 (허리·엉덩이·허벅지·다리길이)')
@@ -161,11 +176,12 @@ export function measureFromPose({ landmarks, width, height, mask = null, maskW =
             w = inner
           }
         }
-        if (w > 0) ws.push(w)
+        if (w > 0) ws.push({ w, cx, y })
       }
       if (!ws.length) continue
-      ws.sort((a, b) => a - b)
-      let wPx = part === 'waist' ? ws[0] : part === 'hip' ? ws[ws.length - 1] : ws[Math.floor(ws.length / 2)]
+      ws.sort((a, b) => a.w - b.w)
+      const row = part === 'waist' ? ws[0] : part === 'hip' ? ws[ws.length - 1] : ws[Math.floor(ws.length / 2)]
+      let wPx = row.w
       // 팔이 몸통에 붙어 윤곽의 20% 넘게 잘라냈거나 너비가 어깨 관절 거리의 1.45배를 넘으면 그 높이 윤곽은 믿기 어려워요.
       const armBlocked = cutMax > 0.2 || (up && part !== 'hip' && wPx > shPx * 1.45)
       if (armBlocked) {
@@ -178,7 +194,8 @@ export function measureFromPose({ landmarks, width, height, mask = null, maskW =
           continue
         }
       }
-      raw[part] = ellipseCircumference(wPx * cmPerPx, DEPTH[part]) * GIRTH_K[part]
+      raw[part] = girth(wPx, DEPTH[part]) * GIRTH_K[part]
+      mark(part, { x: row.cx - wPx / 2, y: row.y }, { x: row.cx + wPx / 2, y: row.y })
     }
     if (lower) {
       // 허벅지: 가랑이 바로 아래 높이에서 다리 한쪽의 너비를 재요. 두 다리가 붙어 하나로 잡히면 쓰지 않아요.
@@ -186,8 +203,11 @@ export function measureFromPose({ landmarks, width, height, mask = null, maskW =
       const hipW = dist(P(L.hipL), P(L.hipR))
       const ws = [L.hipL, L.hipR].map((i) => rowWidth(mask, maskW, maskH, y * sy, P(i).x * sx)).filter(isNum).map((w) => w / sx)
       const w = ws.length ? ws.reduce((a, b) => a + b, 0) / ws.length : 0
-      if (w > 0 && w < hipW * 0.9) raw.thigh = ellipseCircumference(w * cmPerPx, DEPTH.thigh)
-      else warnings.push('허벅지 못 잼 → 다리를 어깨너비로 벌리기')
+      if (w > 0 && w < hipW * 0.9) {
+        raw.thigh = girth(w, DEPTH.thigh)
+        const cx = P(L.hipL).x
+        mark('thigh', { x: cx - w / 2, y }, { x: cx + w / 2, y })
+      } else warnings.push('허벅지 못 잼 → 다리를 어깨너비로 벌리기')
     }
   } else {
     warnings.push('둘레 못 잼 (사람 윤곽을 못 찾음)')
@@ -217,6 +237,8 @@ export function measureFromPose({ landmarks, width, height, mask = null, maskW =
     scope, // 'full' | 'upper' | 'lower'
     anchors: { shoulderL: norm(shL), shoulderR: norm(shR), hipL: norm(P(L.hipL)), hipR: norm(P(L.hipR)), ankle: norm(mid(P(L.ankL), P(L.ankR))) },
     warnings,
+    marks,
+    distanceCm: Math.round(distanceCm),
   }
 }
 

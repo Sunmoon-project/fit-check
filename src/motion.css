@@ -193,6 +193,23 @@ details[open] > summary::after { transform: translateY(1px) rotate(-135deg); }
 .bs-count { position: absolute; inset: 0; display: grid; place-items: center; font-size: 96px; font-weight: 800; color: #fff; text-shadow: 0 4px 24px rgba(0, 0, 0, .5); animation: fc-count 1s var(--e) both; }
 .bs-cam-tip { max-width: min(92vw, 480px); text-align: center; color: #d4d4d8; margin: 0; }
 .bs-cam-actions { display: flex; gap: 8px; }
+.bs-cam-stage img, .bs-skel { position: absolute; inset: 0; width: 100%; height: 100%; }
+.bs-cam-stage img { object-fit: contain; }
+.bs-skel { pointer-events: none; }
+.bs-skel line { stroke: rgba(255, 255, 255, .85); stroke-linecap: round; }
+.bs-skel circle { fill: #fff; }
+.bs-mark polyline { fill: none; stroke: var(--c, #3182f6); stroke-linecap: round; stroke-linejoin: round; }
+.bs-mark text { fill: #fff; stroke: rgba(0, 0, 0, .75); paint-order: stroke; font-weight: 700; }
+.bs-mark-chest { --c: #12b886; } .bs-mark-waist { --c: #f59f00; } .bs-mark-hip { --c: #f06595; } .bs-mark-thigh { --c: #be4bdb; } .bs-mark-arm { --c: #22b8cf; } .bs-mark-leg { --c: #ff6b6b; }
+.bs-cam-tip p { margin: 0 0 4px; }
+.bs-cam .btn.primary { background: #fff; color: #18181b; }
+/* '카메라로 측정'을 누르면 범위 버튼이 차례로 튀어나와요 */
+.scan-pop { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 8px; }
+.scan-pop .btn { display: flex; flex-direction: column; align-items: center; gap: 2px; min-width: 96px; transform-origin: top center; animation: scan-pop .42s cubic-bezier(.34, 1.45, .64, 1) both; }
+.scan-pop .btn:nth-child(2) { animation-delay: .06s; }
+.scan-pop .btn:nth-child(3) { animation-delay: .12s; }
+@keyframes scan-pop { from { opacity: 0; transform: translateY(-12px) scale(.8); } }
+@media (prefers-reduced-motion: reduce) { .scan-pop .btn { animation: none; } }
 .bs-cam .btn.ghost { color: #fff; border-color: rgba(255, 255, 255, .4); background: transparent; }
 .tryon-garment { transition: left .5s var(--e), top .5s var(--e), width .5s var(--e); }
 @media (max-width: 560px) { .bs-result { grid-template-columns: 1fr; } }

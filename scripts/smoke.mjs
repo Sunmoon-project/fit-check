@@ -6296,7 +6296,7 @@ test('웹 렌더: 결과 화면은 onTryOn이 있으면 가상 피팅 바로가�
   assert.ok(bottom.includes('상의·아우터만') && !bottom.includes('입어 보기'))
 })
 
-import { measureFromPose, anchorLayout, ellipseCircumference, rowWidth } from '../src/lib/photoBody.js'
+import { measureFromPose, anchorLayout, ellipseCircumference, rowWidth, perspectiveWidth } from '../src/lib/photoBody.js'
 import { checkPose as checkScopePose } from '../src/lib/poseCheck.js'
 
 // 가짜 정면 전신: 400×1000 사진, 키 175cm. 눈 y=100, 발뒤꿈치 y=900 → 사진 속 키 800/0.935 ≈ 855.6px → 0.2045cm/px
@@ -6331,7 +6331,7 @@ test('사진 체형 추정(가짜 관절·윤곽): 키로 축척을 잡아 어�
   assert.equal(r.ok, true)
   const cmPerPx = 175 / (800 / 0.935)
   assert.ok(Math.abs(r.raw.shoulder - 170 * cmPerPx * 1.27) <= 0.5, `어깨 ${r.raw.shoulder}`)
-  assert.ok(Math.abs(r.raw.chest - ellipseCircumference(230 * cmPerPx, 0.72) * 1.08) <= 0.5, `가슴 ${r.raw.chest}`)
+  assert.ok(Math.abs(r.raw.chest - ellipseCircumference(perspectiveWidth(230 * cmPerPx, 0.72, r.distanceCm), 0.72) * 1.08) <= 0.5, `가슴 ${r.raw.chest}`)
   assert.ok(r.raw.waist < r.raw.chest && r.raw.hip > r.raw.waist, '허리는 가장 좁고 엉덩이는 넓게')
   for (const k of ['shoulder', 'chest', 'waist', 'hip']) {
     assert.ok(r.values[k] >= formula[k] * 0.88 - 0.5 && r.values[k] <= formula[k] * 1.12 + 0.5, `${k} ±12%`)
@@ -6345,12 +6345,12 @@ test('사진 체형 추정(가짜 관절·윤곽): 키로 축척을 잡아 어�
   // 팔이 붙어 몸통이 너무 넓으면 허리는 빼고, 가슴은 비우지 않고 어깨너비로 짐작해 안내
   const arms = measureFromPose({ ...fakePose({ chestPx: 300, waistPx: 290 }), heightCm: 175, formula })
   assert.equal(arms.raw.waist, undefined)
-  assert.ok(Math.abs(arms.raw.chest - ellipseCircumference(170 * 0.95 * cmPerPx, 0.72) * 1.08) <= 0.5, `가슴 ${arms.raw.chest}`)
+  assert.ok(Math.abs(arms.raw.chest - ellipseCircumference(perspectiveWidth(170 * 0.95 * cmPerPx, 0.72, arms.distanceCm), 0.72) * 1.08) <= 0.5, `가슴 ${arms.raw.chest}`)
   assert.ok(arms.warnings.some((w) => w.includes('가슴은 어깨너비로 짐작')))
   // 팔이 허리 옆에 붙어 윤곽에 섞이면(허리 윤곽 280px) 두 팔 중심선 안쪽까지만 몸통으로 봐요
   const merged = measureFromPose({ ...fakePose({ waistPx: 250, armGap: 260 }), heightCm: 175, formula })
   const armHalfCm = (0.055 * (800 / 0.935) / 2) * cmPerPx
-  assert.ok(Math.abs(merged.raw.waist - ellipseCircumference(260 * cmPerPx - 2 * armHalfCm, 0.75)) <= 0.5, `허리 ${merged.raw.waist}`)
+  assert.ok(Math.abs(merged.raw.waist - ellipseCircumference(perspectiveWidth(260 * cmPerPx - 2 * armHalfCm, 0.75, merged.distanceCm), 0.75)) <= 0.5, `허리 ${merged.raw.waist}`)
   // 팔에 20% 넘게 가리면 그 부위는 빼고, 허리가 가슴·엉덩이보다 넓으면(헐렁한 옷) 허리를 빼요
   const hidden = measureFromPose({ ...fakePose({ waistPx: 280, armGap: 200 }), heightCm: 175, formula })
   assert.equal(hidden.raw.waist, undefined)
@@ -6405,6 +6405,10 @@ test('사진 체형 추정: 상체만 나오면 상체 치수만, 하체만 나�
   assert.equal(checkScopePose(noFeet).code, 'feet')
   assert.notEqual(checkScopePose(noFeet, 'upper').code, 'feet')
   assert.notEqual(checkScopePose(hide(fakePose(), [2, 5, 11, 12]).landmarks, 'lower').code, 'upper')
+  // 잰 위치(선)와 추정 거리를 함께 돌려주고, 가까울수록 너비를 더 줄여 보정해요
+  assert.ok(['shoulder', 'chest', 'waist', 'hip', 'arm', 'leg'].every((k) => full.marks[k]?.length >= 2), Object.keys(full.marks).join())
+  assert.ok(full.distanceCm > 50 && full.distanceCm < 500, String(full.distanceCm))
+  assert.ok(perspectiveWidth(35, 0.72, 80) < perspectiveWidth(35, 0.72, 250) && perspectiveWidth(35, 0.72, 250) <= 35)
   // 상체도 하체도 안 보이면 실패
   assert.equal(measureFromPose({ ...hide(fakePose(), [11, 12, 27, 28]), heightCm: 175, formula }).ok, false)
 })
