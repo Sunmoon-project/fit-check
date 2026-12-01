@@ -107,7 +107,7 @@ export default function Onboarding({ initial, onComplete, onCancel }) {
       for (const k of ['shoulder', 'chest', 'waist', 'hip', 'thigh', 'arm', 'leg']) if (Number.isFinite(r.values[k])) m[k] = String(toSection(k, r.values[k]))
       return { ...p, measurements: m }
     })
-    setCamMsg(`사진으로 잰 값을 채웠어요(가슴·허리·엉덩이·허벅지는 단면). 옷 두께·자세에 따라 ±2~3cm 오차가 날 수 있어요.${r.warnings.length ? ` ${r.warnings.join(' ')}` : ''}`)
+    setCamMsg(['사진 값을 채웠어요 (오차 ±2~3cm)', ...r.warnings])
     setTimeout(() => setCam(false), 1500)
     return null
   }
@@ -258,7 +258,15 @@ export default function Onboarding({ initial, onComplete, onCancel }) {
             <button type="button" className="btn" disabled={busy} onClick={() => { setCamMsg(''); setCam(true) }}>카메라로 측정</button>
             {profile.photoBody && <button type="button" className="btn text danger" onClick={() => set({ photoBody: null })}>예전 사진 추정값 지우기</button>}
           </div>
-          {camMsg && <p className="small muted" role="status">{camMsg}</p>}
+          {Array.isArray(camMsg) ? (
+            // 측정 결과: '핵심 → 해결법'에서 핵심만 진하게 보여요.
+            <ul className="cam-notes small" role="status">
+              {camMsg.map((t) => {
+                const [key, fix] = t.split(' → ')
+                return <li key={t}><b>{key}</b>{fix && <span className="muted"> → {fix}</span>}</li>
+              })}
+            </ul>
+          ) : camMsg && <p className="small muted" role="status">{camMsg}</p>}
           {cam && <LiveCam onShot={measureShot} onClose={() => setCam(false)} />}
           <div className="measure-grid">
             {BODY_FIELDS.map((f) => (

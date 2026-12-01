@@ -336,3 +336,6 @@ details[open] > summary::after { transform: translateY(1px) rotate(-135deg); }
 .wd-star:hover { background: color-mix(in srgb, #e0a800 14%, transparent); color: #e0a800; }
 .wd-star.on { color: #e0a800; }
 .wd-star:active { transform: scale(.88); }
+
+/* 사진 측정 결과 안내: 한 줄에 하나씩 */
+.cam-notes { margin: 12px 0; padding-left: 18px; line-height: 1.8; }
