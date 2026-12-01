@@ -5,7 +5,7 @@
 // - 결과는 키·몸무게 공식값과 섞고 공식값의 ±MAX_DEV 안으로 묶어요. 옷 두께·자세·렌즈 왜곡 때문에 오차가 커서 '사진 추정'으로만 써요.
 // 상수는 앱의 공식 추정값과 평균 체형에서 맞도록 정한 휴리스틱이고, 실제 줄자 측정으로 검증하지 않았어요.
 
-const L = { nose: 0, eyeL: 2, eyeR: 5, shL: 11, shR: 12, elL: 13, elR: 14, wrL: 15, wrR: 16, hipL: 23, hipR: 24, ankL: 27, ankR: 28, heelL: 29, heelR: 30 }
+const L = { nose: 0, eyeL: 2, eyeR: 5, shL: 11, shR: 12, elL: 13, elR: 14, wrL: 15, wrR: 16, hipL: 23, hipR: 24, knL: 25, knR: 26, ankL: 27, ankR: 28, heelL: 29, heelR: 30 }
 const EYE_RATIO = 0.935 // 눈높이 ≈ 키의 93.5%
 const ANKLE_RATIO = 0.045 // 발목 높이 ≈ 키의 4.5%
 const SHOULDER_K = 1.27
@@ -198,16 +198,33 @@ export function measureFromPose({ landmarks, width, height, mask = null, maskW =
       mark(part, { x: row.cx - wPx / 2, y: row.y }, { x: row.cx + wPx / 2, y: row.y })
     }
     if (lower) {
-      // 허벅지: 가랑이 바로 아래 높이에서 다리 한쪽의 너비를 재요. 두 다리가 붙어 하나로 잡히면 쓰지 않아요.
-      const y = hipC.y + 0.1 * statPx
-      const hipW = dist(P(L.hipL), P(L.hipR))
-      const ws = [L.hipL, L.hipR].map((i) => rowWidth(mask, maskW, maskH, y * sy, P(i).x * sx)).filter(isNum).map((w) => w / sx)
-      const w = ws.length ? ws.reduce((a, b) => a + b, 0) / ws.length : 0
-      if (w > 0 && w < hipW * 0.9) {
-        raw.thigh = girth(w, DEPTH.thigh)
-        const cx = P(L.hipL).x
-        mark('thigh', { x: cx - w / 2, y }, { x: cx + w / 2, y })
-      } else warnings.push('허벅지 못 잼 → 다리를 어깨너비로 벌리기')
+      if (!raw.hip) warnings.push('엉덩이 제외 (윤곽을 못 읽음)')
+      // 허벅지: 골반~무릎 사이 여러 높이에서 다리 한쪽의 너비를 재요. 다리를 벌리면 다리 중심이 골반 아래가 아니라
+      // 골반~무릎 선 위에 있어요. 두 다리가 붙어 하나로 잡힌 줄은 절반을 써요(떨어진 줄이 하나라도 있으면 그것만).
+      const legs = [[L.hipL, L.knL], [L.hipR, L.knR]].map(([h, k]) => [P(h), seen(k) ? P(k) : { x: P(h).x, y: P(h).y + 0.245 * statPx }])
+      const one = []
+      const both = []
+      for (const t of [0.3, 0.4, 0.5, 0.6]) {
+        const at = legs.map(([h, k]) => ({ x: h.x + (k.x - h.x) * t, y: h.y + (k.y - h.y) * t }))
+        for (const [n, c] of at.entries()) {
+          const px = rowWidth(mask, maskW, maskH, c.y * sy, c.x * sx)
+          if (!px) continue
+          const w = px / sx
+          const o = at[1 - n]
+          const joined = Array.from({ length: 21 }, (_, i) => c.x + ((o.x - c.x) * i) / 20)
+            .every((x) => mask[Math.round(c.y * sy) * maskW + Math.round(x * sx)] >= 0.5)
+          const leg = joined ? w / 2 : w
+          // 키의 4~15%를 벗어나면 다리가 아니라 손·배경이 섞인 것으로 보고 버려요.
+          if (leg > 0.04 * statPx && leg < 0.15 * statPx) (joined ? both : one).push({ w: leg, ...c })
+        }
+      }
+      const found = (one.length ? one : both).sort((a, b) => a.w - b.w)
+      if (found.length) {
+        const row = found[Math.floor(found.length / 2)]
+        raw.thigh = girth(row.w, DEPTH.thigh)
+        mark('thigh', { x: row.x - row.w / 2, y: row.y }, { x: row.x + row.w / 2, y: row.y })
+        if (!one.length) warnings.push('허벅지는 두 다리 폭의 절반으로 짐작 (정확도 낮음) → 다리 벌리기')
+      } else warnings.push('허벅지 못 잼 → 몸에 붙는 하의 입고 다리 벌리기')
     }
   } else {
     warnings.push('둘레 못 잼 (사람 윤곽을 못 찾음)')

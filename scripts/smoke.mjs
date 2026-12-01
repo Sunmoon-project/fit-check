@@ -6308,6 +6308,7 @@ function fakePose({ shoulderPx = 170, chestPx = 230, waistPx = 200, hipPx = 250,
   set(2, 190, 100); set(5, 210, 100)
   set(11, 200 - shoulderPx / 2, 250); set(12, 200 + shoulderPx / 2, 250)
   set(23, 160, 550); set(24, 240, 550)
+  set(25, 165, 715); set(26, 235, 715)
   set(27, 170, 880); set(28, 230, 880); set(29, 170, 900); set(30, 230, 900)
   // 팔: 기본은 몸통에서 멀리(잘라내지 않음). armGap을 주면 팔 중심선 사이 거리를 그만큼으로
   const ax = armGap / 2
@@ -6409,6 +6410,19 @@ test('사진 체형 추정: 상체만 나오면 상체 치수만, 하체만 나�
   assert.ok(['shoulder', 'chest', 'waist', 'hip', 'arm', 'leg'].every((k) => full.marks[k]?.length >= 2), Object.keys(full.marks).join())
   assert.ok(full.distanceCm > 50 && full.distanceCm < 500, String(full.distanceCm))
   assert.ok(perspectiveWidth(35, 0.72, 80) < perspectiveWidth(35, 0.72, 250) && perspectiveWidth(35, 0.72, 250) <= 35)
+  // 다리를 벌려 골반 바로 아래가 비어도(다리 중심이 골반~무릎 선) 허벅지를 재고, 두 다리가 붙으면 절반으로 짐작해요
+  const legPose = (spread, w) => {
+    const q = fakePose()
+    for (const [i, x, y] of [[25, 160 - spread, 770], [26, 240 + spread, 770]]) q.landmarks[i] = { x: x / 400, y: y / 1000, visibility: 1 }
+    for (let y = 600; y < 890; y++) {
+      q.mask.fill(0, y * 400, (y + 1) * 400)
+      for (const dir of [-1, 1]) { const c = 200 + dir * (40 + (spread * (y - 550)) / 220); for (let x = Math.round(c - w / 2); x < c + w / 2; x++) q.mask[y * 400 + x] = 1 }
+    }
+    return measureFromPose({ ...q, heightCm: 175, formula })
+  }
+  assert.ok(legPose(80, 60).raw.thigh > 0, '벌린 다리')
+  const touching = legPose(0, 90)
+  assert.ok(touching.raw.thigh > 0 && touching.warnings.some((w) => w.includes('절반')), '붙은 다리')
   // 상체도 하체도 안 보이면 실패
   assert.equal(measureFromPose({ ...hide(fakePose(), [11, 12, 27, 28]), heightCm: 175, formula }).ok, false)
 })
