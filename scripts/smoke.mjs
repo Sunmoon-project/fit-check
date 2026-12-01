@@ -220,6 +220,26 @@ test('computeCalibration: ±6 제한, 1건이면 절반', () => {
   assert.deepEqual(computeCalibration([{ result: 'true', parts: { footWidth: 2 } }]), {})
 })
 
+test('parseProductHtml: 상품 사진 — ImageObject(contentUrl)·og 대체·주소 정규화', () => {
+  const page = (ld, metas = '') => `<!doctype html><html><head>${metas}<script type="application/ld+json">${JSON.stringify({ '@context': 'https://schema.org', '@type': 'Product', name: '가짜 다운', ...ld })}</script></head><body></body></html>`
+  const url = 'https://shop.example.com/products/1'
+  // 29CM 형태: image 가 [{ImageObject, contentUrl}] 배열 (예전엔 객체가 남아 null)
+  assert.equal(parseProductHtml(page({ image: [{ '@type': 'ImageObject', contentUrl: 'https://img.example.com/a.jpg', width: 1000 }] }), url).image, 'https://img.example.com/a.jpg')
+  assert.equal(parseProductHtml(page({ image: { '@type': 'ImageObject', url: 'https://img.example.com/b.jpg' } }), url).image, 'https://img.example.com/b.jpg')
+  assert.equal(parseProductHtml(page({ image: ['https://img.example.com/c.jpg', 'https://img.example.com/d.jpg'] }), url).image, 'https://img.example.com/c.jpg')
+  // JSON-LD 에서 못 읽으면 og:image → twitter:image
+  assert.equal(parseProductHtml(page({ image: [{ '@type': 'ImageObject' }] }, '<meta property="og:image" content="https://img.example.com/og.jpg">'), url).image, 'https://img.example.com/og.jpg')
+  assert.equal(parseProductHtml(page({}, '<meta name="twitter:image" content="https://img.example.com/tw.jpg">'), url).image, 'https://img.example.com/tw.jpg')
+  assert.equal(parseProductHtml(page({}, '<meta property="og:image:secure_url" content="https://img.example.com/s.jpg"><meta property="og:image" content="http://img.example.com/x.jpg">'), url).image, 'https://img.example.com/s.jpg')
+  // 주소 정규화: // → https, 상대 경로 → 절대, http → https, 위험한 형식은 버림
+  assert.equal(parseProductHtml(page({ image: '//img.example.com/e.jpg' }), url).image, 'https://img.example.com/e.jpg')
+  assert.equal(parseProductHtml(page({ image: '/static/f.jpg' }), url).image, 'https://shop.example.com/static/f.jpg')
+  assert.equal(parseProductHtml(page({ image: 'http://img.example.com/g.jpg' }), url).image, 'https://img.example.com/g.jpg')
+  assert.equal(parseProductHtml(page({ image: 'javascript:alert(1)' }), url).image, null)
+  assert.equal(parseProductHtml(page({ image: 'data:image/gif;base64,R0lGOD' }, '<meta property="og:image" content="https://img.example.com/og2.jpg">'), url).image, 'https://img.example.com/og2.jpg')
+  assert.equal(parseProductHtml(page({}), url).image, null)
+})
+
 test('parseProductHtml: JSON-LD 상품·리뷰 + 사이즈 표', () => {
   const html = `<!doctype html><html><head>
     <meta property="og:site_name" content="테스트몰">

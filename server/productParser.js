@@ -61,6 +61,16 @@ function first(v) {
   return Array.isArray(v) ? v[0] : v
 }
 
+// JSON-LD image 는 문자열·배열·ImageObject({url} 또는 {contentUrl}) 모두 올 수 있어요.
+// (29CM 는 [{"@type":"ImageObject","contentUrl":...}] 라 예전에는 객체가 그대로 남아 사진이 null 이 됐어요.)
+function ldImageUrl(v) {
+  for (const x of Array.isArray(v) ? v : [v]) {
+    const u = typeof x === 'string' ? x : x?.url || x?.contentUrl
+    if (typeof u === 'string' && u.trim()) return u.trim()
+  }
+  return null
+}
+
 function formatPrice(offer) {
   const o = first(offer)
   if (!o) return null
@@ -69,6 +79,18 @@ function formatPrice(offer) {
   const n = Number(p)
   if (Number.isNaN(n)) return String(p)
   return (o.priceCurrency && o.priceCurrency !== 'KRW' ? o.priceCurrency + ' ' : '') + n.toLocaleString('ko-KR') + (o.priceCurrency && o.priceCurrency !== 'KRW' ? '' : '원')
+}
+
+// '//cdn…'·상대 경로를 절대 주소로, http 는 https 로 올려요 (혼합 콘텐츠 차단 방지). 그 밖의 형식은 버려요.
+function safeImageUrl(image, pageUrl) {
+  if (typeof image !== 'string') return null
+  try {
+    const u = new URL(image, pageUrl)
+    if (u.protocol === 'http:') u.protocol = 'https:'
+    return u.protocol === 'https:' ? u.toString() : null
+  } catch {
+    return null
+  }
 }
 
 // ---------- 전체 ----------
@@ -81,7 +103,8 @@ export function parseProductHtml(html, pageUrl) {
 
   // 쇼핑몰 이름뿐인 제목('[W CONCEPT]')은 건너뛰어요 (확장과 같은 규칙)
   const name = [product?.name, meta('og:title'), $('h1').first().text(), $('title').text()].map((x) => String(x || '').replace(/\s+/g, ' ').trim()).find((x) => x && !SITE_ONLY_NAME_RE.test(x)) || ''
-  const image = first(product?.image)?.url || first(product?.image) || meta('og:image') || null
+  // 후보를 차례로 정규화해서 쓸 수 있는 첫 주소를 써요 (JSON-LD 가 data:·javascript: 자리표시자여도 og:image 로 넘어가요)
+  const imageCandidates = [ldImageUrl(product?.image), meta('og:image:secure_url'), meta('og:image'), meta('twitter:image')]
   const price = formatPrice(product?.offers) || (meta('product:price:amount') ? Number(meta('product:price:amount')).toLocaleString('ko-KR') + '원' : null)
   const mall = meta('og:site_name') || new URL(pageUrl).hostname.replace(/^www\./, '')
 
@@ -147,7 +170,7 @@ export function parseProductHtml(html, pageUrl) {
     categoryCandidates: cls.candidates,
     price,
     prices: prices.best ? prices : null,
-    image: typeof image === 'string' ? new URL(image, pageUrl).toString() : null,
+    image: imageCandidates.map((c) => safeImageUrl(c, pageUrl)).find(Boolean) || null,
     emoji: CATEGORY_EMOJI[category],
     rating,
     sizeChart: sizeChart ? { unit: sizeChart.unit, headers: sizeChart.headers, rows: sizeChart.rows, measures: sizeChart.measures } : null,
