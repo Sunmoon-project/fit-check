@@ -11,7 +11,7 @@
     "preview": "vite preview",
     "start": "node server/start.js",
     "serve": "node server/standalone.js",
-    "icons": "node scripts/makePwaIcons.mjs",
+    "icons": "node scripts/makeIcons.mjs",
     "smoke": "node scripts/smoke.mjs && node scripts/smokeImageSearch.mjs",
     "validate:fit": "node scripts/validateFit.mjs",
     "check:fit": "node scripts/checkPreferredFit.mjs",

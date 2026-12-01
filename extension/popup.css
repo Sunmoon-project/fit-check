@@ -1,5 +1,6 @@
 :root{--ink:#18181b;--sub:#52525b;--mute:#71717a;--line:#e4e4e7;--soft:#f4f4f5;--e:cubic-bezier(.22,1,.36,1)}
 body{width:320px;margin:0;padding:16px;font:13px/1.5 'Apple SD Gothic Neo','Malgun Gothic','Noto Sans KR',-apple-system,BlinkMacSystemFont,sans-serif;color:var(--ink);background:#fff;-webkit-font-smoothing:antialiased}
+h1 .logo{width:24px;height:24px;vertical-align:-5px;margin-right:7px}
 h1{margin:0 0 2px;font-size:17px;font-weight:800;letter-spacing:-.02em}
 .hint{margin:0 0 12px;color:var(--mute);font-size:12px}
 .hint.sub{margin:0 0 8px}

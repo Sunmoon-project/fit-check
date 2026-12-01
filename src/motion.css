@@ -356,3 +356,6 @@ details[open] > summary::after { transform: translateY(1px) rotate(-135deg); }
 
 /* 사진 측정 결과 안내: 한 줄에 하나씩 */
 .cam-notes { margin: 12px 0; padding-left: 18px; line-height: 1.8; }
+
+/* 머리말 로고 */
+.brand-logo { width: 30px; height: 30px; align-self: center; flex: none; }

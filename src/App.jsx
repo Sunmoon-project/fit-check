@@ -1,4 +1,5 @@
 import { useEffect, useMemo, useRef, useState } from 'react'
+import Logo from './components/Logo.jsx'
 import Onboarding from './components/Onboarding.jsx'
 import Intro from './components/Intro.jsx'
 import UrlInput from './components/UrlInput.jsx'
@@ -204,6 +205,7 @@ export default function App() {
     <div className="app">
       <header className="app-header">
         <div className="brand">
+          <Logo />
           <h1>핏체크</h1>
           <p className="tagline">내 체형으로 고르는 사이즈·핏</p>
         </div>
