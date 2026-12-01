@@ -58,6 +58,8 @@ const CSS = `
 .fold{animation:fade .3s ease}
 .hd{position:sticky;top:0;z-index:2;margin:0 -14px 2px;padding:9px 8px 7px 14px;background:rgba(255,255,255,.94);backdrop-filter:blur(8px);border-bottom:1px solid #f0f0f2}
 .hd .eyebrow{font-weight:700;color:#18181b}
+.hd .logo{flex:none}
+.hd .ctl{margin-left:auto}
 .hd{cursor:grab;touch-action:none;user-select:none}
 .dragging,.dragging *{cursor:grabbing!important;user-select:none}
 .card.off{display:none}
@@ -477,6 +479,22 @@ function el(tag, cls, text) {
 // 크게 보기 상태는 카드를 다시 그려도 유지해요 (이 페이지에서만, 저장하지 않음).
 let wide = false
 
+// 카드 머리말 로고 (체크 + 줄자 눈금 세 개: 작은 크기라 눈금을 줄였어요)
+function logoMark() {
+  const node = (tag, attrs) => {
+    const n = document.createElementNS('http://www.w3.org/2000/svg', tag)
+    for (const [k, v] of Object.entries(attrs)) n.setAttribute(k, v)
+    return n
+  }
+  const svg = node('svg', { viewBox: '10 10 360 360', width: 18, height: 18, class: 'logo', 'aria-hidden': 'true' })
+  svg.append(
+    node('rect', { x: 10, y: 10, width: 360, height: 360, rx: 88, fill: '#1E1E1E' }),
+    node('path', { d: 'M100 190L160 250L282 110', fill: 'none', stroke: '#FAF6E9', 'stroke-width': 40, 'stroke-linecap': 'round', 'stroke-linejoin': 'round' }),
+    ...[62, 190, 318].map((x) => node('rect', { x: x - 4, y: 292, width: 16, height: 34, rx: 8, fill: '#FAF6E9' })),
+  )
+  return svg
+}
+
 function showCard(build) {
   cancelAnim()
   // 이미 카드가 떠 있으면 다시 그릴 때 등장 애니메이션을 생략해요 (깜빡임 방지).
@@ -487,6 +505,7 @@ function showCard(build) {
   const card = el('div', fresh ? 'card' : 'card still')
   if (wide) card.classList.toggle('wide', true)
   const head = el('div', 'row hd')
+  if (document.createElementNS) head.append(logoMark())
   head.append(el('span', 'eyebrow', '핏체크'))
   if (!MOBILE) {
     head.title = '끌어서 옮길 수 있어요'
