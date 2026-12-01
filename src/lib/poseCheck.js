@@ -5,26 +5,31 @@ const I = { eyeL: 2, eyeR: 5, shL: 11, shR: 12, wrL: 15, wrR: 16, hipL: 23, hipR
 const MIN_VIS = 0.6
 const vis = (p) => p && (p.visibility ?? 1) >= MIN_VIS
 
-/** landmarks → { ok:true } | { ok:false, code, say } */
-export function checkPose(landmarks) {
+/** landmarks, scope('full'|'upper'|'lower': 어디를 잴지) → { ok:true } | { ok:false, code, say } */
+export function checkPose(landmarks, scope = 'full') {
   const L = Array.isArray(landmarks) ? landmarks : null
   if (!L || L.length < 29) return { ok: false, code: 'none', say: '화면에 사람이 보이지 않아요. 카메라 앞에 서 주세요.' }
   const p = (k) => L[I[k]]
-  if (![p('eyeL'), p('eyeR'), p('shL'), p('shR'), p('hipL'), p('hipR')].every(vis)) return { ok: false, code: 'upper', say: '머리와 몸이 다 보이게 카메라 정면에 서 주세요.' }
-  if (!vis(p('ankL')) || !vis(p('ankR'))) return { ok: false, code: 'feet', say: '발끝까지 보이게 조금 더 뒤로 가 주세요.' }
-  const top = Math.min(p('eyeL').y, p('eyeR').y)
-  const bottom = Math.max(p('ankL').y, p('ankR').y)
+  const head = scope !== 'lower'
+  const legs = scope !== 'upper'
+  if (head && ![p('eyeL'), p('eyeR'), p('shL'), p('shR'), p('hipL'), p('hipR')].every(vis)) return { ok: false, code: 'upper', say: scope === 'upper' ? '머리부터 골반까지 보이게 서 주세요.' : '머리와 몸이 다 보이게 카메라 정면에 서 주세요.' }
+  if (!head && !(vis(p('hipL')) && vis(p('hipR')))) return { ok: false, code: 'hips', say: '골반부터 발끝까지 보이게 서 주세요.' }
+  if (legs && (!vis(p('ankL')) || !vis(p('ankR')))) return { ok: false, code: 'feet', say: '발끝까지 보이게 조금 더 뒤로 가 주세요.' }
+  const top = head ? Math.min(p('eyeL').y, p('eyeR').y) : Math.min(p('hipL').y, p('hipR').y)
+  const bottom = legs ? Math.max(p('ankL').y, p('ankR').y) : Math.max(p('hipL').y, p('hipR').y)
   if (top < 0.04 || bottom > 0.97) return { ok: false, code: 'edge', say: '몸이 화면 끝에 걸려요. 조금 더 뒤로 가 주세요.' }
-  if (bottom - top < 0.45) return { ok: false, code: 'far', say: '너무 멀어요. 한 걸음 앞으로 와 주세요.' }
-  const cx = (p('shL').x + p('shR').x + p('hipL').x + p('hipR').x) / 4
-  if (cx < 0.3) return { ok: false, code: 'side', say: '화면 가운데로 조금 옮겨 주세요.' }
-  if (cx > 0.7) return { ok: false, code: 'side', say: '화면 가운데로 조금 옮겨 주세요.' }
-  const shW = Math.abs(p('shL').x - p('shR').x)
-  const hipW = Math.abs(p('hipL').x - p('hipR').x)
-  if (shW < hipW * 1.1) return { ok: false, code: 'turn', say: '몸을 카메라 정면으로 돌려 주세요.' }
-  // 손목이 골반 관절보다 바깥으로 어깨너비의 20% 넘게 나와 있어야 팔과 몸통 윤곽이 떨어져요.
-  const out = (wr, hip) => vis(wr) && Math.abs(wr.x - cx) - Math.abs(hip.x - cx) > shW * 0.2
-  if (!out(p('wrL'), p('hipL')) || !out(p('wrR'), p('hipR'))) return { ok: false, code: 'arms', say: '팔을 몸에서 살짝 떼고 벌려 주세요.' }
+  if (bottom - top < (scope === 'full' ? 0.45 : 0.3)) return { ok: false, code: 'far', say: '너무 멀어요. 한 걸음 앞으로 와 주세요.' }
+  const mids = head ? ['shL', 'shR', 'hipL', 'hipR'] : ['hipL', 'hipR']
+  const cx = mids.reduce((s, k) => s + p(k).x, 0) / mids.length
+  if (cx < 0.3 || cx > 0.7) return { ok: false, code: 'side', say: '화면 가운데로 조금 옮겨 주세요.' }
+  if (head) {
+    const shW = Math.abs(p('shL').x - p('shR').x)
+    const hipW = Math.abs(p('hipL').x - p('hipR').x)
+    if (shW < hipW * 1.1) return { ok: false, code: 'turn', say: '몸을 카메라 정면으로 돌려 주세요.' }
+    // 손목이 골반 관절보다 바깥으로 어깨너비의 20% 넘게 나와 있어야 팔과 몸통 윤곽이 떨어져요.
+    const out = (wr, hip) => vis(wr) && Math.abs(wr.x - cx) - Math.abs(hip.x - cx) > shW * 0.2
+    if (!out(p('wrL'), p('hipL')) || !out(p('wrR'), p('hipR'))) return { ok: false, code: 'arms', say: '팔을 몸에서 살짝 떼고 벌려 주세요.' }
+  }
   return { ok: true, code: 'ok', say: '좋아요. 그대로 멈춰 주세요.' }
 }
 
@@ -32,6 +37,8 @@ export function checkPose(landmarks) {
 export function poseMotion(a, b) {
   if (!a || !b) return Infinity
   const ks = [I.shL, I.shR, I.hipL, I.hipR, I.ankL, I.ankR]
-  return ks.reduce((s, k) => s + Math.hypot(a[k].x - b[k].x, a[k].y - b[k].y), 0) / ks.length
+  const seen = ks.filter((k) => vis(a[k]) && vis(b[k]))
+  const use = seen.length ? seen : ks
+  return use.reduce((s, k) => s + Math.hypot(a[k].x - b[k].x, a[k].y - b[k].y), 0) / use.length
 }
 export const STILL_MOTION = 0.012 // 프레임 사이 평균 이동이 이보다 작으면 멈춘 걸로 봐요

@@ -5,7 +5,13 @@ import { createPortal } from 'react-dom'
 import { loadPose } from '../lib/poseRuntime.js'
 import { grabFrame, makeSpeaker, runLiveScan } from '../lib/liveScan.js'
 
-export default function LiveCam({ onShot, onClose }) {
+const GUIDE = {
+  full: '머리부터 발끝까지 보이게 2~3m 물러나',
+  upper: '머리부터 골반까지 보이게',
+  lower: '골반부터 발끝까지 보이게',
+}
+
+export default function LiveCam({ onShot, onClose, scope = 'full' }) {
   const videoRef = useRef(null)
   const [text, setText] = useState('카메라를 켜는 중이에요…')
   const [count, setCount] = useState(0)
@@ -42,6 +48,7 @@ export default function LiveCam({ onShot, onClose }) {
         video,
         marker,
         speak,
+        scope,
         onText: setText,
         onCount: setCount,
         onShot: async () => {
@@ -78,7 +85,7 @@ export default function LiveCam({ onShot, onClose }) {
       ) : (
         <p className="bs-cam-tip" role="status" aria-live="polite">{text}</p>
       )}
-      <p className="small muted">발끝까지 보이게 2~3m 물러나, 몸에 붙는 옷을 입고 팔을 살짝 벌린 채 정면으로 서 주세요. 자세가 맞으면 자동으로 찍어요.</p>
+      <p className="small muted">{GUIDE[scope]}, 몸에 붙는 옷을 입고 팔을 살짝 벌린 채 정면으로 서 주세요. 자세가 맞으면 자동으로 찍어요.</p>
       <div className="bs-cam-actions">
         <button type="button" className="btn ghost" onClick={onClose}>취소</button>
       </div>

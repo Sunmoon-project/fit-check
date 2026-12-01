@@ -6297,6 +6297,7 @@ test('웹 렌더: 결과 화면은 onTryOn이 있으면 가상 피팅 바로가�
 })
 
 import { measureFromPose, anchorLayout, ellipseCircumference, rowWidth } from '../src/lib/photoBody.js'
+import { checkPose as checkScopePose } from '../src/lib/poseCheck.js'
 
 // 가짜 정면 전신: 400×1000 사진, 키 175cm. 눈 y=100, 발뒤꿈치 y=900 → 사진 속 키 800/0.935 ≈ 855.6px → 0.2045cm/px
 function fakePose({ shoulderPx = 170, chestPx = 230, waistPx = 200, hipPx = 250, vis = 1, armGap = 600 } = {}) {
@@ -6391,6 +6392,19 @@ test('사진 체형 추정: 상체만 나오면 상체 치수만, 하체만 나�
   assert.ok(['waist', 'hip', 'thigh', 'leg'].every((k) => Number.isFinite(low.raw[k])), JSON.stringify(low.raw))
   assert.ok(!('shoulder' in low.raw) && !('chest' in low.raw) && !('arm' in low.raw))
   assert.ok(low.warnings.some((w) => w.includes('하체만')))
+  // 범위를 고르면 그쪽만 재고, 그쪽이 안 보이면 실패
+  const onlyUp = measureFromPose({ ...fakePose(), heightCm: 175, formula, want: 'upper' })
+  assert.equal(onlyUp.scope, 'upper')
+  assert.equal(onlyUp.raw.shoulder, full.raw.shoulder)
+  assert.ok(!('hip' in onlyUp.raw) && !('leg' in onlyUp.raw))
+  const onlyLow = measureFromPose({ ...fakePose(), heightCm: 175, formula, want: 'lower' })
+  assert.equal(onlyLow.raw.hip, full.raw.hip)
+  assert.ok(!('chest' in onlyLow.raw) && !('arm' in onlyLow.raw))
+  assert.equal(measureFromPose({ ...hide(fakePose(), [27, 28]), heightCm: 175, formula, want: 'lower' }).ok, false)
+  const noFeet = hide(fakePose(), [27, 28]).landmarks
+  assert.equal(checkScopePose(noFeet).code, 'feet')
+  assert.notEqual(checkScopePose(noFeet, 'upper').code, 'feet')
+  assert.notEqual(checkScopePose(hide(fakePose(), [2, 5, 11, 12]).landmarks, 'lower').code, 'upper')
   // 상체도 하체도 안 보이면 실패
   assert.equal(measureFromPose({ ...hide(fakePose(), [11, 12, 27, 28]), heightCm: 175, formula }).ok, false)
 })
