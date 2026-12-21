@@ -29,7 +29,7 @@ const contentJs = `(function(){if(window.__fitcheckInjected)return;window.__fitc
 const MOBILE_POPUP_CSS = `:root{--ink:#191f28;--sub:#4e5968;--mute:#8b95a1;--line:#e5e8eb;--soft:#f2f4f6;--accent:#3182f6}
 html{-webkit-text-size-adjust:100%;word-break:keep-all;overflow-wrap:anywhere}
 p,.gt p,.hint{text-wrap:pretty}
-body{width:auto;padding:8px 24px calc(120px + env(safe-area-inset-bottom));font-size:16px;-webkit-tap-highlight-color:transparent}
+body{width:auto;padding:8px 24px calc(120px + max(env(safe-area-inset-bottom), var(--kb, 0px)));font-size:16px;-webkit-tap-highlight-color:transparent}
 #run,h1{display:none}
 .hint{font-size:15px;line-height:1.5;margin:0 0 28px;color:var(--sub)}
 .hint.sub{font-size:14px;margin:4px 0 16px;color:var(--mute)}
@@ -52,10 +52,10 @@ summary{padding:18px 0;font-size:16px}
 .gb .ga{stroke:#e5e8eb}
 .gchips button{padding:6px 11px;font-size:13px}
 .gt b{font-size:15px}.gt p{font-size:14px;line-height:1.5}
-button.secondary{position:fixed;left:24px;right:24px;bottom:calc(16px + env(safe-area-inset-bottom));width:auto;height:56px;margin:0;border:0;border-radius:16px;background:var(--accent);color:#fff;font-size:17px;box-shadow:0 -12px 24px 12px #fff}
+button.secondary{position:fixed;left:24px;right:24px;bottom:calc(16px + max(env(safe-area-inset-bottom), var(--kb, 0px)));width:auto;height:56px;margin:0;border:0;border-radius:16px;background:var(--accent);color:#fff;font-size:17px;box-shadow:0 -12px 24px 12px #fff}
 button.secondary:hover{background:var(--accent)}
 button.secondary:active{transform:scale(.98);background:#1b64da}
-#status{position:fixed;left:24px;right:24px;bottom:calc(84px + env(safe-area-inset-bottom));padding:12px 16px;border-radius:14px;background:#fff;box-shadow:0 4px 16px rgba(0,0,0,.12);text-align:center;font-size:14px;font-weight:600;line-height:1.45;color:var(--accent);margin:0}
+#status{position:fixed;left:24px;right:24px;bottom:calc(84px + max(env(safe-area-inset-bottom), var(--kb, 0px)));padding:12px 16px;border-radius:14px;background:#fff;box-shadow:0 4px 16px rgba(0,0,0,.12);text-align:center;font-size:14px;font-weight:600;line-height:1.45;color:var(--accent);margin:0}
 #status:empty{display:none}
 #status.err{color:#e5484d}
 .scan{margin:0;padding:18px;border-radius:16px;background:var(--soft)}
@@ -86,6 +86,12 @@ button.secondary:active{transform:scale(.98);background:#1b64da}
 .cam-say{position:relative;margin:0 20px 16px;padding:16px 18px;border-radius:16px;background:rgba(25,31,40,.78);color:#fff;font-size:20px;font-weight:700;line-height:1.4;text-align:center;word-break:keep-all}
 .cam-bar{position:relative;display:flex;gap:10px;padding:0 20px calc(20px + env(safe-area-inset-bottom))}
 .cam-bar button{flex:1;margin:0;height:52px;border:0;border-radius:14px;background:rgba(25,31,40,.78);color:#fff;font-size:16px;font-weight:700}`
+
+// 키보드가 올라오면 화면 아래 고정한 '저장하기' 버튼이 키보드 뒤에 가려져요. WebView 크기는 그대로라
+// 보이는 영역(visualViewport)이 줄어든 만큼을 --kb로 넘겨 버튼과 안내를 키보드 위로 올려요.
+const KEYBOARD_JS = `(function(){var v=window.visualViewport;if(!v)return;var r=document.documentElement;
+function f(){var k=Math.max(0,Math.round(innerHeight-v.height-v.offsetTop));r.style.setProperty('--kb',k+'px')}
+v.addEventListener('resize',f);v.addEventListener('scroll',f);f()})()`
 
 // 사진으로 치수 재기(mobile/scan.js), 입어 보기(mobile/tryon.js): 앱에만 넣어요. 확장은 외부 코드를 받지 않지만, 앱은 웹과 같이 MediaPipe·Hugging Face를 써요.
 async function bundle(name) {
@@ -139,7 +145,7 @@ const profileHtml = ext('popup.html')
 ${MOBILE_POPUP_CSS}</style>`)
   .replace('이 브라우저에만 저장돼요.', '이\u00a0기기에만 저장돼요.')
   .replace('체형 정보 저장</button>', '저장하기</button>')
-  .replace('<script src="popup.js"></script>', () => `<script>${SHIM};window.chrome=__fcChrome()</script><script>${ext('popup.js').replace('이 브라우저에만 보관돼요.', '이 기기에만 보관돼요.').replace(/<\/script/g, '<\\/script')}</script><script>${scanJs}</script>`)
+  .replace('<script src="popup.js"></script>', () => `<script>${SHIM};window.chrome=__fcChrome();${KEYBOARD_JS}</script><script>${ext('popup.js').replace('이 브라우저에만 보관돼요.', '이 기기에만 보관돼요.').replace(/<\/script/g, '<\\/script')}</script><script>${scanJs}</script>`)
 if (!profileHtml.includes('__fcChrome') || !profileHtml.includes('width=device-width')) throw new Error('popup.html 모양이 바뀌어 모바일용으로 묶지 못했어요.')
 
 writeFileSync(

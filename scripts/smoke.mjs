@@ -24,7 +24,7 @@ import {
 } from './lib/bodyMetrics.mjs'
 import { PRODUCTS } from '../src/data/mockData.js'
 import { edgeAverageColor } from '../src/lib/imageTools.js'
-import { parseReviewText, analyzeSizeCharts, stripColumnNumbers, buildSizeChart } from '../src/lib/productCore.js'
+import { parseReviewText, analyzeSizeCharts, stripColumnNumbers, buildSizeChart, mapHeader } from '../src/lib/productCore.js'
 import { parseProductHtml } from '../server/productParser.js'
 import { setRectProvider, readOptionLabels, parsePage, isProductPage, splitSentences, extractCardView, parseGender } from '../src/lib/pageParser.js'
 import { analyzePage, manualChartRows } from '../src/lib/extAnalyze.js'
@@ -7028,6 +7028,113 @@ test('착용 사진: 피부가 조금 보이면 착용, 없거나 화면 대부�
   assert.equal(wornFromPixels(px(100, 10)), true)
   assert.equal(wornFromPixels(px(100, 0)), false)
   assert.equal(wornFromPixels(px(100, 80)), false)
+})
+
+test('후기의 산 사이즈: 평소 입는 \'95 (100)\'이 아니라 산 사이즈를 고르고, \'046 (95)\'처럼 표 이름을 그대로 적은 것도 읽는다', () => {
+  const mixed = ['95(100)', '100', '105']
+  assert.equal(parseReviewText('95 (100) 입는 편인데 100 샀어요', mixed).size, '100')
+  assert.equal(parseReviewText('95 (100) 입는데 XL 구매', [...mixed, 'XL']).size, 'XL')
+  assert.equal(parseReviewText('100 샀어요. 95 (100)은 작아 보여요', mixed).size, '100')
+  assert.equal(parseReviewText('구매 옵션 100. 95 (100)은 작을 것 같아요', mixed).size, null, '구매 옵션에 적은 사이즈가 먼저예요')
+  assert.equal(parseReviewText('구매 옵션 블랙 / 95 (100). 100 살걸', mixed).size, '95(100)')
+  assert.equal(parseReviewText('95 (100) 샀어요 딱 맞아요', mixed).size, '95(100)')
+  const w = ['046(95)', '95', '048(100)', '100']
+  assert.equal(parseReviewText('046 (95) 딱 맞아요', w).size, '046(95)')
+  assert.equal(parseReviewText('046 (95) 입는데 048 (100) 샀어요', w).size, '048(100)')
+  assert.equal(parseReviewText('95 사이즈 구매했는데 딱 맞아요', w).size, '95')
+  assert.equal(parseReviewText('046 (95)는 작을 것 같아서 한 치수 큰 걸로 했어요', w).size, null, '고민만 한 이름은 산 사이즈가 아니에요')
+  // 흔한 표기는 그대로
+  assert.equal(parseReviewText('M 샀어요', ['S', 'M', 'L']).size, 'M')
+  assert.equal(parseReviewText('구매 옵션 블랙 / 1(M)', ['0(S)', '1(M)', 'M']).size, 'M')
+  assert.equal(parseReviewText('평소 L 입는데 M 샀어요', ['M', 'L']).size, 'M')
+  assert.equal(parseReviewText('28 사이즈 구매', ['28', '30']).size, '28')
+  assert.equal(parseReviewText('265 샀어요 발볼 편해요', ['265', '270']).size, '265')
+  assert.equal(parseReviewText('100(L) 샀어요', ['95(M)', '100(L)']).size, null, '글자 섞인 이름은 이 규칙으로 읽지 않아요(전과 같음)')
+})
+
+await atest('\'95 (100)\'과 \'100\'이 섞인 표: 이름이 정확히 같은 사이즈를 먼저 고른다 (표 줄 이름·판매글·화면 이름)', async () => {
+  const { analyzeUsedListing } = await import('../src/lib/usedAnalyze.js')
+  // 사이즈표 DB 근거: 판매글 '100'은 '95(100)'이 아니라 '100' 줄
+  const entry = { brand: '', model: 'x', category: 'top', sizeChart: { measures: { '95(100)': { chest: 100, shoulder: 44 }, '100': { chest: 110, shoulder: 47 } } } }
+  const out = analyzeUsedListing({ title: '셔츠 100 사이즈', text: '셔츠 100 사이즈' }, usedProfile, { chartMatches: [{ score: 95, reasons: ['테스트'], entry }] })
+  assert.equal(out.listingSize, '100')
+  // 구매 옵션 '95 (100)', '100' 이 있는 표: '100' 줄은 옵션 '100'과 이어진다
+  const table = '<table><tr><th>사이즈</th><th>가슴단면</th><th>총장</th></tr><tr><td>95 (100)</td><td>55</td><td>68</td></tr><tr><td>100</td><td>57</td><td>70</td></tr></table>'
+  const opts = '<select><option>95 (100)</option><option>100</option></select>'
+  const chart = parsePage(fakeDocument(wrapBody(opts + table)), '').sizeChart
+  assert.equal(chart.display?.['100'] ?? '100', '100')
+  assert.equal(chart.display?.['95(100)'], '95 (100)')
+})
+
+test('W컨셉: 첫 h1이 \'상품 상세 설명\' 같은 칸 제목이면 상품명으로 쓰지 않는다', () => {
+  const head = '<head><title>[티아이포맨]니트 배색 티셔츠_M224MTS771M</title><meta property="og:title" content="[W CONCEPT]"></head>'
+  const p = parsePage(fakeDocument(`<html>${head}<body><h1>상품 상세 설명</h1><h2>실측 사이즈</h2></body></html>`), '')
+  assert.equal(p.name, '[티아이포맨]니트 배색 티셔츠_M224MTS771M')
+  // 다른 쇼핑몰의 상품명은 그대로
+  assert.equal(parsePage(fakeDocument('<html><head><meta property="og:title" content="오버핏 셔츠"></head><body><h1>상품 상세 설명</h1></body></html>'), '').name, '오버핏 셔츠')
+  assert.equal(parsePage(fakeDocument('<html><body><h1>울 코트</h1></body></html>'), '').name, '울 코트')
+  assert.equal(parsePage(fakeDocument('<html><body><h1>상품 정보 고시 셔츠</h1></body></html>'), '').name, '상품 정보 고시 셔츠')
+})
+
+test('사이즈표: 소매단 둘레(소매 끝)를 소매 길이로 읽지 않는다 (W컨셉 반팔 니트 표)', () => {
+  const table = '<table><tr><th>사이즈</th><th>가슴둘레</th><th>어깨너비</th><th>소매길이</th><th>화장</th><th>총길이</th><th>소매통둘레</th><th>소매단둘레</th></tr><tr><td>046 (95)</td><td>119cm</td><td>59cm</td><td>24.5cm</td><td>-</td><td>74cm</td><td>48cm</td><td>40 cm</td></tr><tr><td>048 (100)</td><td>124cm</td><td>60.5cm</td><td>25.5cm</td><td>-</td><td>76cm</td><td>50cm</td><td>42 cm</td></tr></table>'
+  const m = parsePage(fakeDocument(`<html><head><meta property="og:title" content="니트 배색 티셔츠"></head><body>${table}</body></html>`), '').sizeChart.measures['046(95)']
+  assert.equal(m.arm, undefined, '소매단 둘레 40cm는 소매 길이가 아니에요')
+  assert.equal(m.sleeveHem, 40)
+  assert.equal(m.sleeveWidth, 48)
+  assert.equal(mapHeader('소매길이', 'top').key, 'arm')
+  assert.equal(mapHeader('소매단면', 'top').key, 'sleeveWidth')
+  assert.equal(mapHeader('소매단', 'top').key, 'sleeveHem')
+  // 소매 끝까지 잰 '길이'는 소매 길이 그대로예요
+  assert.notEqual(mapHeader('소매길이(어깨~소매끝)', 'top').key, 'sleeveHem')
+  assert.notEqual(mapHeader('화장(뒷목~소매끝)', 'top').key, 'sleeveHem')
+  assert.notEqual(mapHeader('Sleeve length (to cuff)', 'top').key, 'sleeveHem')
+  // '둘레'라고 적은 작은 값(22cm)은 단면으로 보고 두 배 하지 않아요
+  const cuff = '<table><tr><th>사이즈</th><th>가슴단면</th><th>총장</th><th>소매단둘레</th></tr><tr><td>M</td><td>55</td><td>70</td><td>22</td></tr><tr><td>L</td><td>57</td><td>72</td><td>23</td></tr></table>'
+  assert.equal(parsePage(fakeDocument(`<html><head><meta property="og:title" content="셔츠"></head><body>${cuff}</body></html>`), '').sizeChart.measures.M.sleeveHem, 22)
+})
+
+await atest('반팔·민소매는 팔길이와 비교하지 않고, 긴팔의 짧은 소매는 그대로 작다고 알린다', async () => {
+  const { noLongSleeve } = await import('../src/lib/garmentKind.js')
+  assert.equal(noLongSleeve('반팔 티셔츠', 'top'), true)
+  assert.equal(noLongSleeve('나시 원피스', 'dress'), true)
+  assert.equal(noLongSleeve('오버핏 티셔츠', 'top'), false, '이름에 반팔이라고 적힌 것만 봐요')
+  assert.equal(noLongSleeve('반팔 셔츠', 'bottom'), false)
+  // 긴팔인데 이름에 비슷한 말이 든 경우: 소매 판정을 그대로 해요
+  for (const n of ['[베스트] 옥스포드 긴팔 셔츠', '베스트셀러 맨투맨', '1/2 집업 맨투맨', 'harvest 셔츠', '반팔 긴팔 레이어드 티']) assert.equal(noLongSleeve(n, 'top'), false, n)
+  for (const n of ['패딩 베스트', '니트베스트', 'down vest', '코튼 반소매 셔츠']) assert.equal(noLongSleeve(n, 'top'), true, n)
+  const p = { gender: 'male', height: 175, weight: 70 }
+  const m = { shoulder: 46, chest: 108, arm: 50 }
+  const short = bodyValuesForProfile(p, { name: '코튼 반팔 티셔츠', category: 'top' }).values
+  assert.ok(!partVerdicts(short, m, 'top').some((v) => v.part === 'arm'))
+  const rows = compareSizes({ chart: { measures: { M: m }, category: 'top' }, bodyValues: short, category: 'top' }).sizes[0].rows
+  assert.match(rows.find((r) => r.part === 'arm').note, /반팔/)
+  const long = bodyValuesForProfile(p, { name: '긴팔 티셔츠', category: 'top' }).values
+  assert.equal(partVerdicts(long, m, 'top').find((v) => v.part === 'arm').level, 0, '긴팔인데 소매 50cm면 작을 수 있어요')
+})
+
+test('번개장터: og 태그가 사이트 기본값(제목 \'번개장터\', 로고 그림)이면 판매글 제목이 대체 글에 든 사진을 쓴다', () => {
+  const html = `<html><head><meta property="og:title" content="번개장터"><meta property="og:image" content="https://static.bunjang.co.kr/web/ui/og-image.webp"></head><body>
+    <img src="https://static.bunjang.co.kr/web/ui/logo-full-ko.svg" alt="번개장터"><h1>노스페이스 눕시 패딩</h1>
+    <img src="https://img.example.com/shop.jpg" alt="">
+    <img src="https://media.example.com/p1.jpg" alt="노스페이스 눕시 패딩 - 1번째 이미지"><img src="https://media.example.com/p2.jpg" alt="노스페이스 눕시 패딩 - 2번째 이미지"></body></html>`
+  const b = readListing(fakeDocument(html))
+  assert.equal(b.title, '노스페이스 눕시 패딩')
+  assert.deepEqual(b.photos.slice(0, 2), ['https://media.example.com/p1.jpg', 'https://media.example.com/p2.jpg'])
+  assert.ok(!b.photos.some((u) => u.includes('og-image')))
+  // og 태그가 판매글 것이면 og:image가 먼저예요
+  assert.equal(readListing(fakeDocument(BUNJANG_HTML)).photos[0], 'https://img.example.com/a.jpg')
+})
+
+test('모바일 앱: \'핏\' 글자는 버튼 가운데에 띄워 그려, 페이지가 막 열렸을 때도 밀리거나 잘리지 않는다', () => {
+  const content = readFileSync(new URL('../extension/content.js', import.meta.url), 'utf8')
+  assert.match(content, /\.wrap\.m \.fab::after\{content:'핏';position:absolute;inset:0;display:flex;align-items:center;justify-content:center/)
+})
+
+test('모바일 앱: 체형 시트는 키보드가 올라온 만큼 저장 버튼을 올린다', () => {
+  const build = readFileSync(new URL('./buildMobile.mjs', import.meta.url), 'utf8')
+  assert.match(build, /button\.secondary\{position:fixed;[^}]*bottom:calc\(16px \+ max\(env\(safe-area-inset-bottom\), var\(--kb, 0px\)\)\)/)
+  assert.ok(build.includes('visualViewport') && build.includes("setProperty('--kb'"))
 })
 
 console.log(`\n${passed}개 통과`)
