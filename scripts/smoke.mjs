@@ -6858,6 +6858,54 @@ test('입어 보기(웹·모바일): 고른 사이즈의 마스크를 함께 보
   assert.ok(build.includes('<p class="fitnote"></p>'), '결과 아래 치수 반영 문구 자리')
 })
 
+// ---- 입어 보기 평가 스크립트(evalTryOnFit): PNG 읽기·쓰기, 옷 영역 찾기, cm 오차·IoU·사이즈 순서 (가짜 그림) ----
+const PNGLIB = await import('./lib/png.mjs').catch(() => ({}))
+const TEV = await import('./lib/tryOnFitEval.mjs').catch(() => ({}))
+
+test('평가(png): RGBA PNG를 쓰고 다시 읽으면 같은 픽셀이다', () => {
+  const data = Uint8ClampedArray.from([255, 0, 0, 255, 0, 255, 0, 255, 0, 0, 255, 128, 10, 20, 30, 255, 40, 50, 60, 255, 70, 80, 90, 0])
+  const back = PNGLIB.decodePng(PNGLIB.encodePng({ width: 3, height: 2, data }))
+  assert.deepEqual([back.width, back.height], [3, 2])
+  assert.deepEqual([...back.data], [...data])
+  assert.throws(() => PNGLIB.decodePng(Buffer.from('not a png')))
+})
+
+test('평가(tryOnFitEval): 결과에 그린 옷 영역을 찾아 사이즈표 윤곽과 cm 오차·IoU·사이즈 순서를 잰다', () => {
+  const W = 500
+  const H = 1000
+  const person = new Uint8ClampedArray(W * H * 4).fill(128)
+  const paint = (outline) => {
+    const m = FM.fillPolygon(new Uint8Array(W * H), W, H, outline)
+    const img = new Uint8ClampedArray(person)
+    for (let i = 0; i < W * H; i++) if (m[i]) img.set([200, 40, 50, 255], i * 4)
+    return { m, img }
+  }
+  const fits = Object.fromEntries(['S', 'M', 'L'].map((k) => [k, fitOf(FIT_CHART[k])]))
+  const J = fitJoints()
+  const search = { x0: 0, x1: W - 1, y0: 150, y1: 900 }
+  const seed = { x: 250, y: 450, r: 20 }
+  const expected = paint(fits.M.outline).m
+  const run = (k) => {
+    const detected = TEV.garmentRegion({ result: paint(fits[k].outline).img, person, width: W, height: H, color: [200, 50, 60], search, seed })
+    return TEV.compareRun({ expected, detected, width: W, height: H, fit: fits.M, joints: J, cmPerPx: FIT_CM_PER_PX })
+  }
+  const same = run('M')
+  assert.ok(same.found && same.iou > 0.99, String(same.iou))
+  assert.deepEqual([same.errCm.hem, same.errCm.shoulder, same.errCm.sleeve], [0, 0, 0])
+  // L을 그렸는데 M 윤곽과 비교하면 밑단이 3cm(총장 72 − 69) 길게 나와요
+  const longer = run('L')
+  assert.ok(Math.abs(longer.errCm.hem - 3) <= 0.4, String(longer.errCm.hem))
+  assert.ok(longer.errCm.shoulder > 0 && longer.errCm.sleeve > 0 && longer.iou < 0.95)
+  // 옷이 안 그려지면(결과 = 입력) 재지 않아요
+  const none = TEV.compareRun({ expected, detected: TEV.garmentRegion({ result: person, person, width: W, height: H, color: [200, 50, 60], search, seed }), width: W, height: H, fit: fits.M, joints: J, cmPerPx: FIT_CM_PER_PX })
+  assert.equal(none.found, false)
+  // 사이즈 순서: 커지면 맞음, 같으면(마스크 없음처럼 한 장) 틀림
+  const vals = { S: { hem: 60, shoulder: 44, sleeve: 50 }, M: { hem: 63, shoulder: 46, sleeve: 52 }, L: { hem: 66, shoulder: 48, sleeve: 54 } }
+  assert.equal(TEV.sizeOrder(['S', 'M', 'L'], vals).rate, 1)
+  assert.equal(TEV.sizeOrder(['S', 'M', 'L'], { S: vals.S, M: vals.S, L: vals.S }).rate, 0)
+  assert.deepEqual(TEV.dominantColor({ width: 10, height: 10, data: new Uint8ClampedArray(400).map((_, i) => (i % 4 === 3 ? 255 : i % 4 === 0 ? 31 : i % 4 === 1 ? 58 : 104)) }), [31, 58, 104])
+})
+
 test('사진 추정값 반영: 직접 잰 값 > 사진 추정 > 키·몸무게 공식 순서로 쓰고 비교 표에 (사진 추정)으로 표시한다 (가짜 데이터)', () => {
   const base = { gender: 'male', height: 175, weight: 70, preferredFit: 'regular', usual: { top: '', bottom: '' }, measurements: {} }
   const plain = estimateBody(base)
