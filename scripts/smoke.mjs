@@ -1171,6 +1171,20 @@ test('가짜 HTML: 오류 경로 리포트는 오류 이름만 담고 페이지 
   for (const bad of [PLANT.name, '리뷰본문비밀문장', 'bad node']) assert.ok(!rep.includes(bad), bad)
 })
 
+test('사이즈 이름이 숫자(호칭)인 표도 읽는다: W컨셉 상품 페이지의 046 (95)·048 (100)', () => {
+  const table = '<table><tr><th>사이즈</th><th>가슴둘레</th><th>어깨너비</th><th>화장</th><th>총길이</th></tr><tr><td>046 (95)</td><td>119cm</td><td>59cm</td><td>-</td><td>74cm</td></tr><tr><td>048 (100)</td><td>124cm</td><td>60.5cm</td><td>-</td><td>76cm</td></tr></table>'
+  const { sizeChart } = parsePage(fakeDocument(wrapBody(table)), '')
+  assert.deepEqual(Object.values(sizeChart.display), ['046 (95)', '048 (100)'])
+  assert.equal(sizeChart.measures['048(100)'].shoulder, 60.5)
+  // 후기가 괄호 안 숫자('95')로 사이즈를 말해도 이어져요
+  const card = (t) => `<li class="review-item"><p>${t}</p></li>`
+  const p = parsePage(fakeDocument(wrapBody(`${table}<ul class="reviews">${card('176cm 72kg 95 사이즈 구매했는데 딱 맞아요')}${card('180cm 78kg 구매 옵션 048 (100) 딱 맞아요')}</ul>`)), '')
+  assert.deepEqual(p.reviews.map((r) => r.size), ['95', '048(100)'])
+  // '95 (100)'과 '100'이 섞인 표도 괄호 앞 숫자로 순서를 봐요
+  const mixed = '<table><tr><th>사이즈</th><th>가슴단면</th><th>총장</th></tr><tr><td>95 (100)</td><td>55</td><td>68</td></tr><tr><td>100</td><td>57</td><td>70</td></tr><tr><td>105</td><td>59</td><td>72</td></tr></table>'
+  assert.equal(parsePage(fakeDocument(wrapBody(mixed)), '').sizeChart.rows.length, 3)
+})
+
 test('가짜 HTML: 메뉴·상품 목록·스펙 격자는 사이즈표로 읽지 않는다', () => {
   const nav = '<ul class="nav"><li><a>기장</a><a>허리</a></li><li><a>소매</a><a>어깨</a></li><li><a>가슴</a><a>단면</a></li></ul>'
   const list = '<ul class="goods">' + Array.from({ length: 4 }, (_, i) => `<li><span>허리 편한 바지 ${i}</span><span>${10000 + i}원</span></li>`).join('') + '</ul>'

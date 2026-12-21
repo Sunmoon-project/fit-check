@@ -35,7 +35,7 @@ export const DEMO_NOTE = '합성 데이터, 실제 정확도 아님'
 const COMPARE_PARTS = ['shoulder', 'chest', 'waist', 'hip', 'thigh', 'arm'] // 둘레·너비 부위(기장과 신발 제외)
 const isNum = (v) => typeof v === 'number' && Number.isFinite(v)
 const normKey = (s) => String(s ?? '').replace(/\s/g, '').toUpperCase()
-const tokenOf = (k) => (k.match(/^\d{1,2}\(([^)]+)\)$/) || [])[1] || null
+const tokenOf = (k) => (k.match(/^\d{1,3}\(([^)]+)\)$/) || [])[1] || null
 const FITS = ['small', 'true', 'large']
 const EVAL_CATEGORIES = ['top', 'bottom', 'outer', 'dress']
 

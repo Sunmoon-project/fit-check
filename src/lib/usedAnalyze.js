@@ -26,7 +26,7 @@ export const USED_APPROX_FLAG = '근사/추정'
 const CORE_PARTS = ['shoulder', 'chest', 'waist', 'hip', 'thigh']
 const PART_LABEL_KO = { shoulder: '어깨', chest: '가슴', arm: '소매', waist: '허리', hip: '엉덩이', thigh: '허벅지', topLength: '총장', outerLength: '총장', dressLength: '총장', inseam: '총장', rise: '밑위' }
 const norm = (s) => String(s ?? '').replace(/\s+/g, '').toUpperCase()
-const tokenOf = (k) => (k.match(/^\d{1,2}\(([^)]+)\)$/) || [])[1] || null
+const tokenOf = (k) => (k.match(/^\d{1,3}\(([^)]+)\)$/) || [])[1] || null
 const signed = (v) => `${v > 0 ? '+' : ''}${v}`
 
 /** 부위별 판정 → 작음/맞음/큼. 핵심 부위(어깨·가슴·허리·엉덩이·허벅지)가 없으면 null. 선호 핏이 슬림이면 타이트를 허용하고, 여유면 넉넉함을 허용해요. */
