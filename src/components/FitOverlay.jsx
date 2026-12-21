@@ -33,7 +33,10 @@ export function useFitOutline({ photo, product, profile, measures, selectedSize,
         const p = await detectPose(await loadImage(photo))
         const r = measureFromPose({ ...p, heightCm: height, want: 'upper' })
         if (!alive) return
-        setPose(r.ok ? { status: 'ok', cmPerPx: r.cmPerPx, joints: r.joints, width: p.width, height: p.height } : { status: 'fail', reason: r.reason })
+        // 사람 윤곽(분할 마스크)도 남겨요: 입어 보기 마스크(fitMask)가 지금 입은 상의 자리를 덮을 때 써요.
+        setPose(r.ok
+          ? { status: 'ok', for: photo, cmPerPx: r.cmPerPx, joints: r.joints, width: p.width, height: p.height, person: p.mask ? { mask: p.mask, maskW: p.maskW, maskH: p.maskH } : null }
+          : { status: 'fail', reason: r.reason })
       } catch {
         if (alive) setPose({ status: 'fail', reason: '사진에서 어깨·골반 위치를 찾지 못했어요. 인터넷 연결(처음 한 번 분석 모델을 받아요)과 사진을 확인해 주세요.' })
       }
@@ -65,7 +68,9 @@ export function useFitOutline({ photo, product, profile, measures, selectedSize,
   else if (pose.status === 'loading') note = '사진에서 어깨·골반 위치를 찾는 중이에요 (이 기기 안에서만 분석해요)…'
   else if (pose.status === 'fail') note = pose.reason
   else if (fit && !fit.ok) note = fit.reason
-  return { sizes, size, setSize: setPicked, fit: fit?.ok ? fit : null, width: pose.width, height: pose.height, note, show: FIT_CATEGORIES.includes(category) && sizes.length > 0 }
+  // pose: 입어 보기 마스크용(사진 픽셀 관절·축척·사람 윤곽). 지금 사진을 분석한 값일 때만 줘요.
+  const posed = pose.status === 'ok' && pose.for === photo ? { joints: pose.joints, cmPerPx: pose.cmPerPx, person: pose.person } : null
+  return { sizes, size, setSize: setPicked, fit: fit?.ok ? fit : null, width: pose.width, height: pose.height, pose: posed, measures: size ? measures?.[size] || null : null, note, show: FIT_CATEGORIES.includes(category) && sizes.length > 0 }
 }
 
 const color = (key) => (key ? `var(--v-${key})` : '#fff')

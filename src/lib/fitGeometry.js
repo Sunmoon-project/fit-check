@@ -154,10 +154,12 @@ export function fitOutline({ measures, body = {}, joints, cmPerPx, category = 't
     const topW = num(m.sleeveWidth) ? m.sleeveWidth / 2 : GEOMETRY.SLEEVE_W_CM
     const endW = num(m.sleeveHem) && !shortSleeve ? m.sleeveHem / 2 : topW * (shortSleeve ? GEOMETRY.SHORT_TAPER : GEOMETRY.SLEEVE_TAPER)
     for (const [i, side] of [[0, -1], [1, 1]]) {
-      const arm = arms[i]
+      let arm = arms[i]
       if (!arm.every(okPt)) {
         armHidden = true
-        continue
+        // 손목만 사진 밖이면 어깨→팔꿈치 방향으로 이어서 그려요(팔을 곧게 내린 자세로 어림).
+        if (!(okPt(arm[0]) && okPt(arm[1]))) continue
+        arm = arm.slice(0, 2)
       }
       const at = pointAlong(arm, px(dropCm + g.arm))
       if (!at) continue

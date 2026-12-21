@@ -125,6 +125,7 @@ body{margin:0;padding:8px 24px calc(150px + env(safe-area-inset-bottom));font:16
 .msg{margin:12px 0 0;font-size:15px;font-weight:600;text-align:center;color:var(--accent)}.msg:empty{display:none}.msg.err{color:#e5484d}
 .out{margin-top:20px}.out img{width:100%;border-radius:16px;display:block}
 .out p{margin:8px 0 0;font-size:13px;color:var(--mute);text-align:center}
+.out .fitnote{color:var(--sub);font-weight:600}.out .fitnote:empty{display:none}
 .go{position:fixed;left:24px;right:24px;bottom:calc(16px + env(safe-area-inset-bottom));height:56px;border:0;border-radius:16px;background:var(--accent);color:#fff;font-size:17px;font-weight:700;z-index:1}
 .go:disabled{background:#c9d6e8}.go:active{transform:scale(.98)}
 .fit{margin-top:20px}.fit h2{margin:0 0 10px;font-size:17px}
@@ -144,7 +145,7 @@ body{margin:0;padding:8px 24px calc(150px + env(safe-area-inset-bottom));font:16
 <section class="fit" hidden><h2>핏 윤곽 미리보기</h2><div class="sizes" role="radiogroup" aria-label="윤곽을 볼 사이즈"></div>
 <figure class="fitfig"><img alt="내 사진 위 옷 윤곽"><svg xmlns="http://www.w3.org/2000/svg" role="img" aria-label="옷 윤곽"></svg></figure>
 <p class="fitmsg" role="status"></p></section>
-<div class="out" hidden><img alt="입어 본 모습"><p>AI가 만든 예상 모습이라 실제와 다를 수 있어요.</p></div>
+<div class="out" hidden><img alt="입어 본 모습"><p class="fitnote"></p><p>AI가 만든 예상 모습이라 실제와 다를 수 있어요.</p></div>
 <p class="note">누르면 내 사진과 옷 사진이 Hugging Face AI로 보내져요.</p>
 <button type="button" class="go" disabled>입혀 보기</button>
 <script>${SHIM};window.chrome=__fcChrome()</script><script>${tryonJs}</script></body></html>`

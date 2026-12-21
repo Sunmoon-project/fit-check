@@ -329,7 +329,8 @@ export async function runHfTryOn({
   const type = (r.headers.get('content-type') || 'image/png').split(';')[0].trim()
   const image = `data:${type.startsWith('image/') ? type : 'image/png'};base64,${toBase64(buf)}`
 
-  const result = { image, model }
+  // maskApplied: 우리가 준 마스크로 그렸는지(IDM-VTON만). 화면이 '치수 반영' 문구를 이 값으로 정해요.
+  const result = { image, model, maskApplied: Boolean(maskFD) }
   if (key) cache.set(key, result)
   if (cache.size > CACHE_MAX) cache.delete(cache.keys().next().value)
   return result

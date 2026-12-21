@@ -7,6 +7,7 @@ import { measureFromPose } from '../src/lib/photoBody.js'
 import { detectPose, loadImage } from '../src/lib/poseRuntime.js'
 import { bodyValuesForProfile } from '../src/lib/fitEngine.js'
 import { isUsableProfile } from '../src/lib/extProfile.js'
+import { fitMaskPixels, fitMaskDataUrl, fitMaskNote, NO_FIT_NOTE } from '../src/lib/fitMask.js'
 
 const PHOTO_KEY = 'fitcheckPhoto' // App.js의 PHOTO_KEY와 같아야 해요
 const PROFILE_KEY = 'fitcheckProfile' // src/lib/extProfile.js의 EXT_PROFILE_KEY와 같아요
@@ -29,7 +30,9 @@ const SVG_NS = 'http://www.w3.org/2000/svg'
 const sizes = job.sizes && typeof job.sizes === 'object' ? Object.keys(job.sizes) : []
 const norm = (v) => String(v ?? '').replace(/\s/g, '').toUpperCase()
 let fitSize = sizes.find((x) => norm(x) === norm(job.size)) || sizes[0] || null
-let pose = null // { for: 사진, ok, cmPerPx, joints, width, height, reason }
+let pose = null // { for: 사진, ok, cmPerPx, joints, width, height, person, reason }
+let lastFit = null // { for: 사진, size, fit }: 지금 그린 윤곽. 입혀 보기가 이 사이즈로 마스크를 만들어요
+let shownSize = null // 지금 결과 그림의 사이즈 (마스크 없이 합성했으면 null)
 let posing = null // { for: 사진, promise }: 분석 중인 사진. 칩을 눌러도 다시 분석하지 않고 이걸 기다려요
 
 function svgEl(tag, attrs, parent) {
@@ -70,6 +73,7 @@ function showSizes() {
     b.addEventListener('click', () => {
       fitSize = x
       updateFit()
+      goLabel()
     })
     box.append(b)
   }
@@ -99,6 +103,7 @@ async function updateFit() {
     if (target !== photo) return // 기다리는 사이에 사진을 바꿨어요: 새 사진의 updateFit이 그려요
     pose = found
   }
+  lastFit = null
   if (!pose.ok) {
     msg.textContent = pose.reason
     return
@@ -111,6 +116,7 @@ async function updateFit() {
       msg.textContent = fit.reason
       return
     }
+    lastFit = { for: photo, size: fitSize, fit }
     const missing = drawFit(fit)
     msg.textContent = `${fitSize} 사이즈표 치수로 그린 어림 윤곽이에요. AI 없이 계산했고 아직 실측으로 검증하지 않았어요.${missing ? ` ${missing}.` : ''}`
   } catch {
@@ -124,10 +130,37 @@ async function findPose(target) {
   try {
     const p = await detectPose(await loadImage(target))
     const r = measureFromPose({ ...p, heightCm: Number(profile.height), want: 'upper' })
-    return r.ok ? { for: target, ok: true, cmPerPx: r.cmPerPx, joints: r.joints, width: p.width, height: p.height } : { for: target, ok: false, reason: r.reason }
+    // 사람 윤곽(분할 마스크)도 남겨요: 입혀 보기 마스크가 지금 입은 상의 자리를 덮을 때 써요.
+    const person = p.mask ? { mask: p.mask, maskW: p.maskW, maskH: p.maskH } : null
+    return r.ok ? { for: target, ok: true, cmPerPx: r.cmPerPx, joints: r.joints, width: p.width, height: p.height, person } : { for: target, ok: false, reason: r.reason }
   } catch {
     return { for: target, ok: false, reason: '사진에서 어깨·골반 위치를 찾지 못했어요. 인터넷 연결(처음 한 번 분석 모델을 받아요)과 사진을 확인해 주세요.' }
   }
+}
+
+// 고른 사이즈의 옷 자리 마스크. 윤곽을 못 그렸으면(체형·관절·사이즈표 부족) 마스크 없이 보내고 이유를 적어요.
+function sizeMask() {
+  if (!sizes.length || !FIT_CATEGORIES.includes(job.category)) return { maskImage: null, note: `${NO_FIT_NOTE} (사이즈표 실측이 없어요).` }
+  if (!lastFit || lastFit.for !== photo || lastFit.size !== fitSize || pose?.for !== photo || !pose.ok) {
+    const why = $('.fitmsg').textContent
+    return { maskImage: null, note: `${NO_FIT_NOTE}${why && !/어림 윤곽이에요/.test(why) ? ` (${why})` : '.'}` }
+  }
+  try {
+    const px = fitMaskPixels({ fit: lastFit.fit, joints: pose.joints, cmPerPx: pose.cmPerPx, person: pose.person, width: pose.width, height: pose.height, category: job.category })
+    if (!px.ok) return { maskImage: null, note: `${NO_FIT_NOTE} (${px.reason})` }
+    const maskImage = fitMaskDataUrl(px)
+    if (!maskImage) return { maskImage: null, note: `${NO_FIT_NOTE}.` }
+    return { maskImage, size: fitSize, note: `${fitMaskNote({ size: fitSize, measures: job.sizes[fitSize], category: job.category, applied: px.applied })}. AI가 이 치수대로 그리지 않을 수 있어요(아직 검증 전).` }
+  } catch {
+    return { maskImage: null, note: `${NO_FIT_NOTE} (마스크를 만들지 못했어요).` }
+  }
+}
+
+// 결과가 있고 다른 사이즈 칩을 골랐으면 그 사이즈로 다시 입혀 볼 수 있다고 알려요(누를 때만 한 번 합성).
+function goLabel() {
+  const go = $('.go')
+  if ($('.out').hidden) go.textContent = '입혀 보기'
+  else go.textContent = shownSize && fitSize && fitSize !== shownSize ? `${fitSize} 사이즈로 다시 입혀 보기` : '다시 입혀 보기'
 }
 
 function say(t, err = false) {
@@ -197,8 +230,13 @@ $('.go').addEventListener('click', async () => {
   $('.out').hidden = true
   say('입혀 보는 중이에요. 1~2분 걸려요.')
   try {
-    const r = await runHfTryOn({ personImage: photo, garmentImage: job.garment, category: job.category, garmentName: job.name })
+    // 마스크는 사진(긴 변 1024px)과 같은 크기예요. Space가 둘 다 768×1024로 늘려 같은 자리에 맞아요.
+    const { maskImage, size, note } = sizeMask()
+    const r = await runHfTryOn({ personImage: photo, garmentImage: job.garment, category: job.category, garmentName: job.name, ...(maskImage ? { maskImage } : {}) })
     $('.out img').src = r.image
+    const applied = Boolean(maskImage && r.maskApplied)
+    $('.out .fitnote').textContent = applied || !maskImage ? note : `${NO_FIT_NOTE} (이번 합성 모델은 치수 마스크를 쓰지 않았어요).`
+    shownSize = applied ? size || null : null
     $('.out').hidden = false
     $('.out').scrollIntoView({ behavior: 'smooth', block: 'start' })
     say('')
@@ -207,5 +245,6 @@ $('.go').addEventListener('click', async () => {
   } finally {
     btn.disabled = $('.pick').disabled = false
     showPhoto()
+    goLabel()
   }
 })

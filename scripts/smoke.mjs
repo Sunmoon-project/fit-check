@@ -48,7 +48,7 @@ import vm from 'node:vm'
 import { build as viteBuild } from 'vite'
 import { findSimilar, describeDiff, categoryGroup, makeWardrobeItem } from '../src/lib/wardrobe.js'
 import { isPrivateIp, decodeHtml, safeLookup } from '../server/safeFetch.js'
-import { checkPostRequest, parseAllowedOrigins } from '../server/api.js'
+import { checkPostRequest, parseAllowedOrigins, createApiMiddleware } from '../server/api.js'
 import {
   parseHeightCm, parseWeightKg, normalizeFit, normalizeRow, normalizeLines,
   confusionMatrix, accuracy, precisionRecall, neighborVotePredictions, trueRateByBucket, evaluate,
@@ -6646,6 +6646,217 @@ test('핏 윤곽(리뷰 반영): 옷장 사이즈표 measures가 비면 담은 �
   assert.match(tryon, /try \{\n    const body = \{ \.\.\.bodyValuesForProfile/, '윤곽 계산 오류는 문장으로 알려요')
 })
 
+
+// ---- 입어 보기 1단계-B: 옷 윤곽 → 마스크 → IDM-VTON (fitMask) ----
+// 모듈이 아직 없을 때(develop)도 다른 테스트는 돌도록, 없으면 빈 객체로 두고 아래 테스트만 실패해요.
+const FM = await import('../src/lib/fitMask.js').catch(() => ({}))
+// 가짜 사람 윤곽(500×1000, fitJoints와 같은 자세): 머리, 몸통(x 190~310, y 205~620), 몸 옆으로 내린 두 팔
+function fakePersonMask() {
+  const w = 500
+  const h = 1000
+  const mask = new Float32Array(w * h)
+  const on = (x0, x1, y0, y1) => {
+    for (let y = y0; y < y1; y++) for (let x = x0; x < x1; x++) mask[y * w + x] = 1
+  }
+  on(215, 285, 90, 205) // 머리·목
+  on(165, 335, 205, 260) // 어깨
+  on(190, 310, 260, 620) // 몸통
+  on(130, 170, 240, 545) // 왼팔
+  on(330, 370, 240, 545) // 오른팔
+  on(195, 305, 620, 980) // 다리
+  return { mask, maskW: w, maskH: h }
+}
+const maskOf = (measures, extra = {}) => {
+  const fit = fitOf(measures, extra)
+  return FM.fitMaskPixels({ fit, joints: fitJoints(), cmPerPx: FIT_CM_PER_PX, width: 500, height: 1000, person: fakePersonMask(), category: extra.category || 'top', ...(extra.mask || {}) })
+}
+const maskAt = (m, x, y) => m.data[Math.round(y) * m.width + Math.round(x)]
+const lowestRow = (m) => {
+  for (let y = m.height - 1; y >= 0; y--) for (let x = 0; x < m.width; x++) if (m.data[y * m.width + x]) return y
+  return -1
+}
+const rowSpan = (m, y) => {
+  let l = -1
+  let r = -1
+  for (let x = 0; x < m.width; x++) if (m.data[y * m.width + x]) { if (l < 0) l = x; r = x }
+  return l < 0 ? 0 : r - l + 1
+}
+
+test('핏 마스크(fitMask): 다각형 채우기는 픽셀 가운데 기준으로 안쪽만 칠한다', () => {
+  const out = FM.fillPolygon(new Uint8Array(10 * 10), 10, 10, [{ x: 2, y: 2 }, { x: 6, y: 2 }, { x: 6, y: 5 }, { x: 2, y: 5 }])
+  assert.equal(out.reduce((s, v) => s + v, 0), 12, '4×3 칸')
+  assert.equal(out[2 * 10 + 2], 1)
+  assert.equal(out[5 * 10 + 2], 0, '아래 변 밖')
+  // 사진 밖으로 나간 점은 잘라요
+  const big = FM.fillPolygon(new Uint8Array(4 * 4), 4, 4, [{ x: -5, y: -5 }, { x: 9, y: -5 }, { x: 9, y: 9 }, { x: -5, y: 9 }])
+  assert.equal(big.reduce((s, v) => s + v, 0), 16)
+})
+
+test('핏 마스크(fitMask): S<M<L이면 마스크의 밑단이 내려가고 어깨·몸판 폭과 소매가 커진다', () => {
+  const [s, m, l] = ['S', 'M', 'L'].map((k) => maskOf(FIT_CHART[k]))
+  for (const x of [s, m, l]) assert.ok(x.ok, x.reason)
+  assert.ok(lowestRow(s) < lowestRow(m) && lowestRow(m) < lowestRow(l), `밑단 ${lowestRow(s)} ${lowestRow(m)} ${lowestRow(l)}`)
+  // 밑단 = 목 옆점 + 총장 / cmPerPx (몸통 사람 영역은 골반 관절선(550)까지라 밑단을 넘지 않아요)
+  assert.ok(Math.abs(lowestRow(m) - (218 + 69 / FIT_CM_PER_PX)) <= 1, String(lowestRow(m)))
+  const fm = fitOf(FIT_CHART.M)
+  const yMid = Math.round((fm.parts.armpitR.y + fm.parts.hemY) / 2)
+  assert.ok(rowSpan(s, yMid) < rowSpan(m, yMid) && rowSpan(m, yMid) < rowSpan(l, yMid), '몸판 폭')
+  assert.ok(s.area < m.area && m.area < l.area)
+  // 소매 끝 근처: L 소매 끝은 칠하고, S는 거기까지 오지 않아요
+  const fl = fitOf(FIT_CHART.L)
+  const endL = fl.parts.sleeveEndL
+  assert.equal(maskAt(l, endL.x, endL.y - 2), 1)
+  assert.equal(maskAt(s, endL.x, endL.y + 3), 0)
+  assert.deepEqual(m.applied, ['length', 'shoulder', 'chest', 'arm'])
+  // 머리·다리·배경은 그대로 둬요
+  assert.equal(maskAt(m, 250, 120), 0, '머리')
+  assert.equal(maskAt(m, 250, 900), 0, '다리')
+  assert.equal(maskAt(m, 20, 400), 0, '배경')
+})
+
+test('핏 마스크(fitMask): 몸보다 작은 사이즈도 지금 입은 상의 자리(몸통)는 덮어 몸을 깎지 않는다', () => {
+  const tight = maskOf({ shoulder: 38, chest: 84, topLength: 50, arm: 50 })
+  assert.ok(tight.ok, tight.reason)
+  const P = fakePersonMask()
+  // 앞 목선 아래 ~ 골반 관절선(550)의 몸통 픽셀은 모두 칠해요 (총장 50cm면 윤곽 밑단은 y 468이에요)
+  const neckFront = fitOf({ shoulder: 38, chest: 84, topLength: 50, arm: 50 }).outline.at(-1)
+  let missed = 0
+  for (let y = Math.ceil(neckFront.y); y <= 550; y++) for (let x = 190; x < 310; x++) if (P.mask[y * 500 + x] && !maskAt(tight, x, y)) missed++
+  assert.equal(missed, 0)
+  assert.ok(lowestRow(tight) >= 550 && lowestRow(tight) <= 550 + Math.round(FM.MASK.MARGIN_CM / FIT_CM_PER_PX), String(lowestRow(tight)))
+  // 사람 윤곽이 없으면 옷 윤곽만으로 만들어요
+  const noPerson = FM.fitMaskPixels({ fit: fitOf(FIT_CHART.M), joints: fitJoints(), cmPerPx: FIT_CM_PER_PX, width: 500, height: 1000, person: null })
+  assert.ok(noPerson.ok && noPerson.area > 0 && noPerson.parts.person.every((v) => v === 0))
+})
+
+test('핏 마스크(fitMask): 총장·관절이 모자라거나 상의·아우터가 아니면 마스크를 만들지 않고 이유를 준다', () => {
+  const noLength = maskOf({ shoulder: 46, chest: 106, arm: 60 })
+  assert.equal(noLength.ok, false)
+  assert.match(noLength.reason, /총장/)
+  assert.equal(FM.fitMaskPixels({ fit: { ok: false, reason: '어깨와 골반이 보이는 정면 사진이 필요해요.' }, joints: fitJoints(), cmPerPx: 0.2, width: 500, height: 1000 }).reason, '어깨와 골반이 보이는 정면 사진이 필요해요.')
+  assert.equal(FM.fitMaskPixels({ fit: fitOf(FIT_CHART.M), joints: fitJoints(), cmPerPx: 0.2, width: 500, height: 1000, category: 'bottom' }).ok, false)
+  assert.equal(FM.fitMaskPixels({ fit: fitOf(FIT_CHART.M), joints: fitJoints(), cmPerPx: 0, width: 500, height: 1000 }).ok, false)
+  // 소매 정보가 없으면 팔 관절선 둘레를 덮고(맨팔로 그리지 않게), 반영한 치수에서 소매는 빼요
+  const noArm = maskOf({ shoulder: 46, chest: 106, topLength: 69 })
+  assert.ok(noArm.ok, noArm.reason)
+  assert.deepEqual(noArm.applied, ['length', 'shoulder', 'chest'])
+  assert.equal(maskAt(noArm, 146, 470), 1, '긴팔: 손목 쪽 팔도 덮어요')
+  // 손목만 사진 밖이면 팔 띠를 어깨→팔꿈치 방향으로 이어요(fitGeometry와 같은 어림)
+  const noWristJ = { ...fitJoints(), wristL: null, wristR: null }
+  const fitNoWrist = FG.fitOutline({ measures: { shoulder: 46, chest: 106, topLength: 69 }, body: FIT_BODY, joints: noWristJ, cmPerPx: FIT_CM_PER_PX, category: 'top', name: '긴팔 티셔츠' })
+  const bandNoWrist = FM.fitMaskPixels({ fit: fitNoWrist, joints: noWristJ, cmPerPx: FIT_CM_PER_PX, width: 500, height: 1000, person: fakePersonMask() })
+  assert.ok(bandNoWrist.ok, bandNoWrist.reason)
+  // 팔꿈치 아래(손목 쪽)까지 띠가 이어져요
+  const elL = fitJoints().elbowL
+  assert.equal(bandNoWrist.parts.arm[Math.round(elL.y + 60) * 500 + Math.round(elL.x)], 1)
+  // 그런데 팔이 안 보이면 소매 자리를 못 정해요
+  const hidden = { ...fitJoints(), elbowL: null, wristL: null }
+  const fitHidden = FG.fitOutline({ measures: { shoulder: 46, chest: 106, topLength: 69 }, body: FIT_BODY, joints: hidden, cmPerPx: FIT_CM_PER_PX, category: 'top', name: '긴팔 티셔츠' })
+  const r = FM.fitMaskPixels({ fit: fitHidden, joints: hidden, cmPerPx: FIT_CM_PER_PX, width: 500, height: 1000, person: fakePersonMask() })
+  assert.equal(r.ok, false)
+  assert.match(r.reason, /팔/)
+})
+
+test('옷 윤곽·마스크: 손목만 사진 밖이면 어깨→팔꿈치 방향으로 소매를 이어 그리고 어림(armJoints)으로 표시한다', () => {
+  const noWrist = { ...fitJoints(), wristL: null, wristR: null }
+  const f = FG.fitOutline({ measures: FIT_CHART.M, body: FIT_BODY, joints: noWrist, cmPerPx: FIT_CM_PER_PX, category: 'top', name: '긴팔 티셔츠' })
+  assert.ok(f.ok && f.parts.sleeveEndL && f.parts.sleeveEndR, '소매를 그려요')
+  assert.ok(f.approx.includes('armJoints'))
+  // 팔꿈치 아래로 이어져요 (긴팔 60cm)
+  assert.ok(f.parts.sleeveEndL.y > fitJoints().elbowL.y)
+  const m = FM.fitMaskPixels({ fit: f, joints: noWrist, cmPerPx: FIT_CM_PER_PX, width: 500, height: 1000, person: fakePersonMask() })
+  assert.ok(m.ok && m.applied.includes('arm'), m.reason)
+  // 지금 입은 옷의 어깨 윗부분(목 옆점 높이 ~ 앞 목선)도 덮고, 목은 남겨요
+  assert.equal(maskAt(m, 175, 222), 1, '어깨 위')
+  assert.equal(maskAt(m, 250, 222), 0, '목')
+})
+
+test('핏 마스크(fitMask): 결과 문구는 반영한 사이즈 실측만 적고, 마스크 그림은 불투명 흑백이다', () => {
+  assert.equal(FM.fitMaskNote({ size: 'M', measures: FIT_CHART.M, category: 'top', applied: ['length', 'shoulder', 'chest', 'arm'] }), '이 그림은 M 사이즈 실측(총장 69cm·어깨 46cm·소매 60cm)을 반영했어요')
+  assert.equal(FM.fitMaskNote({ size: 'L', measures: { outerLength: 72.5, topLength: 70, shoulder: 48 }, category: 'outer', applied: ['length', 'shoulder', 'chest'] }), '이 그림은 L 사이즈 실측(총장 72.5cm·어깨 48cm)을 반영했어요')
+  assert.equal(FM.fitMaskNote({ size: 'M', measures: {}, applied: [] }), '')
+  assert.equal(FM.NO_FIT_NOTE, '치수 반영 없이 합성했어요')
+  assert.deepEqual([...FM.maskRgba(Uint8Array.from([1, 0]))], [255, 255, 255, 255, 0, 0, 0, 255])
+})
+
+await atest('hfTryOn: 마스크를 주면 사람 그림의 레이어로 올리고 자동 마스크를 끈다 (IDM-VTON)', async () => {
+  clearTryOnCache()
+  const { calls, fetchImpl } = fakeHf()
+  await runHfTryOn({ personImage: PNG_1PX, garmentImage: PNG_1PX, category: 'top', maskImage: PNG_1PX, fetchImpl })
+  const uploads = calls.filter((c) => c.url.endsWith('/upload'))
+  assert.equal(uploads.length, 3)
+  assert.equal(uploads[2].opts.body.get('files').name, 'mask.png')
+  const { data } = JSON.parse(calls.find((c) => c.url.endsWith('/call/tryon')).opts.body)
+  assert.equal(data[0].layers.length, 1)
+  assert.equal(data[0].layers[0].orig_name, 'mask.png')
+  assert.equal(data[3], false, '자동 마스크 끔')
+})
+
+await atest('hfTryOn: 결과에 마스크를 실제로 썼는지(maskApplied)를 알려 준다 — IDM은 true, 마스크 없음·Leffa는 false', async () => {
+  clearTryOnCache()
+  const idm = await runHfTryOn({ personImage: PNG_1PX, garmentImage: PNG_1PX, category: 'top', maskImage: PNG_1PX, fetchImpl: fakeHf().fetchImpl })
+  assert.equal(idm.maskApplied, true)
+  clearTryOnCache()
+  const none = await runHfTryOn({ personImage: PNG_1PX, garmentImage: PNG_1PX, category: 'top', fetchImpl: fakeHf().fetchImpl })
+  assert.equal(none.maskApplied, false)
+  // 화면은 이 값으로 '치수 반영' 문구를 정해요(서버가 Leffa로 보내 마스크를 안 썼으면 반영했다고 쓰지 않아요)
+  const panel = readFileSync(new URL('../src/components/TryOnPanel.jsx', import.meta.url), 'utf8')
+  assert.ok(panel.includes('const applied = Boolean(maskImage && data.maskApplied)'))
+  const tryon = readFileSync(new URL('../mobile/tryon.js', import.meta.url), 'utf8')
+  assert.ok(tryon.includes('const applied = Boolean(maskImage && r.maskApplied)'))
+})
+
+await atest('서버 /api/tryon: 마스크(PNG data URI)를 Space까지 넘기고, https 주소 마스크는 받지 않는다', async () => {
+  clearTryOnCache()
+  const { EventEmitter } = await import('node:events')
+  const call = async (body) => {
+    const { calls, fetchImpl } = fakeHf()
+    const origFetch = globalThis.fetch
+    globalThis.fetch = fetchImpl
+    try {
+      const mw = createApiMiddleware({}, { imageSearch: { status: () => ({}) }, priceSearch: { status: () => ({}) } })
+      const req = new EventEmitter()
+      Object.assign(req, { url: '/api/tryon', method: 'POST', headers: { 'content-type': 'application/json', host: 'localhost' } })
+      const out = { status: 0, body: '' }
+      const res = { setHeader() {}, set statusCode(v) { out.status = v }, get statusCode() { return out.status }, end(b) { out.body = b; out.done?.() } }
+      const done = new Promise((r) => { out.done = r })
+      const run = mw(req, res, () => {})
+      req.emit('data', Buffer.from(JSON.stringify(body)))
+      req.emit('end')
+      await run
+      await done
+      return { calls, status: out.status }
+    } finally {
+      globalThis.fetch = origFetch
+    }
+  }
+  const withMask = await call({ personImage: PNG_1PX, garmentImage: PNG_1PX, category: 'top', model: 'auto', maskImage: PNG_1PX })
+  assert.equal(withMask.status, 200)
+  const sent = JSON.parse(withMask.calls.find((c) => c.url.endsWith('/call/tryon')).opts.body).data
+  assert.equal(sent[0].layers.length, 1, '마스크가 Space 입력에 들어가요')
+  assert.equal(sent[3], false)
+  clearTryOnCache()
+  const urlMask = await call({ personImage: PNG_1PX, garmentImage: PNG_1PX, category: 'top', model: 'auto', maskImage: 'https://evil.example/mask.png' })
+  const sent2 = JSON.parse(urlMask.calls.find((c) => c.url.endsWith('/call/tryon')).opts.body).data
+  assert.equal(sent2[0].layers.length, 0, 'https 마스크는 버리고 자동 마스크')
+  assert.equal(sent2[3], true)
+})
+
+test('입어 보기(웹·모바일): 고른 사이즈의 마스크를 함께 보내고, 못 만들면 마스크 없이 보내며 결과 아래에 반영 여부를 적는다', () => {
+  const panel = readFileSync(new URL('../src/components/TryOnPanel.jsx', import.meta.url), 'utf8')
+  assert.ok(panel.includes("from '../lib/fitMask.js'") && panel.includes('fitMaskPixels(') && panel.includes('fitMaskDataUrl('))
+  assert.match(panel, /JSON\.stringify\(\{ personImage: padded\.dataUrl, garmentImage, category: product\.category, garmentName: product\.name, model: 'auto', \.\.\.\(maskImage \? \{ maskImage \} : \{\}\) \}\)/)
+  assert.ok(panel.includes('NO_FIT_NOTE') && panel.includes('fitMaskNote('))
+  // 한 번 누르면 한 번만 불러요(자동 반복 없음)
+  assert.equal(panel.match(/fetch\(apiUrl\('\/api\/tryon'\)/g).length, 1)
+  const tryon = readFileSync(new URL('../mobile/tryon.js', import.meta.url), 'utf8')
+  assert.ok(tryon.includes("from '../src/lib/fitMask.js'") && tryon.includes('fitMaskPixels(') && tryon.includes('fitMaskDataUrl('))
+  assert.match(tryon, /runHfTryOn\(\{ personImage: photo, garmentImage: job\.garment, category: job\.category, garmentName: job\.name, \.\.\.\(maskImage \? \{ maskImage \} : \{\}\) \}\)/)
+  assert.equal(tryon.match(/runHfTryOn\(/g).length, 1)
+  assert.ok(tryon.includes('NO_FIT_NOTE') && tryon.includes('fitMaskNote('))
+  const build = readFileSync(new URL('./buildMobile.mjs', import.meta.url), 'utf8')
+  assert.ok(build.includes('<p class="fitnote"></p>'), '결과 아래 치수 반영 문구 자리')
+})
 
 test('사진 추정값 반영: 직접 잰 값 > 사진 추정 > 키·몸무게 공식 순서로 쓰고 비교 표에 (사진 추정)으로 표시한다 (가짜 데이터)', () => {
   const base = { gender: 'male', height: 175, weight: 70, preferredFit: 'regular', usual: { top: '', bottom: '' }, measurements: {} }
