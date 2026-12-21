@@ -337,6 +337,8 @@ export function readListing(root) {
   const ld = ldProducts(root)[0] || null
   let title = meta('meta[property="og:title"]')
   if (title) sources.push('og:title')
+  // og:title이 사이트 이름뿐이면 og:image도 사이트 기본 그림(로고)이에요. 이때는 판매글 사진으로 쓰지 않아요.
+  const siteOg = GENERIC_TITLE_RE.test(title.replace(SITE_SUFFIX_RE, ''))
   if (!title && ld?.name) {
     title = clean(ld.name)
     sources.push('json-ld')
@@ -411,9 +413,12 @@ export function readListing(root) {
     const h = httpsOnly(u)
     if (h && !/\.svg(\?|$)|icon|logo|sprite/i.test(h) && !photos.includes(h) && photos.length < 5) photos.push(h)
   }
-  pushPhoto(meta('meta[property="og:image"]'))
+  if (!siteOg) pushPhoto(meta('meta[property="og:image"]'))
   for (const i of [].concat(ld?.image || [])) pushPhoto(typeof i === 'string' ? i : i?.url)
-  for (const img of root.querySelectorAll?.('img') || []) {
+  // 화면의 사진: 판매글 제목을 대체 글(alt)에 담은 사진(번개장터 '… - 1번째 이미지')을 먼저 봐요.
+  const imgs = [...(root.querySelectorAll?.('img') || [])].slice(0, 200)
+  const own = title.length >= 4 ? imgs.filter((img) => String(img.getAttribute?.('alt') || '').startsWith(title)) : []
+  for (const img of [...own, ...imgs]) {
     if (photos.length >= 5) break
     pushPhoto(img.getAttribute?.('src'))
   }

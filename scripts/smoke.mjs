@@ -7113,5 +7113,18 @@ await atest('반팔·민소매는 팔길이와 비교하지 않고, 긴팔의 �
   assert.equal(partVerdicts(long, m, 'top').find((v) => v.part === 'arm').level, 0, '긴팔인데 소매 50cm면 작을 수 있어요')
 })
 
+test('번개장터: og 태그가 사이트 기본값(제목 \'번개장터\', 로고 그림)이면 판매글 제목이 대체 글에 든 사진을 쓴다', () => {
+  const html = `<html><head><meta property="og:title" content="번개장터"><meta property="og:image" content="https://static.bunjang.co.kr/web/ui/og-image.webp"></head><body>
+    <img src="https://static.bunjang.co.kr/web/ui/logo-full-ko.svg" alt="번개장터"><h1>노스페이스 눕시 패딩</h1>
+    <img src="https://img.example.com/shop.jpg" alt="">
+    <img src="https://media.example.com/p1.jpg" alt="노스페이스 눕시 패딩 - 1번째 이미지"><img src="https://media.example.com/p2.jpg" alt="노스페이스 눕시 패딩 - 2번째 이미지"></body></html>`
+  const b = readListing(fakeDocument(html))
+  assert.equal(b.title, '노스페이스 눕시 패딩')
+  assert.deepEqual(b.photos.slice(0, 2), ['https://media.example.com/p1.jpg', 'https://media.example.com/p2.jpg'])
+  assert.ok(!b.photos.some((u) => u.includes('og-image')))
+  // og 태그가 판매글 것이면 og:image가 먼저예요
+  assert.equal(readListing(fakeDocument(BUNJANG_HTML)).photos[0], 'https://img.example.com/a.jpg')
+})
+
 
 console.log(`\n${passed}개 통과`)
