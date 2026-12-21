@@ -1,7 +1,7 @@
 // 핏체크 모바일: 쇼핑몰을 앱 안 브라우저로 열고, 화면 옆 동그란 '핏' 버튼(확장의 content.js)으로 그 페이지를 분석해요.
 // 체형 정보와 학습값은 이 기기(AsyncStorage)에만 저장하고 어디로도 보내지 않아요.
 import { useEffect, useRef, useState } from 'react'
-import { AccessibilityInfo, BackHandler, Keyboard, Modal, Pressable, StyleSheet, Text, TextInput, View } from 'react-native'
+import { AccessibilityInfo, BackHandler, Keyboard, Modal, Pressable, ScrollView, StyleSheet, Text, TextInput, View } from 'react-native'
 import { StatusBar } from 'expo-status-bar'
 import { SafeAreaProvider, SafeAreaView } from 'react-native-safe-area-context'
 import { WebView } from 'react-native-webview'
@@ -200,7 +200,14 @@ function Home({ profile, onProfile, onOpen }) {
     AccessibilityInfo.announceForAccessibility(NO_ADDRESS)
   }
   return (
-    <View style={s.home}>
+    // 작은 화면·큰 글자에서는 스크롤돼요. 큰 화면에서는 flexGrow 덕에 아래쪽 안내가 바닥에 붙어요.
+    <ScrollView
+      style={s.flex}
+      contentContainerStyle={s.home}
+      alwaysBounceVertical={false}
+      keyboardShouldPersistTaps="handled"
+      automaticallyAdjustKeyboardInsets
+    >
       <Text lineBreakStrategyIOS="hangul-word" style={s.title}>사기 전에{'\n'}내 사이즈부터</Text>
 
       {profile ? (
@@ -277,7 +284,7 @@ function Home({ profile, onProfile, onOpen }) {
         <View style={s.fabDot}><Text lineBreakStrategyIOS="hangul-word" style={s.fabDotText}>핏</Text></View>
         <Text lineBreakStrategyIOS="hangul-word" style={[s.body, s.flex]}>상품 페이지에서 화면 옆 <Text lineBreakStrategyIOS="hangul-word" style={s.strong}>핏</Text> 버튼을 누르면 내 사이즈를 알려드려요.</Text>
       </View>
-    </View>
+    </ScrollView>
   )
 }
 
@@ -439,7 +446,7 @@ const s = StyleSheet.create({
   flex: { flex: 1 },
   pressed: { opacity: 0.6 },
   off: { opacity: 0.3 },
-  home: { flex: 1, paddingHorizontal: 20, paddingTop: 24, paddingBottom: 12, gap: 20 },
+  home: { flexGrow: 1, paddingHorizontal: 20, paddingTop: 24, paddingBottom: 12, gap: 20 },
   title: { fontSize: 30, lineHeight: 39, fontWeight: '700', color: C.ink, letterSpacing: -0.8, paddingHorizontal: 4 },
   card: { backgroundColor: C.card, borderRadius: 20 },
   me: { flexDirection: 'row', alignItems: 'center', gap: 14, padding: 20 },
