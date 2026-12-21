@@ -8,7 +8,7 @@
 const L = { nose: 0, eyeL: 2, eyeR: 5, shL: 11, shR: 12, elL: 13, elR: 14, wrL: 15, wrR: 16, hipL: 23, hipR: 24, knL: 25, knR: 26, ankL: 27, ankR: 28, heelL: 29, heelR: 30 }
 const EYE_RATIO = 0.935 // 눈높이 ≈ 키의 93.5%
 const ANKLE_RATIO = 0.045 // 발목 높이 ≈ 키의 4.5%
-const SHOULDER_K = 1.27
+export const SHOULDER_K = 1.27 // 어깨 관절 거리 → 어깨너비(어깨 끝~끝)
 const DEPTH = { chest: 0.72, waist: 0.75, hip: 0.8, thigh: 0.95 } // 앞뒤 두께 ÷ 좌우 너비 (가정)
 // 가슴 단면은 타원보다 각져 있어 타원 둘레가 실제보다 8% 안팎 작게 나와요 (평균 체형 폭·두께로 비교한 값).
 const GIRTH_K = { chest: 1.08, waist: 1, hip: 1 }
@@ -23,6 +23,10 @@ const HIP_H = 0.53
 const ANKLE_H = 0.043
 // 다리길이(안쪽 길이: 가랑이~바닥)는 골반 관절~발목 거리의 약 0.92배 (평균 체형에서 맞춘 값)
 const LEG_K = 0.924
+// 목 옆점(HPS): 사이즈표 총장은 보통 여기서 재는데 관절에는 없어요. 어깨 관절에서 위·안쪽으로 키 대비 평균 비율만큼 옮겨 어림해요.
+// 휴리스틱(평균 체형 어림), 시험 세트로 보정 예정.
+const NECK_RISE = 0.037 // 어깨 관절 → 목 옆점 높이 ≈ 키의 3.7% (175cm면 약 6.5cm 위)
+const NECK_HALF = 0.04 // 목 밑 너비의 절반 ≈ 키의 4% (175cm면 가운데에서 좌우 7cm)
 
 const isNum = (v) => typeof v === 'number' && Number.isFinite(v)
 const half = (v) => Math.round(v * 2) / 2
@@ -246,6 +250,24 @@ export function measureFromPose({ landmarks, width, height, mask = null, maskW =
     values[k] = half(Math.min(f * (1 + MAX_DEV), Math.max(f * (1 - MAX_DEV), blended)))
   }
   const norm = (p) => ({ x: p.x / width, y: p.y / height })
+  // 사진 픽셀 좌표의 기준점: 옷 윤곽(fitGeometry)을 그릴 때 써요. 안 보이는 관절은 null이에요.
+  const px = (p) => ({ x: Math.round(p.x * 10) / 10, y: Math.round(p.y * 10) / 10 })
+  const at = (i) => (seen(i) ? px(P(i)) : null)
+  let neckL = null
+  let neckR = null
+  if (up && shPx > 0) {
+    // 어깨 관절 쪽으로 가운데에서 NECK_HALF만큼, 그 자리에서 NECK_RISE만큼 위
+    const ux = (shL.x - shC.x) / (shPx / 2)
+    const uy = (shL.y - shC.y) / (shPx / 2)
+    const h = NECK_HALF * statPx
+    const rise = NECK_RISE * statPx
+    neckL = px({ x: shC.x + ux * h, y: shC.y + uy * h - rise })
+    neckR = px({ x: shC.x - ux * h, y: shC.y - uy * h - rise })
+  }
+  const joints = {
+    shoulderL: at(L.shL), shoulderR: at(L.shR), elbowL: at(L.elL), elbowR: at(L.elR), wristL: at(L.wrL), wristR: at(L.wrR),
+    hipL: at(L.hipL), hipR: at(L.hipR), neckL, neckR,
+  }
   return {
     ok: true,
     values,
@@ -256,7 +278,14 @@ export function measureFromPose({ landmarks, width, height, mask = null, maskW =
     warnings,
     marks,
     distanceCm: Math.round(distanceCm),
+    cmPerPx, // 사진 1px이 몇 cm인지 (키 ÷ 사진 속 키)
+    joints, // 사진 픽셀 좌표: 어깨·팔꿈치·손목·골반 관절 + 목 옆점(어림)
   }
+}
+
+/** 둘레(cm) → 정면 사진에서 보이는 몸 폭(cm). measureFromPose가 폭을 둘레로 바꾼 것의 반대예요(원근 보정은 빼요). */
+export function visibleWidthCm(girthCm, part = 'chest') {
+  return girthCm / (ellipseCircumference(1, DEPTH[part] ?? DEPTH.chest) * (GIRTH_K[part] ?? 1))
 }
 
 /** 미리보기 배치: 관절 위치로 옷 너비·위치를 정해요 (사진 대비 %). 관절이 없으면 null. */
