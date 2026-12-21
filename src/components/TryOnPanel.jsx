@@ -6,7 +6,7 @@ import { NO_SERVER, apiUrl } from '../lib/runtime.js'
 import { shoeWardrobeFields, SHOE_UNSUPPORTED_NOTE } from '../lib/shoeFit.js'
 import FitOverlay, { FitSizeChips, useFitOutline } from './FitOverlay.jsx'
 import { overlayShapes } from '../lib/fitGeometry.js'
-import { fitMaskPixels, fitMaskDataUrl, fitMaskNote, NO_FIT_NOTE } from '../lib/fitMask.js'
+import { fitMaskPixels, fitMaskDataUrl, fitMaskNote, tryOnMask, NO_FIT_NOTE } from '../lib/fitMask.js'
 
 // 공개 IDM-VTON 모델은 상반신만 인식해서 상의·아우터만 입혀요 (server/hfTryOn.js의 TRYON_CATEGORIES와 같아요).
 const TRYON_CATEGORIES = ['top', 'outer']
@@ -140,7 +140,8 @@ export default function TryOnPanel({ product, profile, verdicts, selectedSize, c
     try {
       // 3:4가 아닌 사진은 여백을 넣어 보내고, 결과에서 원래 영역만 잘라 원본 비율을 지켜요. 마스크도 같은 여백으로 맞춰요.
       const padded = await padToAspect(photo).catch(() => ({ dataUrl: photo, rect: null }))
-      const { maskImage, size, note } = sizeMask(padded)
+      // 사이즈 마스크는 기본 꺼짐(fitMask.SEND_FIT_MASK, 시험용). 꺼져 있으면 마스크 없이, 문구 없이 지금처럼 보내요.
+      const { maskImage, size, note } = tryOnMask(() => sizeMask(padded))
       const r = await fetch(apiUrl('/api/tryon'), {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },

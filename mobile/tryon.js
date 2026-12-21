@@ -7,7 +7,7 @@ import { measureFromPose } from '../src/lib/photoBody.js'
 import { detectPose, loadImage } from '../src/lib/poseRuntime.js'
 import { bodyValuesForProfile } from '../src/lib/fitEngine.js'
 import { isUsableProfile } from '../src/lib/extProfile.js'
-import { fitMaskPixels, fitMaskDataUrl, fitMaskNote, NO_FIT_NOTE } from '../src/lib/fitMask.js'
+import { fitMaskPixels, fitMaskDataUrl, fitMaskNote, tryOnMask, SEND_FIT_MASK, NO_FIT_NOTE } from '../src/lib/fitMask.js'
 
 const PHOTO_KEY = 'fitcheckPhoto' // App.js의 PHOTO_KEY와 같아야 해요
 const PROFILE_KEY = 'fitcheckProfile' // src/lib/extProfile.js의 EXT_PROFILE_KEY와 같아요
@@ -159,7 +159,7 @@ function sizeMask() {
 // 결과가 있고 다른 사이즈 칩을 골랐으면 그 사이즈로 다시 입혀 볼 수 있다고 알려요(누를 때만 한 번 합성).
 function goLabel() {
   const go = $('.go')
-  if ($('.out').hidden) go.textContent = '입혀 보기'
+  if (!SEND_FIT_MASK || $('.out').hidden) go.textContent = '입혀 보기'
   else go.textContent = shownSize && fitSize && fitSize !== shownSize ? `${fitSize} 사이즈로 다시 입혀 보기` : '다시 입혀 보기'
 }
 
@@ -231,7 +231,8 @@ $('.go').addEventListener('click', async () => {
   say('입혀 보는 중이에요. 1~2분 걸려요.')
   try {
     // 마스크는 사진(긴 변 1024px)과 같은 크기예요. Space가 둘 다 768×1024로 늘려 같은 자리에 맞아요.
-    const { maskImage, size, note } = sizeMask()
+    // 사이즈 마스크는 기본 꺼짐(fitMask.SEND_FIT_MASK, 시험용). 꺼져 있으면 마스크 없이, 문구 없이 지금처럼 보내요.
+    const { maskImage, size, note } = tryOnMask(sizeMask)
     const r = await runHfTryOn({ personImage: photo, garmentImage: job.garment, category: job.category, garmentName: job.name, ...(maskImage ? { maskImage } : {}) })
     $('.out img').src = r.image
     const applied = Boolean(maskImage && r.maskApplied)

@@ -69,7 +69,7 @@ function pointAlong(poly, dist) {
  * measures: 한 사이즈의 실측 (sizeChart.measures[사이즈], cm. 가슴은 둘레)
  * body: 내 몸 값 (bodyValuesForProfile(...).values: 어깨 너비·가슴 둘레·팔길이·표준 기장, 아우터면 layer)
  * joints: photoBody.measureFromPose의 joints (사진 픽셀), cmPerPx: 같은 결과의 cmPerPx
- * @returns {{ ok: true, outline, paths, parts, deltas, labels, missing, approx, kind } | { ok: false, reason }}
+ * @returns {{ ok: true, outline, paths, parts, deltas, labels, missing, approx, kind, shortSleeve } | { ok: false, reason }}
  */
 export function fitOutline({ measures, body = {}, joints, cmPerPx, category = 'top', name = '' } = {}) {
   if (!FIT_CATEGORIES.includes(category)) return fail('핏 윤곽은 상의·아우터만 그려요.')
@@ -227,6 +227,7 @@ export function fitOutline({ measures, body = {}, joints, cmPerPx, category = 't
   return {
     ok: true,
     kind,
+    shortSleeve, // 반팔(팔길이와 비교하지 않는 옷, 민소매 제외). 마스크의 팔 띠도 이 규칙을 따라요
     outline,
     paths,
     parts: {

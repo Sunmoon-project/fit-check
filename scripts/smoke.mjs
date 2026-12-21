@@ -6738,9 +6738,19 @@ test('핏 마스크(fitMask): 총장·관절이 모자라거나 상의·아우�
   assert.equal(FM.fitMaskPixels({ fit: fitOf(FIT_CHART.M), joints: fitJoints(), cmPerPx: 0, width: 500, height: 1000 }).ok, false)
   // 소매 정보가 없으면 팔 관절선 둘레를 덮고(맨팔로 그리지 않게), 반영한 치수에서 소매는 빼요
   const noArm = maskOf({ shoulder: 46, chest: 106, topLength: 69 })
+  const MASK_ARM_PX = FM.MASK.ARM_BAND_CM / FIT_CM_PER_PX
   assert.ok(noArm.ok, noArm.reason)
   assert.deepEqual(noArm.applied, ['length', 'shoulder', 'chest'])
   assert.equal(maskAt(noArm, 146, 470), 1, '긴팔: 손목 쪽 팔도 덮어요')
+  // 팔 띠는 손목 아래로도 띠 반지름만큼 덮어요(아래쪽을 평평하게 자르지 않아요)
+  const wrL = fitJoints().wristL
+  assert.equal(noArm.parts.arm[Math.round(wrL.y + 0.8 * MASK_ARM_PX) * 500 + Math.round(wrL.x)], 1, '손목 아래 둥근 끝')
+  // '1/2 하프집업'은 긴팔이에요: 윤곽과 같은 규칙으로 팔 띠를 손목까지 덮어요
+  const halfZip = FG.fitOutline({ measures: { shoulder: 46, chest: 106, topLength: 69 }, body: FIT_BODY, joints: fitJoints(), cmPerPx: FIT_CM_PER_PX, category: 'top', name: '1/2 하프집업 맨투맨' })
+  assert.equal(halfZip.shortSleeve, false)
+  const hz = FM.fitMaskPixels({ fit: halfZip, joints: fitJoints(), cmPerPx: FIT_CM_PER_PX, width: 500, height: 1000, person: fakePersonMask() })
+  assert.ok(hz.ok, hz.reason)
+  assert.equal(hz.parts.arm[Math.round(wrL.y) * 500 + Math.round(wrL.x)], 1, '손목까지')
   // 손목만 사진 밖이면 팔 띠를 어깨→팔꿈치 방향으로 이어요(fitGeometry와 같은 어림)
   const noWristJ = { ...fitJoints(), wristL: null, wristR: null }
   const fitNoWrist = FG.fitOutline({ measures: { shoulder: 46, chest: 106, topLength: 69 }, body: FIT_BODY, joints: noWristJ, cmPerPx: FIT_CM_PER_PX, category: 'top', name: '긴팔 티셔츠' })
@@ -6842,6 +6852,32 @@ await atest('서버 /api/tryon: 마스크(PNG data URI)를 Space까지 넘기고
   assert.equal(sent2[3], true)
 })
 
+test('입어 보기 마스크 스위치: 기본은 꺼져 있어 마스크를 만들지도 보내지도 않고, 켜면 고른 사이즈 마스크가 요청에 실린다', () => {
+  // 공개 IDM-VTON 실험(2026-12-21)에서 사이즈 순서 일치 2/9 → 기본 끔. 시험할 때만 SEND_FIT_MASK를 true로 바꿔 빌드해요.
+  assert.equal(FM.SEND_FIT_MASK, false)
+  let made = 0
+  const make = () => { made += 1; return { maskImage: 'data:image/png;base64,AAAA', size: 'L', note: '이 그림은 L 사이즈 실측(총장 70cm)을 반영했어요' } }
+  const off = FM.tryOnMask(make)
+  assert.deepEqual(off, { maskImage: null, size: null, note: '' })
+  assert.equal(made, 0, '꺼져 있으면 마스크를 계산하지도 않아요')
+  // 요청 본문: 웹·모바일과 같은 펼치기 식 — 끄면 PR #14 직후 develop과 같은 키만
+  const body = ({ maskImage }) => ({ personImage: 'p', garmentImage: 'g', category: 'top', garmentName: 'n', model: 'auto', ...(maskImage ? { maskImage } : {}) })
+  assert.deepEqual(Object.keys(body(off)), ['personImage', 'garmentImage', 'category', 'garmentName', 'model'])
+  const on = FM.tryOnMask(make, true)
+  assert.equal(made, 1)
+  assert.equal(body(on).maskImage, 'data:image/png;base64,AAAA')
+  assert.equal(on.size, 'L')
+  // 웹·모바일은 스위치를 넘기지 않고 기본값(SEND_FIT_MASK)을 따라요 — 화면에 켜는 버튼 없음
+  const panel = readFileSync(new URL('../src/components/TryOnPanel.jsx', import.meta.url), 'utf8')
+  assert.ok(panel.includes('tryOnMask(() => sizeMask(padded))'), '웹')
+  const tryon = readFileSync(new URL('../mobile/tryon.js', import.meta.url), 'utf8')
+  assert.ok(tryon.includes('tryOnMask(sizeMask)'), '모바일')
+  assert.ok(!/tryOnMask\([^)]*,\s*true/.test(panel + tryon), '화면 코드에서 강제로 켜지 않아요')
+  assert.ok(!/SEND_FIT_MASK|tryOnMask/.test(readFileSync(new URL('./buildMobile.mjs', import.meta.url), 'utf8')), '시트 HTML에 스위치 없음')
+  // 꺼져 있으면 모바일 버튼 글자도 develop과 같이 늘 '입혀 보기'
+  assert.match(tryon, /if \(!SEND_FIT_MASK \|\| \$\('\.out'\)\.hidden\) go\.textContent = '입혀 보기'/)
+})
+
 test('입어 보기(웹·모바일): 고른 사이즈의 마스크를 함께 보내고, 못 만들면 마스크 없이 보내며 결과 아래에 반영 여부를 적는다', () => {
   const panel = readFileSync(new URL('../src/components/TryOnPanel.jsx', import.meta.url), 'utf8')
   assert.ok(panel.includes("from '../lib/fitMask.js'") && panel.includes('fitMaskPixels(') && panel.includes('fitMaskDataUrl('))
@@ -6903,6 +6939,10 @@ test('평가(tryOnFitEval): 결과에 그린 옷 영역을 찾아 사이즈표 �
   const vals = { S: { hem: 60, shoulder: 44, sleeve: 50 }, M: { hem: 63, shoulder: 46, sleeve: 52 }, L: { hem: 66, shoulder: 48, sleeve: 54 } }
   assert.equal(TEV.sizeOrder(['S', 'M', 'L'], vals).rate, 1)
   assert.equal(TEV.sizeOrder(['S', 'M', 'L'], { S: vals.S, M: vals.S, L: vals.S }).rate, 0)
+  // 사이즈표 윤곽 자체가 안 커지는 쌍(같은 치수·몸 폭에 맞춘 값)은 순서에서 빼요
+  const flat = TEV.sizeOrder(['S', 'M'], { S: vals.S, M: { ...vals.S, hem: 63 } }, { expected: { S: vals.S, M: { ...vals.S, hem: 63 } } })
+  assert.deepEqual([flat.ok, flat.n], [1, 1], '어깨·소매는 기대값이 같아 세지 않고 밑단만')
+  assert.ok(same.expectedCm && same.expectedCm.hem === same.valueCm.hem)
   assert.deepEqual(TEV.dominantColor({ width: 10, height: 10, data: new Uint8ClampedArray(400).map((_, i) => (i % 4 === 3 ? 255 : i % 4 === 0 ? 31 : i % 4 === 1 ? 58 : 104)) }), [31, 58, 104])
 })
 

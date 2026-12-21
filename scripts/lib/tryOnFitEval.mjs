@@ -220,19 +220,25 @@ export function compareRun({ expected, detected, width: w, height: h, fit, joint
       sleeve: sl.length ? r1(mean(sl.map((i) => cm(d.sleeves[i] - e.sleeves[i])))) : null,
     },
     // 사이즈 순서 비교용 값(cm, 생성 결과): 밑단 높이(목 옆점 기준 아래로), 어깨선 폭, 소매 끝까지 거리
-    valueCm: {
-      hem: d.hemY != null && !d.hemAtEdge ? r1(cm(d.hemY - (fit.parts.neckL.y + fit.parts.neckR.y) / 2)) : null,
-      shoulder: r1(cm(d.shoulderW)),
-      sleeve: sl.length ? r1(mean(sl.map((i) => cm(d.sleeves[i])))) : null,
-    },
+    valueCm: orderValues(d, sl),
+    // 같은 값을 사이즈표 윤곽에서 잰 것: 윤곽 자체가 커지지 않는 사이즈 쌍(같은 치수, 몸 폭에 맞춘 값)은 순서에서 빼요
+    expectedCm: orderValues(e, sl),
+  }
+  function orderValues(r, idx) {
+    return {
+      hem: r.hemY != null && !r.hemAtEdge ? r1(cm(r.hemY - (fit.parts.neckL.y + fit.parts.neckR.y) / 2)) : null,
+      shoulder: r1(cm(r.shoulderW)),
+      sleeve: idx.length ? r1(mean(idx.map((i) => cm(r.sleeves[i])))) : null,
+    }
   }
 }
 
 /**
  * 사이즈 순서 일치율: order(작은 것부터)대로 이웃한 두 사이즈의 값이 ORDER_TOL_CM 넘게 커지면 맞음.
  * values: { 사이즈: { hem, shoulder, sleeve } }. 값이 없는 쌍은 세지 않아요.
+ * expected(같은 모양, 사이즈표 윤곽에서 잰 값)를 주면 윤곽 자체가 ORDER_TOL_CM 넘게 커지지 않는 쌍은 세지 않아요.
  */
-export function sizeOrder(order, values, tol = EVAL.ORDER_TOL_CM) {
+export function sizeOrder(order, values, { expected = null, tol = EVAL.ORDER_TOL_CM } = {}) {
   const per = {}
   let ok = 0
   let n = 0
@@ -242,6 +248,11 @@ export function sizeOrder(order, values, tol = EVAL.ORDER_TOL_CM) {
       const a = values[order[i]]?.[metric]
       const b = values[order[i + 1]]?.[metric]
       if (a == null || b == null) continue
+      if (expected) {
+        const ea = expected[order[i]]?.[metric]
+        const eb = expected[order[i + 1]]?.[metric]
+        if (ea == null || eb == null || eb - ea <= tol) continue
+      }
       const good = b - a > tol
       pairs.push({ from: order[i], to: order[i + 1], diff: r1(b - a), ok: good })
       n++

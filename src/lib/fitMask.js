@@ -135,7 +135,8 @@ export function fitMaskPixels({ fit, joints, cmPerPx, width, height, person = nu
   const drewSleeves = !!(P.sleeveEndL && P.sleeveEndR)
   if (!sleeveless && !drewSleeves) {
     if (fit.approx?.includes('armJoints')) return fail('팔이 사진에 다 보이지 않아 소매 자리를 정하지 못했어요.')
-    const shortSleeve = !!fit.kind?.short
+    // 반팔 여부는 윤곽과 같은 규칙(fitGeometry의 shortSleeve: '1/2 집업' 같은 긴팔을 반팔로 보지 않아요)
+    const shortSleeve = fit.shortSleeve ?? !!fit.kind?.short
     const r = px(MASK.ARM_BAND_CM)
     for (const side of [['shoulderL', 'elbowL', 'wristL'], ['shoulderR', 'elbowR', 'wristR']]) {
       const [sh, el, wr] = side.map((k) => j[k])
@@ -147,7 +148,7 @@ export function fitMaskPixels({ fit, joints, cmPerPx, width, height, person = nu
       const x0 = Math.max(0, Math.floor(Math.min(...xs) - r))
       const x1 = Math.min(w - 1, Math.ceil(Math.max(...xs) + r))
       const y0 = Math.max(0, Math.floor(Math.min(...ys) - r))
-      const y1 = Math.min(h - 1, Math.ceil(Math.max(...ys)))
+      const y1 = Math.min(h - 1, Math.ceil(Math.max(...ys) + r))
       for (let y = y0; y <= y1; y++) {
         for (let x = x0; x <= x1; x++) {
           const q = { x: x + 0.5, y: y + 0.5 }
@@ -198,6 +199,17 @@ export function fitMaskNote({ size, measures, category = 'top', applied = [] } =
 }
 
 export const NO_FIT_NOTE = '치수 반영 없이 합성했어요'
+
+// 입어 보기에 사이즈 마스크를 보낼지 정하는 개발·시험용 스위치(웹·모바일이 같이 써요).
+// 공개 IDM-VTON 실험(2026-12-21, PR #15)에서 마스크가 Space까지 가도 사이즈별 길이를 따르지 않아
+// (사이즈 순서 일치 2/9, V넥·속옷 채우기) 기본은 꺼 둬요. 시험할 때만 true로 바꿔 빌드해요.
+// 꺼져 있으면 요청·화면이 마스크 도입 전과 같아요(maskImage 없음, 결과 아래 치수 문구 없음).
+export const SEND_FIT_MASK = false
+
+/** 스위치가 켜져 있을 때만 make()로 마스크를 만들어요. 꺼져 있으면 계산도 하지 않아요. */
+export function tryOnMask(make, enabled = SEND_FIT_MASK) {
+  return enabled ? make() : { maskImage: null, size: null, note: '' }
+}
 
 /** 0/1 픽셀 → 불투명 흰색·검정 RGBA (ImageData용) */
 export function maskRgba(data) {

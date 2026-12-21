@@ -50,6 +50,7 @@ export function evaluateDir(dir, out = join(dir, 'eval')) {
       const nomaskPath = join(dir, 'results', `${p.id}-${g.id}-nomask.png`)
       const nomask = existsSync(nomaskPath) ? resampleRgba(decodePng(readFileSync(nomaskPath)), W, H) : null
       const values = { mask: {}, nomask: {} }
+      const expectedValues = {} // 사이즈표 윤곽에서 같은 방법으로 잰 값(순서 비교에서 윤곽이 안 커지는 쌍을 빼려고)
       for (const size of order) {
         const fit = fitOutline({ measures: g.sizes[size], body, joints: p.joints, cmPerPx: p.cmPerPx, category: g.category, name: g.name })
         if (!fit.ok) continue
@@ -69,14 +70,17 @@ export function evaluateDir(dir, out = join(dir, 'eval')) {
           if (!result) continue
           const detected = garmentRegion({ result, person, width: W, height: H, color, search, seed })
           const m = compareRun({ expected, detected, width: W, height: H, fit, joints: J, cmPerPx: p.cmPerPx })
-          if (m.found) values[cond][size] = m.valueCm
+          if (m.found) {
+            values[cond][size] = m.valueCm
+            expectedValues[size] = m.expectedCm
+          }
           runs.push({ person: p.id, garment: g.id, size, mask: cond === 'mask', result: `results/${file}`, ...m })
           writeFileSync(join(out, `${p.id}-${g.id}-${size}-${cond}-eval.png`), overlayPng(result, detected, expected, W, H))
         }
       }
       for (const cond of ['mask', 'nomask']) {
         const sizes = order.filter((s) => values[cond][s])
-        if (sizes.length >= 2) groups.push({ person: p.id, garment: g.id, mask: cond === 'mask', sizes, order: sizeOrder(sizes, values[cond]) })
+        if (sizes.length >= 2) groups.push({ person: p.id, garment: g.id, mask: cond === 'mask', sizes, order: sizeOrder(sizes, values[cond], { expected: expectedValues }) })
       }
     }
   }
