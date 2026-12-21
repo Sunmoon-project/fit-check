@@ -6512,7 +6512,7 @@ test('옷 윤곽(fitGeometry): 평균 체형에서 S<M<L이면 기장·어깨·�
   assert.ok(span(s.parts.hemL, s.parts.hemR) < span(m.parts.hemL, m.parts.hemR) && span(m.parts.hemL, m.parts.hemR) < span(l.parts.hemL, l.parts.hemR), '몸판 폭')
   const reach = (f) => along(f.parts.sleeveEndL, fitJoints().shoulderL)
   assert.ok(reach(s) < reach(m) && reach(m) < reach(l), '소매 끝이 손 쪽으로')
-  // 부위별 차이(cm) = 옷 − 몸. M: 어깨 +3, 가슴 +11, 소매 +2, 기장은 표준 기장(키×0.39)과의 차이
+  // 부위별 차이(cm) = 옷 − 몸. M: 어깨 +3, 가슴 둘레 +11(라벨은 기존 비교 표처럼 단면 +5.5), 팔길이 +2, 총장은 표준 기장(키×0.39)과의 차이
   assert.equal(m.deltas.shoulder.ease, 3)
   assert.equal(m.deltas.chest.ease, 11)
   assert.equal(m.deltas.arm.ease, 2)
@@ -6540,8 +6540,8 @@ test('옷 윤곽(fitGeometry): 사이즈표에 없는 부위는 그리지 않고
   assert.deepEqual([...f.missing].sort(), ['arm', 'length'])
   assert.ok(!f.paths.some((p) => p.part === 'hem' || p.part === 'sleeve'), f.paths.map((p) => p.part).join())
   assert.ok(f.paths.some((p) => p.part === 'shoulder') && f.paths.some((p) => p.part === 'side'))
-  assert.ok(f.labels.some((t) => t.part === 'length' && t.text === '기장 정보 없음'))
-  assert.ok(f.labels.some((t) => t.part === 'arm' && t.text === '소매 정보 없음'))
+  assert.ok(f.labels.some((t) => t.part === 'length' && t.text === '총장 정보 없음'))
+  assert.ok(f.labels.some((t) => t.part === 'arm' && t.text === '팔길이 정보 없음'))
   assert.equal(f.deltas.length, undefined)
   // 아무 치수도 없으면 그릴 게 없어요
   assert.equal(fitOf({}).ok, false)
@@ -6560,6 +6560,9 @@ test('옷 윤곽(fitGeometry): 반팔은 소매를 짧게 그리되 팔길이와
   // 반팔 소매 끝은 팔꿈치보다 어깨 쪽
   const shL = fitJoints().shoulderL
   assert.ok(along(short.parts.sleeveEndL, shL) < along(fitJoints().elbowL, shL))
+  // 반팔인데 소매 57cm(화장·긴팔 값)면 반팔 소매로 그리지 않고 정보 없음
+  const odd = fitOf({ shoulder: 44, chest: 102, topLength: 67, arm: 57 }, { name: '베이식 코튼 반팔 티셔츠' })
+  assert.ok(odd.missing.includes('arm') && !odd.paths.some((p) => p.part === 'sleeve'))
   const sleeveless = fitOf({ shoulder: 40, chest: 100, topLength: 66, arm: 20 }, { name: '민소매 나시' })
   assert.ok(!sleeveless.paths.some((p) => p.part === 'sleeve'))
   assert.ok(!sleeveless.labels.some((t) => t.part === 'arm'), '민소매는 소매 라벨도 없어요')
@@ -6571,7 +6574,7 @@ test('옷 윤곽(fitGeometry): 몸보다 작은 사이즈는 윤곽을 몸 안�
   assert.ok(tight.deltas.chest.tight && tight.deltas.shoulder.tight)
   assert.ok(Math.abs(span(tight.parts.hemL, tight.parts.hemR) - span(fit.parts.hemL, fit.parts.hemR)) < 0.5, '몸 폭에서 멈춰요')
   assert.ok(Math.abs(span(tight.parts.seamL, tight.parts.seamR) - span(fit.parts.seamL, fit.parts.seamR)) < 0.5)
-  assert.ok(tight.labels.some((t) => t.text === '가슴 −5cm · 끼일 수 있음'), tight.labels.map((t) => t.text).join())
+  assert.ok(tight.labels.some((t) => t.text === '가슴 −2.5cm · 끼일 수 있음'), tight.labels.map((t) => t.text).join())
   assert.ok(tight.labels.some((t) => t.text === '어깨 −2cm · 끼일 수 있음'))
   assert.equal(tight.labels.find((t) => t.part === 'chest').key, 'tooTight', '기존 판정 색(작을 수 있음)')
 })
@@ -6598,8 +6601,17 @@ test('핏 윤곽 미리보기 그림(overlayShapes): 점선 경로·부위 라�
   assert.ok(o.paths.length >= 4 && o.paths.every((p) => /^M[\d.\s,LZ-]+$/.test(p.d)), o.paths.map((p) => p.d).join(' | '))
   assert.ok(o.labels.every((t) => t.x >= 0 && t.x + t.w <= 500 && t.y >= 0 && t.y + t.h <= 1000), '사진 안에')
   assert.ok(o.labels.some((t) => t.text === '어깨 +3cm' && t.key))
-  assert.equal(o.missingText, '소매 정보 없음')
+  assert.equal(o.missingText, '팔길이 정보 없음')
   assert.ok(o.stroke > 0 && o.font > 0)
+})
+
+test('핏 윤곽 미리보기 화면: 웹 컴포넌트가 점선 SVG와 라벨, 사이즈 칩을 그린다', () => {
+  const f = fitOf(FIT_CHART.M)
+  const html = render(WEB.FitOverlay, { fit: f, width: 500, height: 1000 })
+  assert.ok(/<svg[^>]*viewBox="0 0 500 1000"/.test(html), html.slice(0, 200))
+  assert.ok(html.includes('stroke-dasharray') && html.includes('어깨 +3cm') && html.includes('총장 +0.7cm') && html.includes('가슴 +5.5cm'))
+  const chips = render(WEB.FitSizeChips, { sizes: ['S', 'M', 'L'], value: 'M', onChange: () => {} })
+  assert.ok(/aria-checked="true"[^>]*>M</.test(chips), chips)
 })
 
 test('사진 추정값 반영: 직접 잰 값 > 사진 추정 > 키·몸무게 공식 순서로 쓰고 비교 표에 (사진 추정)으로 표시한다 (가짜 데이터)', () => {

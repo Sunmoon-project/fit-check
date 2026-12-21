@@ -6,6 +6,7 @@
 import { garmentKind, noLongSleeve } from './garmentKind.js'
 import { partVerdicts, LAYER_ALLOWANCE } from './fitEngine.js'
 import { visibleWidthCm, SHOULDER_K } from './photoBody.js'
+import { toSection } from '../data/measurements.js'
 
 export const FIT_CATEGORIES = ['top', 'outer']
 
@@ -28,6 +29,8 @@ export const GEOMETRY = Object.freeze({
   SHORT_TAPER: 0.95,
   // 밑단 둘레가 가슴보다 작아도 밑단 폭은 가슴 폭의 이 비율 밑으로 줄이지 않아요
   HEM_MIN: 0.85,
+  // 반팔인데 소매가 이보다 길면(사이즈표의 화장·긴팔 값으로 보여요) 반팔 소매 길이로 쓰지 않아요 (cm)
+  SHORT_SLEEVE_MAX_CM: 35,
   // 총장도 표준 기장도 모를 때 밑단 높이: 어깨선(0)~골반 관절선(1) 기준
   HEM_FALLBACK_BAND: 1.2,
   // 목 옆점을 못 받았을 때: 어깨 관절 거리 대비 목 밑 절반 폭·높이 (photoBody NECK_HALF·NECK_RISE를 평균 체형 어깨로 나눈 값)
@@ -36,7 +39,8 @@ export const GEOMETRY = Object.freeze({
   CHEST_FROM_JOINTS: 0.95,
 })
 
-const NAME = { shoulder: '어깨', chest: '가슴', length: '기장', arm: '소매' }
+// 부위 이름은 옆의 부위별 핏 칩(fitEngine PART_NAME)과 같게 써요. 가슴 차이도 기존 비교 표처럼 단면(둘레의 절반) cm로 보여요.
+const NAME = { shoulder: '어깨', chest: '가슴', length: '총장', arm: '팔길이' }
 const isNum = (v) => typeof v === 'number' && Number.isFinite(v)
 const num = (v) => (isNum(v) && v > 0 ? v : null)
 const okPt = (p) => !!p && isNum(p.x) && isNum(p.y)
@@ -80,6 +84,7 @@ export function fitOutline({ measures, body = {}, joints, cmPerPx, category = 't
   const sleeveless = !!kind.sleeveless
   const noSleeveCompare = noLongSleeve(name, category) // 반팔·민소매: 팔길이와 비교하지 않아요 (fitEngine과 같은 규칙)
   const shortSleeve = noSleeveCompare && !sleeveless
+  if (shortSleeve && g.arm > GEOMETRY.SHORT_SLEEVE_MAX_CM) g.arm = null
   if (!g.shoulder && !g.chest && !g.length && !(g.arm && !sleeveless)) return fail('이 사이즈의 실측(어깨·가슴·총장·소매)이 사이즈표에 없어요.')
 
   // 부위별 판정은 기존 핏 엔진(partVerdicts)과 같은 기준·색을 써요.
@@ -186,11 +191,11 @@ export function fitOutline({ measures, body = {}, joints, cmPerPx, category = 't
     const a = anchor[part] ? { x: r1(anchor[part].x), y: r1(anchor[part].y) } : { x: null, y: null }
     if (!g[part]) {
       missing.push(part)
-      labels.push({ part, text: `${NAME[part]} 정보 없음`, key: null, x: null, y: null })
+      labels.push({ part, text: `${part === 'arm' && shortSleeve ? '소매' : NAME[part]} 정보 없음`, key: null, x: null, y: null })
       continue
     }
     if (part === 'arm' && shortSleeve) {
-      labels.push({ part, text: `${NAME.arm} ${g.arm}cm (반팔)`, key: null, ...a })
+      labels.push({ part, text: `소매 ${g.arm}cm (반팔)`, key: null, ...a })
       continue
     }
     const v = verdictOf[part]
@@ -201,7 +206,7 @@ export function fitOutline({ measures, body = {}, joints, cmPerPx, category = 't
     const tight = !!tightOf[part]
     const key = tight && v.level >= 2 ? 'tight' : v.key
     deltas[part] = { garment: v.garment, body: v.body, ease: v.ease, level: v.level, key, verdict: v.verdict, tight }
-    labels.push({ part, text: `${NAME[part]} ${fmt(v.ease)}${tight ? ' · 끼일 수 있음' : ''}`, key, ...a })
+    labels.push({ part, text: `${NAME[part]} ${fmt(toSection(part, v.ease))}${tight ? ' · 끼일 수 있음' : ''}`, key, ...a })
   }
   if (armHidden && g.arm && !sleeveless) approx.push('armJoints')
 
@@ -240,14 +245,15 @@ const textW = (t) => [...t].reduce((s, c) => s + charW(c), 0)
 
 /**
  * 윤곽(fitOutline 결과) → 사진(width×height) 위에 그릴 SVG 재료. 웹(FitOverlay)과 모바일 시트가 같이 써요.
- * @returns {{ paths:[{d,part,key}], labels:[{x,y,w,h,text,key,tx,ty}], stroke, dash, font, missingText } | null}
+ * 라벨은 ' · '에서 줄을 나눠요('어깨 −2cm' / '끼일 수 있음'): 긴 한 줄이 사진 끝에 밀려 몸을 덮지 않게요.
+ * @returns {{ paths:[{d,part,key}], labels:[{x,y,w,h,text,lines,key,tx,ty,lineH}], stroke, dash, font, missingText } | null}
  */
 export function overlayShapes(fit, width, height) {
   if (!fit?.ok || !(width > 0 && height > 0)) return null
   const stroke = r1(Math.max(width, height) / 260)
   const font = r1(width / 26)
   const pad = r1(font * 0.4)
-  const h = r1(font * 1.5)
+  const lineH = r1(font * 1.25)
   const gap = r1(font * 0.4)
   const paths = fit.paths.map((p) => ({ part: p.part, key: p.key, d: p.points.map((q, i) => `${i ? 'L' : 'M'}${q.x} ${q.y}`).join(' ') }))
   const centerX = (fit.parts.neckL.x + fit.parts.neckR.x) / 2
@@ -255,7 +261,9 @@ export function overlayShapes(fit, width, height) {
   const boxes = []
   for (const l of fit.labels) {
     if (!isNum(l.x) || !isNum(l.y)) continue
-    const w = r1(textW(l.text) * font + pad * 2)
+    const lines = l.text.split(' · ')
+    const w = r1(Math.max(...lines.map(textW)) * font + pad * 2)
+    const h = r1(lineH * lines.length + font * 0.35)
     let x
     let y
     if (l.part === 'length') {
@@ -270,7 +278,7 @@ export function overlayShapes(fit, width, height) {
     // 앞 라벨과 겹치면 아래로 내려요
     for (const b of boxes) if (x < b.x + b.w && b.x < x + w && y < b.y + b.h && b.y < y + h) y = b.y + b.h + 2
     y = clamp(y, 0, height - h)
-    boxes.push({ x: r1(x), y: r1(y), w, h, text: l.text, key: l.key, tx: r1(x + pad), ty: r1(y + h * 0.7) })
+    boxes.push({ x: r1(x), y: r1(y), w, h, text: l.text, lines, key: l.key, tx: r1(x + pad), ty: r1(y + font * 0.17 + lineH * 0.8), lineH })
   }
   const miss = fit.labels.filter((l) => !isNum(l.x) || !isNum(l.y)).map((l) => l.text.replace(/ 정보 없음$/, ''))
   return { paths, labels: boxes, stroke, dash: `${r1(stroke * 3)} ${r1(stroke * 2)}`, font, missingText: miss.length ? `${miss.join('·')} 정보 없음` : '' }
