@@ -1,13 +1,14 @@
 // 핏체크 모바일: 쇼핑몰을 앱 안 브라우저로 열고, 화면 옆 동그란 '핏' 버튼(확장의 content.js)으로 그 페이지를 분석해요.
 // 체형 정보와 학습값은 이 기기(AsyncStorage)에만 저장하고 어디로도 보내지 않아요.
 import { useEffect, useRef, useState } from 'react'
-import { BackHandler, Keyboard, Modal, Pressable, StyleSheet, Text, TextInput, View } from 'react-native'
+import { AccessibilityInfo, BackHandler, Keyboard, Modal, Pressable, StyleSheet, Text, TextInput, View } from 'react-native'
 import { StatusBar } from 'expo-status-bar'
 import { SafeAreaProvider, SafeAreaView } from 'react-native-safe-area-context'
 import { WebView } from 'react-native-webview'
 import AsyncStorage from '@react-native-async-storage/async-storage'
 import { SymbolView } from 'expo-symbols'
 import { CONTENT_JS, PROFILE_HTML, TRYON_HTML } from './injected'
+import { toUrl } from './toUrl'
 
 const STORE_KEY = 'fitcheck.store.v1'
 // 저장소 통로를 쓸 수 있는 쇼핑몰 (확장 manifest의 content_scripts matches와 같아요).
@@ -117,12 +118,6 @@ function useStore(onSaved, onTryOn) {
   return { profile, onMessage }
 }
 
-function toUrl(text) {
-  const t = text.trim()
-  if (!t) return null
-  return /^https?:\/\//i.test(t) ? t : `https://${t}`
-}
-
 // SF Symbols 아이콘 (iOS 전용 앱이에요)
 const Icon = ({ name, size = 20, color = C.sub }) => <SymbolView name={name} size={size} tintColor={color} weight="semibold" />
 
@@ -134,11 +129,19 @@ function Btn({ onPress, style, children, label, disabled }) {
   )
 }
 
+const NO_ADDRESS = '상품 주소를 찾지 못했어요. https://로 시작하는 주소를 붙여넣어 주세요.'
+
 function Home({ profile, onProfile, onOpen }) {
   const [address, setAddress] = useState('')
+  const [noAddress, setNoAddress] = useState(false)
   const [hidden, toggleMall] = useHiddenMalls()
   const [editing, setEditing] = useState(false)
   const malls = editing ? MALLS : MALLS.filter((m) => !hidden.includes(m[0]))
+  function submit() {
+    if (!address.trim() || onOpen(address)) return
+    setNoAddress(true)
+    AccessibilityInfo.announceForAccessibility(NO_ADDRESS)
+  }
   return (
     <View style={s.home}>
       <Text lineBreakStrategyIOS="hangul-word" style={s.title}>사기 전에{'\n'}내 사이즈부터</Text>
@@ -162,21 +165,27 @@ function Home({ profile, onProfile, onOpen }) {
         </View>
       )}
 
-      <View style={s.search}>
-        <Icon name="link" size={17} color={C.mute} />
-        <TextInput
-          style={s.searchInput}
-          value={address}
-          onChangeText={setAddress}
-          onSubmitEditing={() => onOpen(address)}
-          placeholder="상품 주소 붙여넣기"
-          placeholderTextColor={C.mute}
-          autoCapitalize="none"
-          autoCorrect={false}
-          keyboardType="url"
-          returnKeyType="go"
-          accessibilityLabel="상품 주소"
-        />
+      <View style={s.searchBox}>
+        <View style={s.search}>
+          <Icon name="link" size={17} color={C.mute} />
+          <TextInput
+            style={s.searchInput}
+            value={address}
+            onChangeText={(t) => {
+              setAddress(t)
+              setNoAddress(false)
+            }}
+            onSubmitEditing={submit}
+            placeholder="상품 주소 붙여넣기"
+            placeholderTextColor={C.mute}
+            autoCapitalize="none"
+            autoCorrect={false}
+            keyboardType="url"
+            returnKeyType="go"
+            accessibilityLabel="상품 주소"
+          />
+        </View>
+        {noAddress && <Text lineBreakStrategyIOS="hangul-word" style={s.searchNote}>{NO_ADDRESS}</Text>}
       </View>
 
       <View style={s.group}>
@@ -226,12 +235,14 @@ export default function App() {
   const profileWeb = useRef(null)
   const tryOnWeb = useRef(null)
 
+  // 주소를 찾아 열었으면 true
   function open(next) {
     const u = toUrl(next)
-    if (!u) return
+    if (!u) return false
     Keyboard.dismiss()
     setAddress(u)
     setUrl(u)
+    return true
   }
 
   // 안드로이드 뒤로 버튼: 페이지 뒤로 → 홈 순서
@@ -365,6 +376,8 @@ const s = StyleSheet.create({
   startTitle: { fontSize: 19, fontWeight: '700', color: C.ink, letterSpacing: -0.4 },
   primary: { height: 54, borderRadius: 16, backgroundColor: C.accent, alignItems: 'center', justifyContent: 'center', marginTop: 14 },
   primaryText: { fontSize: 17, fontWeight: '700', color: '#fff' },
+  searchBox: { gap: 8 },
+  searchNote: { fontSize: 14, lineHeight: 20, color: C.sub, paddingHorizontal: 4 },
   search: { flexDirection: 'row', alignItems: 'center', gap: 10, height: 54, paddingHorizontal: 18, borderRadius: 16, backgroundColor: C.card },
   searchInput: { flex: 1, height: '100%', fontSize: 17, color: C.ink },
   group: { gap: 10 },

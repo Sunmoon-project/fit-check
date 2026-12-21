@@ -6691,6 +6691,44 @@ test('모바일 앱 소스: 저장소는 처음 한 번만 읽는다 (그릴 때
   assert.ok(/if \(!ready\.current\) \{\s*ready\.current = AsyncStorage\.getItem\(STORE_KEY\)/.test(app))
 })
 
+// ---- 모바일 상품 주소 칸: 공유 글에서 주소 골라내기 ----
+{
+  // mobile/package.json 에는 type 이 없어 Node 20 이 바로 import 하지 못해요. 글로 읽어 모듈로 불러와요.
+  const src = readFileSync(new URL('../mobile/toUrl.js', import.meta.url), 'utf8')
+  const { toUrl } = await import(`data:text/javascript,${encodeURIComponent(src)}`)
+  test('모바일 상품 주소: 주소만 넣거나 http 없이 넣으면 지금처럼 연다', () => {
+    for (const [input, want] of [
+      ['https://www.musinsa.com/products/1642903', 'https://www.musinsa.com/products/1642903'],
+      ['  https://kream.co.kr/products/1?a=b#c \n', 'https://kream.co.kr/products/1?a=b#c'],
+      ['HTTP://example.com', 'HTTP://example.com'],
+      ['https://fruitsfamily.com/product/7989b/일본-빈티지-셔츠', 'https://fruitsfamily.com/product/7989b/일본-빈티지-셔츠'],
+      ['musinsa.com/products/1', 'https://musinsa.com/products/1'],
+      ['m.bunjang.co.kr', 'https://m.bunjang.co.kr'],
+      ['musinsa.com?q=후드', 'https://musinsa.com?q=후드'],
+    ]) assert.equal(toUrl(input), want, input)
+  })
+  test('모바일 상품 주소: 쇼핑 앱의 공유 글이면 글 안의 첫 http(s) 주소를 연다', () => {
+    const u = 'https://www.musinsa.com/products/1642903'
+    for (const input of [
+      `후디드 스웨트셔츠 [블랙] ${u}`,
+      `[무신사] 후드 티셔츠\n${u}\n앱에서 보기`,
+      `${u} 이거 어때?`,
+      `상품명:${u}`,
+      `이거 봐 (${u})`,
+      `"${u}".`,
+      `${u}을 확인해 보세요`,
+      `이 옷(${u})에서 봤어`,
+      `${u} https://kream.co.kr/products/2`,
+    ]) assert.equal(toUrl(input), u, input)
+    assert.equal(toUrl('이거 https://fruitsfamily.com/product/7989b/일본-빈티지-셔츠 어때?'), 'https://fruitsfamily.com/product/7989b/일본-빈티지-셔츠', '구분 기호 뒤의 한글은 남겨요')
+    assert.equal(toUrl('https://a.com/p/빈티지-L사이즈 봐'), 'https://a.com/p/빈티지-L사이즈', '조사가 아닌 한글은 남겨요')
+    assert.equal(toUrl('위키 https://ko.wikipedia.org/wiki/셔츠_(옷) 참고'), 'https://ko.wikipedia.org/wiki/셔츠_(옷)', '주소에 원래 있던 괄호는 남겨요')
+  })
+  test('모바일 상품 주소: 주소로 볼 수 없는 글은 null', () => {
+    for (const input of ['', '   ', '후드티', '검은색 후드 티셔츠', 'https://', 'https:// 후드', 'javascript:alert(1)', 'file:///etc/passwd', 'me@musinsa.com', '1.5']) assert.equal(toUrl(input), null, input)
+  })
+}
+
 // ---- 카메라 자동 측정 자세 판정 (가짜 관절) ----
 {
   const { checkPose, poseMotion, STILL_MOTION } = await import('../src/lib/poseCheck.js')
