@@ -69,7 +69,7 @@ function pointAlong(poly, dist) {
  * measures: 한 사이즈의 실측 (sizeChart.measures[사이즈], cm. 가슴은 둘레)
  * body: 내 몸 값 (bodyValuesForProfile(...).values: 어깨 너비·가슴 둘레·팔길이·표준 기장, 아우터면 layer)
  * joints: photoBody.measureFromPose의 joints (사진 픽셀), cmPerPx: 같은 결과의 cmPerPx
- * @returns {{ ok: true, outline, paths, parts, deltas, labels, missing, approx, kind } | { ok: false, reason }}
+ * @returns {{ ok: true, outline, paths, parts, deltas, labels, missing, approx, kind, shortSleeve } | { ok: false, reason }}
  */
 export function fitOutline({ measures, body = {}, joints, cmPerPx, category = 'top', name = '' } = {}) {
   if (!FIT_CATEGORIES.includes(category)) return fail('핏 윤곽은 상의·아우터만 그려요.')
@@ -154,10 +154,12 @@ export function fitOutline({ measures, body = {}, joints, cmPerPx, category = 't
     const topW = num(m.sleeveWidth) ? m.sleeveWidth / 2 : GEOMETRY.SLEEVE_W_CM
     const endW = num(m.sleeveHem) && !shortSleeve ? m.sleeveHem / 2 : topW * (shortSleeve ? GEOMETRY.SHORT_TAPER : GEOMETRY.SLEEVE_TAPER)
     for (const [i, side] of [[0, -1], [1, 1]]) {
-      const arm = arms[i]
+      let arm = arms[i]
       if (!arm.every(okPt)) {
         armHidden = true
-        continue
+        // 손목만 사진 밖이면 어깨→팔꿈치 방향으로 이어서 그려요(팔을 곧게 내린 자세로 어림).
+        if (!(okPt(arm[0]) && okPt(arm[1]))) continue
+        arm = arm.slice(0, 2)
       }
       const at = pointAlong(arm, px(dropCm + g.arm))
       if (!at) continue
@@ -225,6 +227,7 @@ export function fitOutline({ measures, body = {}, joints, cmPerPx, category = 't
   return {
     ok: true,
     kind,
+    shortSleeve, // 반팔(팔길이와 비교하지 않는 옷, 민소매 제외). 마스크의 팔 띠도 이 규칙을 따라요
     outline,
     paths,
     parts: {

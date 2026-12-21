@@ -6,6 +6,7 @@ import { NO_SERVER, apiUrl } from '../lib/runtime.js'
 import { shoeWardrobeFields, SHOE_UNSUPPORTED_NOTE } from '../lib/shoeFit.js'
 import FitOverlay, { FitSizeChips, useFitOutline } from './FitOverlay.jsx'
 import { overlayShapes } from '../lib/fitGeometry.js'
+import { fitMaskPixels, fitMaskDataUrl, fitMaskNote, tryOnMask, NO_FIT_NOTE } from '../lib/fitMask.js'
 
 // 공개 IDM-VTON 모델은 상반신만 인식해서 상의·아우터만 입혀요 (server/hfTryOn.js의 TRYON_CATEGORIES와 같아요).
 const TRYON_CATEGORIES = ['top', 'outer']
@@ -40,7 +41,8 @@ export default function TryOnPanel({ product, profile, verdicts, selectedSize, c
   const [aiAvailable, setAiAvailable] = useState(null) // null=확인 중
   const [selfHosted, setSelfHosted] = useState(false)
   const supported = (selfHosted ? SELF_CATEGORIES : TRYON_CATEGORIES).includes(product.category)
-  const [ai, setAi] = useState({ loading: false, image: null, error: '' })
+  // fitNote: 결과 아래 문구(어떤 사이즈 실측을 반영했는지, 또는 치수 반영 없이 합성했는지), size: 그 결과의 사이즈
+  const [ai, setAi] = useState({ loading: false, image: null, error: '', fitNote: '', size: null })
   const [elapsed, setElapsed] = useState(0)
   const personInput = useRef(null)
   const garmentInput = useRef(null)
@@ -85,7 +87,7 @@ export default function TryOnPanel({ product, profile, verdicts, selectedSize, c
     try {
       const url = await fileToDataUrl(file, 1024)
       setPhoto(url)
-      setAi({ loading: false, image: null, error: '' })
+      setAi({ loading: false, image: null, error: '', fitNote: '', size: null })
       setPhotoNote(savePhoto(url) ? '' : '저장 공간이 부족해 이 사진은 이번에만 써요.')
     } catch (err) {
       setError(err.message)
@@ -100,7 +102,7 @@ export default function TryOnPanel({ product, profile, verdicts, selectedSize, c
     try {
       setUploaded(await fileToDataUrl(file, 1024))
       setSource('upload')
-      setAi({ loading: false, image: null, error: '' })
+      setAi({ loading: false, image: null, error: '', fitNote: '', size: null })
     } catch (err) {
       setError(err.message)
     }
@@ -110,29 +112,52 @@ export default function TryOnPanel({ product, profile, verdicts, selectedSize, c
     setPhoto(null)
     savePhoto(null)
     setPhotoNote('')
-    setAi({ loading: false, image: null, error: '' })
+    setAi({ loading: false, image: null, error: '', fitNote: '', size: null })
   }
 
+  // 고른 사이즈(핏 윤곽 칩)의 옷 자리 마스크. 만들 수 없으면(관절·사이즈표 부족, 우리 서버 Leffa) 마스크 없이 보내고 이유를 적어요.
+  function sizeMask(padded) {
+    const size = outline.size
+    if (selfHosted) return { maskImage: null, note: `${NO_FIT_NOTE} (우리 서버 모델은 아직 치수 마스크를 받지 않아요).` }
+    if (!outline.show) return { maskImage: null, note: `${NO_FIT_NOTE} (사이즈표 실측이 없어요).` }
+    if (!outline.fit || !outline.pose) return { maskImage: null, note: `${NO_FIT_NOTE}${outline.note ? ` (${outline.note})` : '.'}` }
+    try {
+      const px = fitMaskPixels({ fit: outline.fit, ...outline.pose, width: outline.width, height: outline.height, category: product.category })
+      if (!px.ok) return { maskImage: null, note: `${NO_FIT_NOTE} (${px.reason})` }
+      const maskImage = fitMaskDataUrl(px, { rect: padded.rect })
+      if (!maskImage) return { maskImage: null, note: `${NO_FIT_NOTE}.` }
+      return { maskImage, size, note: `${fitMaskNote({ size, measures: outline.measures, category: product.category, applied: px.applied })}. AI가 이 치수대로 그리지 않을 수 있어요(아직 검증 전).` }
+    } catch {
+      return { maskImage: null, note: `${NO_FIT_NOTE} (마스크를 만들지 못했어요).` }
+    }
+  }
+
+  // 한 번 누르면 한 번만 불러요(사이즈를 바꿔도 자동으로 다시 부르지 않아요: 무료 GPU 사용량).
   async function runTryOn() {
     if (!photo) return setAi((a) => ({ ...a, error: '먼저 내 전신 사진을 올려 주세요.' }))
     if (!garmentImage) return setAi((a) => ({ ...a, error: '옷 사진을 올려 주세요.' }))
-    setAi({ loading: true, image: null, error: '' })
+    setAi({ loading: true, image: null, error: '', fitNote: '', size: null })
     try {
-      // 3:4가 아닌 사진은 여백을 넣어 보내고, 결과에서 원래 영역만 잘라 원본 비율을 지켜요.
+      // 3:4가 아닌 사진은 여백을 넣어 보내고, 결과에서 원래 영역만 잘라 원본 비율을 지켜요. 마스크도 같은 여백으로 맞춰요.
       const padded = await padToAspect(photo).catch(() => ({ dataUrl: photo, rect: null }))
+      // 사이즈 마스크는 기본 꺼짐(fitMask.SEND_FIT_MASK, 시험용). 꺼져 있으면 마스크 없이, 문구 없이 지금처럼 보내요.
+      const { maskImage, size, note } = tryOnMask(() => sizeMask(padded))
       const r = await fetch(apiUrl('/api/tryon'), {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ personImage: padded.dataUrl, garmentImage, category: product.category, garmentName: product.name, model: 'auto' }),
+        body: JSON.stringify({ personImage: padded.dataUrl, garmentImage, category: product.category, garmentName: product.name, model: 'auto', ...(maskImage ? { maskImage } : {}) }),
       })
       const data = await r.json().catch(() => ({}))
-      if (!r.ok) return setAi({ loading: false, image: null, error: data.message || '가상 피팅에 실패했어요. 잠시 후 다시 시도해 주세요.' })
+      if (!r.ok) return setAi({ loading: false, image: null, error: data.message || '가상 피팅에 실패했어요. 잠시 후 다시 시도해 주세요.', fitNote: '', size: null })
       const image = await cropToRect(data.image, padded.rect).catch(() => null)
-      if (!image) return setAi({ loading: false, image: null, error: '결과 이미지를 원본 비율로 자르지 못했어요. 다시 시도해 주세요.' })
-      setAi({ loading: false, image, error: '' })
+      if (!image) return setAi({ loading: false, image: null, error: '결과 이미지를 원본 비율로 자르지 못했어요. 다시 시도해 주세요.', fitNote: '', size: null })
+      // 서버가 마스크를 실제로 썼을 때만 '치수 반영' 문구를 써요(예: 서버가 Leffa로 보냈으면 마스크를 쓰지 않아요).
+      const applied = Boolean(maskImage && data.maskApplied)
+      const fitNote = applied || !maskImage ? note : `${NO_FIT_NOTE} (이번 합성 모델은 치수 마스크를 쓰지 않았어요).`
+      setAi({ loading: false, image, error: '', fitNote, size: applied ? size || null : null })
       onResult?.({ image, kind: 'ai' })
     } catch {
-      setAi({ loading: false, image: null, error: '연결하지 못했어요. 인터넷 연결을 확인해 주세요.' })
+      setAi({ loading: false, image: null, error: '연결하지 못했어요. 인터넷 연결을 확인해 주세요.', fitNote: '', size: null })
     }
   }
 
@@ -171,7 +196,7 @@ export default function TryOnPanel({ product, profile, verdicts, selectedSize, c
         <div className="tryon-row">
           <span className="tryon-label">옷 사진</span>
           <div className="chip-row">
-            <button type="button" className={`chip small ${source === 'product' ? 'active' : ''}`} disabled={!canProductImage || ai.loading} onClick={() => { setSource('product'); setAi({ loading: false, image: null, error: '' }) }}>상품 사진</button>
+            <button type="button" className={`chip small ${source === 'product' ? 'active' : ''}`} disabled={!canProductImage || ai.loading} onClick={() => { setSource('product'); setAi({ loading: false, image: null, error: '', fitNote: '', size: null }) }}>상품 사진</button>
             <button type="button" className={`chip small ${source === 'upload' ? 'active' : ''}`} disabled={ai.loading} onClick={() => (uploaded ? setSource('upload') : garmentInput.current?.click())}>직접 올리기</button>
             {source === 'upload' && uploaded && !ai.loading && (
               <button type="button" className="btn text" onClick={() => garmentInput.current?.click()}>다른 사진</button>
@@ -237,10 +262,12 @@ export default function TryOnPanel({ product, profile, verdicts, selectedSize, c
       ) : (
         <>
           <button type="button" className="btn primary block tryon-run" disabled={!ready || ai.loading} onClick={runTryOn}>
-            {ai.loading ? '입혀 보는 중…' : ai.image ? '다시 입혀 보기' : '입어 보기'}
+            {ai.loading ? '입혀 보는 중…' : !ai.image ? '입어 보기' : ai.size && outline.size && outline.size !== ai.size ? `${outline.size} 사이즈로 다시 입혀 보기` : '다시 입혀 보기'}
           </button>
           {ai.error && <p className="error">{ai.error}</p>}
           {aiAvailable === false && <p className="muted small">지금은 가상 피팅을 쓸 수 없어요. 잠시 후 다시 시도해 주세요.</p>}
+          {ai.image && ai.fitNote && <p className="small fit-result-note" role="status">{ai.fitNote}</p>}
+          {ai.image && ai.size && outline.size && outline.size !== ai.size && <p className="muted small">지금 그림은 {ai.size} 사이즈예요. 위에서 고른 {outline.size} 사이즈로 보려면 다시 입혀 보기를 눌러 주세요(누를 때마다 한 번 합성해요).</p>}
           {ai.image && <p className="muted small">가운데 손잡이를 밀면 원래 사진과 비교할 수 있어요. 실제 핏과는 다를 수 있어요.</p>}
           {!ai.image && aiAvailable !== false && <p className="muted small">입어 보기를 누르면 내 사진과 옷 사진이 {selfHosted ? '우리 서버의 AI 모델로 전송돼요.' : '외부 AI 서비스(Hugging Face)로 전송돼요.'}</p>}
         </>

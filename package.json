@@ -16,6 +16,7 @@
     "validate:fit": "node scripts/validateFit.mjs",
     "check:fit": "node scripts/checkPreferredFit.mjs",
     "eval:fit": "node scripts/evalFit.mjs",
+    "eval:tryon": "node scripts/evalTryOnFit.mjs",
     "validate:body": "node scripts/validateBody.mjs",
     "build:extension": "node scripts/buildExtension.mjs && node scripts/checkExtension.mjs",
     "build:mobile": "npm run build:extension && node scripts/buildMobile.mjs"
