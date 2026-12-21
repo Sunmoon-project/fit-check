@@ -6614,6 +6614,29 @@ test('핏 윤곽 미리보기 화면: 웹 컴포넌트가 점선 SVG와 라벨, 
   assert.ok(/aria-checked="true"[^>]*>M</.test(chips), chips)
 })
 
+test('모바일 입어 보기: 카드가 사이즈표 실측·추천 사이즈·몸 값을 넘기고, 앱은 숫자만 남겨 시트가 핏 윤곽을 그린다', () => {
+  const profile = buildProfile({ gender: 'male', height: '175', weight: '70', preferredFit: 'regular', measurements: {} }).profile
+  const doc = fakeDocument(EXT_HTML)
+  const r = analyzePage(doc, 'https://shop.example/p/1', profile)
+  const direct = generateFitComment(profile, parsePage(doc, 'https://shop.example/p/1'))
+  assert.ok(['top', 'outer'].includes(r.category), r.category)
+  assert.equal(r.fitBody.chest, direct.bodyValues.chest, '카드의 부위별 판정과 같은 몸 값')
+  assert.ok(Object.values(r.fitBody).every((v) => typeof v === 'number' || typeof v === 'object'))
+  const content = readFileSync(new URL('../extension/content.js', import.meta.url), 'utf8')
+  assert.match(content, /chrome\.fitcheckTryOn\(\{ garment: r\.image, category: r\.category, name: r\.name \|\| '', sizes: r\.exportData\?\.sizeChart\?\.measures \|\| null, size: r\.recommendedSize \|\| null, body: r\.fitBody \|\| null \}\)/)
+  const app = readFileSync(new URL('../mobile/App.js', import.meta.url), 'utf8')
+  assert.ok(app.includes('sizes: cleanSizes(p.sizes)') && app.includes('body: cleanNumbers(p.body, FIT_BODY_KEYS, true)'), '쇼핑몰 값은 숫자만 남겨요')
+  assert.ok(/size\.length > 20 \|\| BAD_KEY\.has\(size\)/.test(app) && /o\[k\] > 0 && o\[k\] < 300/.test(app))
+  const tryon = readFileSync(new URL('../mobile/tryon.js', import.meta.url), 'utf8')
+  assert.ok(tryon.includes("from '../src/lib/fitGeometry.js'") && tryon.includes('fitOutline(') && tryon.includes('overlayShapes('))
+  // 윤곽은 '입혀 보기'(외부 AI)를 누르기 전에 그려요: 사진을 보여줄 때 updateFit, runHfTryOn은 버튼에서만
+  assert.ok(/\$\('\.go'\)\.disabled = !photo\n  updateFit\(\)/.test(tryon))
+  assert.equal(tryon.match(/runHfTryOn\(/g).length, 1)
+  const build = readFileSync(new URL('./buildMobile.mjs', import.meta.url), 'utf8')
+  assert.ok(build.includes('<section class="fit" hidden><h2>핏 윤곽 미리보기</h2>') && build.includes('--v-tooTight:#d23b3b'))
+})
+
+
 test('사진 추정값 반영: 직접 잰 값 > 사진 추정 > 키·몸무게 공식 순서로 쓰고 비교 표에 (사진 추정)으로 표시한다 (가짜 데이터)', () => {
   const base = { gender: 'male', height: 175, weight: 70, preferredFit: 'regular', usual: { top: '', bottom: '' }, measurements: {} }
   const plain = estimateBody(base)
