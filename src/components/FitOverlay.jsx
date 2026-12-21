@@ -1,0 +1,108 @@
+// 핏 윤곽 미리보기: 사이즈표 치수로 계산한 옷 윤곽(fitGeometry)을 내 사진 위에 점선과 부위 라벨로 그려요.
+// AI를 쓰지 않고 사진도 어디로 보내지 않아요. 색은 부위별 핏 판정 색(--v-*)과 같아요.
+import { useEffect, useMemo, useState } from 'react'
+import { overlayShapes, fitOutline, FIT_CATEGORIES } from '../lib/fitGeometry.js'
+import { measureFromPose } from '../lib/photoBody.js'
+import { detectPose, loadImage } from '../lib/poseRuntime.js'
+import { bodyValuesForProfile } from '../lib/fitEngine.js'
+
+const sameSize = (a, b) => String(a ?? '').replace(/\s/g, '').toUpperCase() === String(b ?? '').replace(/\s/g, '').toUpperCase()
+
+/**
+ * 사진 → 관절(기기 안 MediaPipe) → 고른 사이즈의 옷 윤곽. '입어 보기'(AI)를 누르기 전에도 바로 그려요.
+ * measures: { 사이즈: 실측 } (sizeChart.measures). 사이즈 칩을 바꾸면 사진은 다시 재지 않고 윤곽만 다시 계산해요.
+ */
+export function useFitOutline({ photo, product, profile, measures, selectedSize, bodyValues = null }) {
+  const category = product?.category
+  const height = Number(profile?.height)
+  const usable = FIT_CATEGORIES.includes(category) && height >= 130 && height <= 220
+  const sizes = useMemo(() => Object.keys(measures || {}), [measures])
+  const [picked, setPicked] = useState(null)
+  useEffect(() => setPicked(null), [selectedSize, measures])
+  const size = (picked && sizes.includes(picked) ? picked : sizes.find((s) => sameSize(s, selectedSize))) || sizes[0] || null
+  const [pose, setPose] = useState({ status: 'idle' })
+  useEffect(() => {
+    if (!photo || !usable || !sizes.length) {
+      setPose({ status: 'idle' })
+      return undefined
+    }
+    let alive = true
+    setPose({ status: 'loading' })
+    ;(async () => {
+      try {
+        const p = await detectPose(await loadImage(photo))
+        const r = measureFromPose({ ...p, heightCm: height, want: 'upper' })
+        if (!alive) return
+        setPose(r.ok ? { status: 'ok', cmPerPx: r.cmPerPx, joints: r.joints, width: p.width, height: p.height } : { status: 'fail', reason: r.reason })
+      } catch {
+        if (alive) setPose({ status: 'fail', reason: '사진에서 어깨·골반 위치를 찾지 못했어요. 인터넷 연결(처음 한 번 분석 모델을 받아요)과 사진을 확인해 주세요.' })
+      }
+    })()
+    return () => { alive = false }
+  }, [photo, usable, height, sizes.length])
+  const body = useMemo(() => {
+    try {
+      // 결과 화면의 부위별 판정과 같은 몸 값(후기로 보정한 값)을 받으면 그걸 우선 써요.
+      const base = profile ? bodyValuesForProfile(profile, product).values : {}
+      return bodyValues ? { ...base, ...bodyValues } : base
+    } catch {
+      return {}
+    }
+  }, [profile, product, bodyValues])
+  const fit = useMemo(() => {
+    if (pose.status !== 'ok' || !size) return null
+    try {
+      return fitOutline({ measures: measures[size], body, joints: pose.joints, cmPerPx: pose.cmPerPx, category, name: product?.name || '' })
+    } catch {
+      return { ok: false, reason: '이 사이즈의 윤곽을 그리지 못했어요.' }
+    }
+  }, [pose, size, measures, body, category, product?.name])
+  let note = ''
+  if (!FIT_CATEGORIES.includes(category)) note = ''
+  else if (!sizes.length) note = '사이즈표가 없어 핏 윤곽은 그리지 않아요.'
+  else if (!usable) note = '내 정보에 키를 넣으면 사진 위에 사이즈별 옷 윤곽을 그려요.'
+  else if (!photo) note = ''
+  else if (pose.status === 'loading') note = '사진에서 어깨·골반 위치를 찾는 중이에요 (이 기기 안에서만 분석해요)…'
+  else if (pose.status === 'fail') note = pose.reason
+  else if (fit && !fit.ok) note = fit.reason
+  return { sizes, size, setSize: setPicked, fit: fit?.ok ? fit : null, width: pose.width, height: pose.height, note, show: FIT_CATEGORIES.includes(category) && sizes.length > 0 }
+}
+
+const color = (key) => (key ? `var(--v-${key})` : '#fff')
+const ink = (key) => (key ? `var(--v-${key})` : 'var(--ink, #191f28)')
+
+/** fit: fitOutline 결과, width/height: 사진 크기(px). 사진 위에 겹쳐 놓는 SVG예요(부모가 position: relative). */
+export default function FitOverlay({ fit, width, height }) {
+  const o = overlayShapes(fit, width, height)
+  if (!o) return null
+  return (
+    <svg className="fit-overlay" viewBox={`0 0 ${width} ${height}`} preserveAspectRatio="xMidYMid meet" role="img" aria-label={`핏 윤곽: ${fit.labels.map((l) => l.text).join(', ')}`}>
+      {o.paths.map((p, i) => (
+        <path key={`u${i}`} d={p.d} fill="none" style={{ stroke: 'rgba(0,0,0,.45)' }} strokeWidth={o.stroke * 2.2} strokeLinecap="round" strokeLinejoin="round" />
+      ))}
+      {o.paths.map((p, i) => (
+        <path key={`p${i}`} className={`fit-line fit-${p.part}`} d={p.d} fill="none" style={{ stroke: color(p.key) }} strokeWidth={o.stroke} strokeDasharray={o.dash} strokeLinecap="round" strokeLinejoin="round" />
+      ))}
+      {o.labels.map((l) => (
+        <g key={l.text} className="fit-label">
+          <rect x={l.x} y={l.y} width={l.w} height={l.h} rx={l.h / 2} fill="rgba(255,255,255,.94)" style={{ stroke: color(l.key) }} strokeWidth={o.stroke * 0.6} />
+          <text x={l.tx} y={l.ty} fontSize={o.font} fontWeight="700" style={{ fill: ink(l.key) }}>
+            {l.lines.map((line, i) => <tspan key={line} x={l.tx} dy={i ? l.lineH : 0}>{line}</tspan>)}
+          </text>
+        </g>
+      ))}
+    </svg>
+  )
+}
+
+/** 윤곽을 볼 사이즈 칩. 누르면 바로 다시 그려요(AI 호출 없음). */
+export function FitSizeChips({ sizes, value, onChange, labelOf = (s) => s }) {
+  if (!sizes?.length) return null
+  return (
+    <div className="chip-row fit-sizes" role="radiogroup" aria-label="윤곽을 볼 사이즈">
+      {sizes.map((s) => (
+        <button key={s} type="button" role="radio" aria-checked={s === value} className={`chip small ${s === value ? 'active' : ''}`} onClick={() => onChange(s)}>{labelOf(s)}</button>
+      ))}
+    </div>
+  )
+}

@@ -529,6 +529,11 @@ p.muted { max-width: 60ch; }
 .tryon-body { display: grid; grid-template-columns: minmax(0, 1fr) 118px; gap: 12px; margin-top: 12px; }
 .tryon-stage { position: relative; overflow: hidden; border-radius: var(--radius-sm); background: var(--panel); min-height: 260px; }
 .tryon-person { display: block; width: 100%; height: auto; }
+/* 핏 윤곽 미리보기: 사진과 같은 크기로 겹치는 SVG (사진 좌표 viewBox) */
+.fit-photo { position: relative; }
+.fit-overlay { position: absolute; inset: 0; width: 100%; height: 100%; pointer-events: none; overflow: visible; }
+.fit-note { margin: 8px 0 0; }
+.tryon-garment-thumb.is-corner { right: auto; bottom: auto; left: 8px; top: 8px; width: 18%; }
 .tryon-garment { position: absolute; height: auto; pointer-events: none; filter: drop-shadow(0 4px 8px rgba(0, 0, 0, 0.18)); }
 .tryon-garment.raw { opacity: .85; border-radius: 6px; }
 .tryon-empty {

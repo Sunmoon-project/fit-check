@@ -6461,6 +6461,192 @@ test('사진 체형 추정: 상체만 나오면 상체 치수만, 하체만 나�
   assert.equal(measureFromPose({ ...hide(fakePose(), [11, 12, 27, 28]), heightCm: 175, formula }).ok, false)
 })
 
+// ---- 입어 보기 1단계-A: 치수 → 옷 윤곽 (fitGeometry, AI 없음) ----
+// 모듈이 아직 없을 때(develop)도 다른 테스트는 돌도록, 없으면 빈 객체로 두고 아래 테스트만 실패해요.
+const FG = await import('../src/lib/fitGeometry.js').catch(() => ({}))
+
+// 평균 체형(키 175cm) 가짜 관절: 500×1000 사진, 0.2cm/px. 팔은 몸 옆으로 내린 자세예요.
+const FIT_CM_PER_PX = 0.2
+function fitJoints() {
+  return {
+    shoulderL: { x: 161, y: 250 }, shoulderR: { x: 339, y: 250 },
+    elbowL: { x: 148, y: 400 }, elbowR: { x: 352, y: 400 },
+    wristL: { x: 145, y: 530 }, wristR: { x: 355, y: 530 },
+    hipL: { x: 205, y: 550 }, hipR: { x: 295, y: 550 },
+    neckL: { x: 215, y: 218 }, neckR: { x: 285, y: 218 },
+  }
+}
+const FIT_BODY = { shoulder: 43, chest: 95, arm: 58, topLength: 68.3, outerLength: 71.8 }
+const FIT_CHART = {
+  S: { shoulder: 44, chest: 100, topLength: 66, arm: 58 },
+  M: { shoulder: 46, chest: 106, topLength: 69, arm: 60 },
+  L: { shoulder: 48, chest: 112, topLength: 72, arm: 62 },
+}
+const fitOf = (measures, extra = {}) => FG.fitOutline({ measures, body: FIT_BODY, joints: fitJoints(), cmPerPx: FIT_CM_PER_PX, category: 'top', name: '긴팔 티셔츠', ...extra })
+const span = (a, b) => Math.abs(b.x - a.x)
+const along = (p, q) => Math.hypot(p.x - q.x, p.y - q.y)
+
+test('사진 체형 추정: 축척(cmPerPx)과 픽셀 관절·목 옆점 추정을 함께 돌려준다 (기존 값은 그대로)', () => {
+  const r = measureFromPose({ ...fakePose({ armGap: 260 }), heightCm: 175, formula: { shoulder: 45.5, chest: 97.5, waist: 80, hip: 94 } })
+  assert.ok(r.ok)
+  assert.ok(Math.abs(r.cmPerPx - 175 / (800 / 0.935)) < 0.001, String(r.cmPerPx))
+  const j = r.joints
+  assert.deepEqual([j.shoulderL.x, j.shoulderL.y, j.shoulderR.x, j.hipL.y], [115, 250, 285, 550], '픽셀 좌표 그대로')
+  assert.ok(j.elbowL && j.wristR, '팔꿈치·손목')
+  // 목 옆점: 어깨 관절보다 위, 두 어깨 사이 안쪽
+  for (const n of [j.neckL, j.neckR]) assert.ok(n.y < 250 && n.x > 115 && n.x < 285, JSON.stringify(n))
+  assert.ok(j.neckL.x < 200 && j.neckR.x > 200, '좌우가 어깨와 같은 쪽')
+  // 기존 반환값은 그대로
+  assert.ok(r.values.shoulder > 0 && r.anchors.shoulderL && r.marks.shoulder && r.distanceCm > 0)
+  // 안 보이는 관절은 null
+  const hidden = fakePose({ armGap: 260 })
+  hidden.landmarks[13] = { ...hidden.landmarks[13], visibility: 0.1 }
+  assert.equal(measureFromPose({ ...hidden, heightCm: 175 }).joints.elbowL, null)
+})
+
+test('옷 윤곽(fitGeometry): 평균 체형에서 S<M<L이면 기장·어깨·몸판 폭·소매 끝이 모두 커진다', () => {
+  const [s, m, l] = ['S', 'M', 'L'].map((k) => fitOf(FIT_CHART[k]))
+  for (const f of [s, m, l]) assert.ok(f.ok, f.reason)
+  assert.ok(s.parts.hemY < m.parts.hemY && m.parts.hemY < l.parts.hemY, '밑단이 아래로')
+  assert.ok(span(s.parts.seamL, s.parts.seamR) < span(m.parts.seamL, m.parts.seamR) && span(m.parts.seamL, m.parts.seamR) < span(l.parts.seamL, l.parts.seamR), '어깨선 폭')
+  assert.ok(span(s.parts.hemL, s.parts.hemR) < span(m.parts.hemL, m.parts.hemR) && span(m.parts.hemL, m.parts.hemR) < span(l.parts.hemL, l.parts.hemR), '몸판 폭')
+  const reach = (f) => along(f.parts.sleeveEndL, fitJoints().shoulderL)
+  assert.ok(reach(s) < reach(m) && reach(m) < reach(l), '소매 끝이 손 쪽으로')
+  // 부위별 차이(cm) = 옷 − 몸. M: 어깨 +3, 가슴 둘레 +11(라벨은 기존 비교 표처럼 단면 +5.5), 팔길이 +2, 총장은 표준 기장(키×0.39)과의 차이
+  assert.equal(m.deltas.shoulder.ease, 3)
+  assert.equal(m.deltas.chest.ease, 11)
+  assert.equal(m.deltas.arm.ease, 2)
+  assert.equal(m.deltas.length.ease, 0.7)
+  assert.ok(m.labels.some((t) => t.text === '어깨 +3cm'), m.labels.map((t) => t.text).join())
+  assert.ok(s.outline.length >= 10 && s.outline.every((p) => Number.isFinite(p.x) && Number.isFinite(p.y)), '닫힌 다각형')
+  // 윤곽은 사진 좌표: 밑단 = 목 옆점 + 총장/cmPerPx
+  assert.ok(Math.abs(m.parts.hemY - (218 + 69 / FIT_CM_PER_PX)) < 0.5, String(m.parts.hemY))
+})
+
+test('옷 윤곽(fitGeometry): cmPerPx를 두 배로 하면 관절에서 잰 픽셀 길이는 절반이다', () => {
+  const a = fitOf(FIT_CHART.L)
+  const b = fitOf(FIT_CHART.L, { cmPerPx: FIT_CM_PER_PX * 2 })
+  const near = (x, y) => Math.abs(x - y) < 0.6
+  assert.ok(near(b.parts.hemY - 218, (a.parts.hemY - 218) / 2), '기장')
+  // 옷이 몸보다 넓은 부위(어깨 48 > 43)는 어깨 가운데에서 잰 폭이 절반
+  assert.ok(near(span(b.parts.seamL, b.parts.seamR), span(a.parts.seamL, a.parts.seamR) / 2), '어깨선')
+  const shL = fitJoints().shoulderL
+  assert.ok(near(along(b.parts.sleeveEndL, shL), along(a.parts.sleeveEndL, shL) / 2), '소매')
+})
+
+test('옷 윤곽(fitGeometry): 사이즈표에 없는 부위는 그리지 않고 \'정보 없음\'으로 둔다', () => {
+  const f = fitOf({ shoulder: 46, chest: 106 })
+  assert.ok(f.ok)
+  assert.deepEqual([...f.missing].sort(), ['arm', 'length'])
+  assert.ok(!f.paths.some((p) => p.part === 'hem' || p.part === 'sleeve'), f.paths.map((p) => p.part).join())
+  assert.ok(f.paths.some((p) => p.part === 'shoulder') && f.paths.some((p) => p.part === 'side'))
+  assert.ok(f.labels.some((t) => t.part === 'length' && t.text === '총장 정보 없음'))
+  assert.ok(f.labels.some((t) => t.part === 'arm' && t.text === '팔길이 정보 없음'))
+  assert.equal(f.deltas.length, undefined)
+  // 아무 치수도 없으면 그릴 게 없어요
+  assert.equal(fitOf({}).ok, false)
+  // 관절(어깨·골반)이 없거나 축척이 없으면 못 그려요
+  assert.equal(FG.fitOutline({ measures: FIT_CHART.M, body: FIT_BODY, joints: { ...fitJoints(), hipL: null }, cmPerPx: 0.2, category: 'top' }).ok, false)
+  assert.equal(FG.fitOutline({ measures: FIT_CHART.M, body: FIT_BODY, joints: fitJoints(), cmPerPx: 0, category: 'top' }).ok, false)
+  assert.equal(fitOf(FIT_CHART.M, { category: 'bottom' }).ok, false, '1단계는 상의·아우터만')
+})
+
+test('옷 윤곽(fitGeometry): 반팔은 소매를 짧게 그리되 팔길이와 비교하지 않고, 민소매는 소매를 그리지 않는다', () => {
+  const short = fitOf({ shoulder: 46, chest: 106, topLength: 69, arm: 22 }, { name: '오버핏 반팔 티셔츠' })
+  assert.ok(short.paths.some((p) => p.part === 'sleeve'), '반팔 소매는 그려요')
+  assert.equal(short.deltas.arm, undefined, '팔길이(58cm)와 비교하지 않아요')
+  assert.ok(short.labels.some((t) => t.part === 'arm' && t.text === '소매 22cm (반팔)'), short.labels.map((t) => t.text).join())
+  assert.ok(!short.missing.includes('arm'))
+  // 반팔 소매 끝은 팔꿈치보다 어깨 쪽
+  const shL = fitJoints().shoulderL
+  assert.ok(along(short.parts.sleeveEndL, shL) < along(fitJoints().elbowL, shL))
+  // 반팔인데 소매 57cm(화장·긴팔 값)면 반팔 소매로 그리지 않고 정보 없음
+  const odd = fitOf({ shoulder: 44, chest: 102, topLength: 67, arm: 57 }, { name: '베이식 코튼 반팔 티셔츠' })
+  assert.ok(odd.missing.includes('arm') && !odd.paths.some((p) => p.part === 'sleeve'))
+  const sleeveless = fitOf({ shoulder: 40, chest: 100, topLength: 66, arm: 20 }, { name: '민소매 나시' })
+  assert.ok(!sleeveless.paths.some((p) => p.part === 'sleeve'))
+  assert.ok(!sleeveless.labels.some((t) => t.part === 'arm'), '민소매는 소매 라벨도 없어요')
+})
+
+test('옷 윤곽(fitGeometry): 몸보다 작은 사이즈는 윤곽을 몸 안으로 깎지 않고 \'끼일 수 있음\'으로 표시한다', () => {
+  const tight = fitOf({ shoulder: 41, chest: 90, topLength: 64, arm: 56 })
+  const fit = fitOf({ shoulder: 43, chest: 95, topLength: 64, arm: 56 })
+  assert.ok(tight.deltas.chest.tight && tight.deltas.shoulder.tight)
+  assert.ok(Math.abs(span(tight.parts.hemL, tight.parts.hemR) - span(fit.parts.hemL, fit.parts.hemR)) < 0.5, '몸 폭에서 멈춰요')
+  assert.ok(Math.abs(span(tight.parts.seamL, tight.parts.seamR) - span(fit.parts.seamL, fit.parts.seamR)) < 0.5)
+  assert.ok(tight.labels.some((t) => t.text === '가슴 −2.5cm · 끼일 수 있음'), tight.labels.map((t) => t.text).join())
+  assert.ok(tight.labels.some((t) => t.text === '어깨 −2cm · 끼일 수 있음'))
+  assert.equal(tight.labels.find((t) => t.part === 'chest').key, 'tooTight', '기존 판정 색(작을 수 있음)')
+})
+
+test('옷 윤곽(fitGeometry): 아우터는 안에 입을 옷(LAYER_ALLOWANCE)만큼 몸을 키워 비교한다', () => {
+  const m = { shoulder: 44, chest: 99, outerLength: 72, arm: 60 } // 가슴 여유 +4cm: 자켓 겹쳐 입기(+6)보다 작아요
+  const outer = fitOf(m, { category: 'outer', name: '울 블레이저 자켓' })
+  const top = fitOf({ ...m, topLength: 72 }, { category: 'top', name: '긴팔 셔츠' })
+  assert.ok(outer.ok && top.ok)
+  assert.equal(outer.deltas.chest.ease, 4, '라벨의 숫자는 몸 기준 그대로')
+  assert.ok(outer.deltas.chest.tight, '겹쳐 입으면 끼일 수 있어요')
+  assert.ok(!top.deltas.chest.tight, '상의로는 넉넉해요')
+  assert.ok(span(outer.parts.hemL, outer.parts.hemR) > span(top.parts.hemL, top.parts.hemR), '아우터 윤곽은 안에 입은 옷 폭까지는 넓어요')
+  // 아우터 기장은 outerLength를 써요
+  assert.ok(Math.abs(outer.parts.hemY - (218 + 72 / FIT_CM_PER_PX)) < 0.5)
+  // 패딩은 겹쳐 입기 여유가 더 커요 (가슴 +12)
+  const padding = fitOf({ ...m, chest: 105 }, { category: 'outer', name: '숏 패딩', body: { ...FIT_BODY, layer: { chest: 12, shoulder: 2 } } })
+  assert.ok(padding.deltas.chest.tight, '+10cm여도 패딩 기준이면 끼일 수 있어요')
+})
+
+test('핏 윤곽 미리보기 그림(overlayShapes): 점선 경로·부위 라벨·정보 없음 문장을 사진 좌표로 만든다', () => {
+  const f = fitOf({ shoulder: 46, chest: 106, topLength: 69 })
+  const o = FG.overlayShapes(f, 500, 1000)
+  assert.ok(o.paths.length >= 4 && o.paths.every((p) => /^M[\d.\s,LZ-]+$/.test(p.d)), o.paths.map((p) => p.d).join(' | '))
+  assert.ok(o.labels.every((t) => t.x >= 0 && t.x + t.w <= 500 && t.y >= 0 && t.y + t.h <= 1000), '사진 안에')
+  assert.ok(o.labels.some((t) => t.text === '어깨 +3cm' && t.key))
+  assert.equal(o.missingText, '팔길이 정보 없음')
+  assert.ok(o.stroke > 0 && o.font > 0)
+})
+
+test('핏 윤곽 미리보기 화면: 웹 컴포넌트가 점선 SVG와 라벨, 사이즈 칩을 그린다', () => {
+  const f = fitOf(FIT_CHART.M)
+  const html = render(WEB.FitOverlay, { fit: f, width: 500, height: 1000 })
+  assert.ok(/<svg[^>]*viewBox="0 0 500 1000"/.test(html), html.slice(0, 200))
+  assert.ok(html.includes('stroke-dasharray') && html.includes('어깨 +3cm') && html.includes('총장 +0.7cm') && html.includes('가슴 +5.5cm'))
+  const chips = render(WEB.FitSizeChips, { sizes: ['S', 'M', 'L'], value: 'M', onChange: () => {} })
+  assert.ok(/aria-checked="true"[^>]*>M</.test(chips), chips)
+})
+
+test('모바일 입어 보기: 카드가 사이즈표 실측·추천 사이즈·몸 값을 넘기고, 앱은 숫자만 남겨 시트가 핏 윤곽을 그린다', () => {
+  const profile = buildProfile({ gender: 'male', height: '175', weight: '70', preferredFit: 'regular', measurements: {} }).profile
+  const doc = fakeDocument(EXT_HTML)
+  const r = analyzePage(doc, 'https://shop.example/p/1', profile)
+  const direct = generateFitComment(profile, parsePage(doc, 'https://shop.example/p/1'))
+  assert.ok(['top', 'outer'].includes(r.category), r.category)
+  assert.equal(r.fitBody.chest, direct.bodyValues.chest, '카드의 부위별 판정과 같은 몸 값')
+  assert.ok(Object.values(r.fitBody).every((v) => typeof v === 'number' || typeof v === 'object'))
+  const content = readFileSync(new URL('../extension/content.js', import.meta.url), 'utf8')
+  assert.match(content, /chrome\.fitcheckTryOn\(\{ garment: r\.image, category: r\.category, name: r\.name \|\| '', sizes: r\.exportData\?\.sizeChart\?\.measures \|\| null, size: r\.recommendedSize \|\| null, body: r\.fitBody \|\| null \}\)/)
+  const app = readFileSync(new URL('../mobile/App.js', import.meta.url), 'utf8')
+  assert.ok(app.includes('sizes: cleanSizes(p.sizes)') && app.includes('body: cleanNumbers(p.body, FIT_BODY_KEYS, true)'), '쇼핑몰 값은 숫자만 남겨요')
+  assert.ok(/size\.length > 20 \|\| BAD_KEY\.has\(size\)/.test(app) && /o\[k\] > 0 && o\[k\] < 300/.test(app))
+  const tryon = readFileSync(new URL('../mobile/tryon.js', import.meta.url), 'utf8')
+  assert.ok(tryon.includes("from '../src/lib/fitGeometry.js'") && tryon.includes('fitOutline(') && tryon.includes('overlayShapes('))
+  // 윤곽은 '입혀 보기'(외부 AI)를 누르기 전에 그려요: 사진을 보여줄 때 updateFit, runHfTryOn은 버튼에서만
+  assert.ok(/\$\('\.go'\)\.disabled = !photo\n  updateFit\(\)/.test(tryon))
+  assert.equal(tryon.match(/runHfTryOn\(/g).length, 1)
+  const build = readFileSync(new URL('./buildMobile.mjs', import.meta.url), 'utf8')
+  assert.ok(build.includes('<section class="fit" hidden><h2>핏 윤곽 미리보기</h2>') && build.includes('--v-tooTight:#d23b3b'))
+})
+
+
+test('핏 윤곽(리뷰 반영): 옷장 사이즈표 measures가 비면 담은 사이즈 실측으로 그리고, 모바일은 분석 중 칩을 눌러도 다시 분석하지 않는다', () => {
+  const studio = readFileSync(new URL('../src/components/TryOnStudio.jsx', import.meta.url), 'utf8')
+  assert.ok(studio.includes('Object.keys(chosen?.sizeChart?.measures || {}).length ? chosen.sizeChart :'), '빈 measures({})는 사이즈표가 없는 것으로')
+  const tryon = readFileSync(new URL('../mobile/tryon.js', import.meta.url), 'utf8')
+  assert.ok(tryon.includes('if (posing?.for !== target)') && tryon.includes('await posing.promise'), '같은 사진은 한 번만 분석')
+  assert.ok(!/\bposeRun\b/.test(tryon))
+  assert.match(tryon, /try \{\n    const body = \{ \.\.\.bodyValuesForProfile/, '윤곽 계산 오류는 문장으로 알려요')
+})
+
+
 test('사진 추정값 반영: 직접 잰 값 > 사진 추정 > 키·몸무게 공식 순서로 쓰고 비교 표에 (사진 추정)으로 표시한다 (가짜 데이터)', () => {
   const base = { gender: 'male', height: 175, weight: 70, preferredFit: 'regular', usual: { top: '', bottom: '' }, measurements: {} }
   const plain = estimateBody(base)

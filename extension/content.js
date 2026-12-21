@@ -2088,7 +2088,8 @@ function renderResult(r) {
     if (MOBILE && typeof chrome.fitcheckTryOn === 'function' && /^https:\/\//i.test(r.image || '') && (r.category === 'top' || r.category === 'outer')) {
       const t = el('button', 'btn tryon', '내 사진에 입혀 보기')
       t.type = 'button'
-      t.addEventListener('click', () => chrome.fitcheckTryOn({ garment: r.image, category: r.category, name: r.name || '' }))
+      // 핏 윤곽 미리보기용으로 사이즈표 실측(cm)·추천 사이즈·카드가 쓴 몸 값도 넘겨요(앱이 숫자만 남겨요).
+      t.addEventListener('click', () => chrome.fitcheckTryOn({ garment: r.image, category: r.category, name: r.name || '', sizes: r.exportData?.sizeChart?.measures || null, size: r.recommendedSize || null, body: r.fitBody || null }))
       card.append(t)
     }
     const fold = el('div', 'fold')

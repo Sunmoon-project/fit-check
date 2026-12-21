@@ -62,6 +62,30 @@ function useHiddenMalls() {
 const num = (v) => (Number.isFinite(Number(v)) && v !== '' && v !== null ? String(Number(v)) : '?')
 const FIT_LABEL = { slim: '슬림', regular: '레귤러', relaxed: '오버핏' }
 
+// 입어 보기 시트로 넘기는 치수: 알려진 키의 0~300 숫자만, 사이즈는 최대 20개 (쇼핑몰 페이지가 보낸 값을 믿지 않아요)
+const FIT_MEASURE_KEYS = ['shoulder', 'chest', 'arm', 'topLength', 'outerLength', 'sleeveWidth', 'sleeveHem', 'hem']
+const FIT_BODY_KEYS = ['shoulder', 'chest', 'arm', 'topLength', 'outerLength']
+function cleanNumbers(o, keys, withLayer = false) {
+  if (!o || typeof o !== 'object' || Array.isArray(o)) return null
+  const out = {}
+  for (const k of keys) if (typeof o[k] === 'number' && o[k] > 0 && o[k] < 300) out[k] = o[k]
+  if (withLayer && o.layer && typeof o.layer === 'object') {
+    const layer = cleanNumbers(o.layer, ['chest', 'shoulder'])
+    if (layer) out.layer = layer
+  }
+  return Object.keys(out).length ? out : null
+}
+function cleanSizes(m) {
+  if (!m || typeof m !== 'object' || Array.isArray(m)) return null
+  const out = {}
+  for (const [size, row] of Object.entries(m).slice(0, 20)) {
+    if (size.length > 20 || BAD_KEY.has(size)) continue
+    const r = cleanNumbers(row, FIT_MEASURE_KEYS)
+    if (r) out[size] = r
+  }
+  return Object.keys(out).length ? out : null
+}
+
 // 확장의 chrome.storage.local 대용. 값 전체를 한 덩어리로 저장해요.
 // ponytail: 저장할 때마다 전체를 다시 써요. 학습 샘플이 수 MB로 커지면 키별 저장으로 바꾸세요.
 function useStore(onSaved, onTryOn) {
@@ -108,7 +132,15 @@ function useStore(onSaved, onTryOn) {
       // 쇼핑몰 카드의 '입어 보기': 옷 사진 주소(https)·종류·이름만 받아 앱의 입어 보기 시트를 열어요.
       const p = msg.payload
       if (!p || typeof p.garment !== 'string' || !/^https:\/\//i.test(p.garment) || !['top', 'outer'].includes(p.category)) return
-      onTryOn?.({ garment: p.garment.slice(0, 2000), category: p.category, name: typeof p.name === 'string' ? p.name.slice(0, 100) : '' })
+      onTryOn?.({
+        garment: p.garment.slice(0, 2000),
+        category: p.category,
+        name: typeof p.name === 'string' ? p.name.slice(0, 100) : '',
+        // 핏 윤곽 미리보기: 사이즈표 실측·추천 사이즈·몸 값. 쇼핑몰 페이지가 보낸 값이라 숫자만 골라 남겨요.
+        sizes: cleanSizes(p.sizes),
+        size: typeof p.size === 'string' || typeof p.size === 'number' ? String(p.size).slice(0, 20) : null,
+        body: cleanNumbers(p.body, FIT_BODY_KEYS, true),
+      })
     } else return
     webview?.injectJavaScript(`window.__fcReply&&window.__fcReply(${msg.id},${JSON.stringify(result)});true;`)
     // 내 체형 시트에서 저장하면 잠깐 '저장했어요'를 보여 준 뒤 시트를 닫아요.
@@ -290,7 +322,7 @@ function Home({ profile, onProfile, onOpen }) {
 
 export default function App() {
   const [showProfile, setShowProfile] = useState(false)
-  const [tryOn, setTryOn] = useState(null) // 입어 보기 시트: { garment, category, name }
+  const [tryOn, setTryOn] = useState(null) // 입어 보기 시트: { garment, category, name, sizes, size, body }
   const store = useStore(() => setShowProfile(false), setTryOn)
   const [url, setUrl] = useState(null) // null이면 홈 화면
   const [address, setAddress] = useState('')

@@ -20,10 +20,10 @@ export default function TryOnStudio({ wardrobe = [], profile, current = null, on
   // 고를 수 있는 옷: 지금 보던 옷(있으면) → 옷장(신발 제외) → 직접 올리기
   const options = useMemo(() => {
     const list = []
-    if (current) list.push({ key: 'current', product: current.product, size: current.size, verdicts: withLevels(current.verdicts), measures: current.measures || null, itemId: null, badge: '보던 옷' })
+    if (current) list.push({ key: 'current', product: current.product, size: current.size, verdicts: withLevels(current.verdicts), measures: current.measures || null, sizeChart: current.product?.sizeChart || null, bodyValues: current.bodyValues || null, itemId: null, badge: '보던 옷' })
     for (const w of wardrobe) {
       if (w.product?.category === 'shoes') continue
-      list.push({ key: w.id, product: w.product, size: w.size, verdicts: withLevels(w.verdicts), measures: w.measures || null, itemId: w.id, image: w.image })
+      list.push({ key: w.id, product: w.product, size: w.size, verdicts: withLevels(w.verdicts), measures: w.measures || null, sizeChart: w.sizeChart || null, itemId: w.id, image: w.image })
     }
     return list
   }, [wardrobe, current])
@@ -34,6 +34,11 @@ export default function TryOnStudio({ wardrobe = [], profile, current = null, on
   const captureRef = useRef(null)
 
   const chosen = options.find((o) => o.key === pick) || null
+  // 핏 윤곽: 사이즈표 전체가 있으면 사이즈를 바꿔 볼 수 있고, 담은 사이즈 실측만 있으면 그 사이즈만 그려요.
+  const fitChart = useMemo(
+    () => (Object.keys(chosen?.sizeChart?.measures || {}).length ? chosen.sizeChart : chosen?.measures && chosen.size ? { measures: { [chosen.size]: chosen.measures } } : null),
+    [chosen],
+  )
   const product = chosen
     ? { ...chosen.product, image: chosen.product.image || null }
     : { name: '직접 올린 옷', category: uploadCat, image: null, mall: '' }
@@ -113,6 +118,8 @@ export default function TryOnStudio({ wardrobe = [], profile, current = null, on
         profile={profile}
         selectedSize={chosen?.size || null}
         verdicts={chosen?.verdicts || []}
+        sizeChart={fitChart}
+        bodyValues={chosen?.bodyValues || null}
         captureRef={captureRef}
         onResult={() => setHasResult(true)}
         photo={photo}
