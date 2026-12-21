@@ -51,7 +51,11 @@ export function useFitOutline({ photo, product, profile, measures, selectedSize,
   }, [profile, product, bodyValues])
   const fit = useMemo(() => {
     if (pose.status !== 'ok' || !size) return null
-    return fitOutline({ measures: measures[size], body, joints: pose.joints, cmPerPx: pose.cmPerPx, category, name: product?.name || '' })
+    try {
+      return fitOutline({ measures: measures[size], body, joints: pose.joints, cmPerPx: pose.cmPerPx, category, name: product?.name || '' })
+    } catch {
+      return { ok: false, reason: '이 사이즈의 윤곽을 그리지 못했어요.' }
+    }
   }, [pose, size, measures, body, category, product?.name])
   let note = ''
   if (!FIT_CATEGORIES.includes(category)) note = ''

@@ -30,7 +30,7 @@ const sizes = job.sizes && typeof job.sizes === 'object' ? Object.keys(job.sizes
 const norm = (v) => String(v ?? '').replace(/\s/g, '').toUpperCase()
 let fitSize = sizes.find((x) => norm(x) === norm(job.size)) || sizes[0] || null
 let pose = null // { for: 사진, ok, cmPerPx, joints, width, height, reason }
-let poseRun = 0
+let posing = null // { for: 사진, promise }: 분석 중인 사진. 칩을 눌러도 다시 분석하지 않고 이걸 기다려요
 
 function svgEl(tag, attrs, parent) {
   const n = document.createElementNS(SVG_NS, tag)
@@ -89,33 +89,45 @@ async function updateFit() {
     return
   }
   if (pose?.for !== photo) {
-    const run = ++poseRun
     const target = photo
-    $('.fitfig svg').replaceChildren()
-    msg.textContent = '사진에서 어깨·골반 위치를 찾는 중이에요 (이 기기 안에서만 분석해요)…'
-    try {
-      const p = await detectPose(await loadImage(target))
-      const r = measureFromPose({ ...p, heightCm: Number(profile.height), want: 'upper' })
-      if (run !== poseRun) return
-      pose = r.ok ? { for: target, ok: true, cmPerPx: r.cmPerPx, joints: r.joints, width: p.width, height: p.height } : { for: target, ok: false, reason: r.reason }
-    } catch {
-      if (run !== poseRun) return
-      pose = { for: target, ok: false, reason: '사진에서 어깨·골반 위치를 찾지 못했어요. 인터넷 연결(처음 한 번 분석 모델을 받아요)과 사진을 확인해 주세요.' }
+    if (posing?.for !== target) {
+      $('.fitfig svg').replaceChildren()
+      msg.textContent = '사진에서 어깨·골반 위치를 찾는 중이에요 (이 기기 안에서만 분석해요)…'
+      posing = { for: target, promise: findPose(target) }
     }
+    const found = await posing.promise
+    if (target !== photo) return // 기다리는 사이에 사진을 바꿨어요: 새 사진의 updateFit이 그려요
+    pose = found
   }
   if (!pose.ok) {
     msg.textContent = pose.reason
     return
   }
-  const body = { ...bodyValuesForProfile(profile, { name: job.name || '', category: job.category }).values, ...(job.body || {}) }
-  const fit = fitOutline({ measures: job.sizes[fitSize], body, joints: pose.joints, cmPerPx: pose.cmPerPx, category: job.category, name: job.name || '' })
-  if (!fit.ok) {
+  try {
+    const body = { ...bodyValuesForProfile(profile, { name: job.name || '', category: job.category }).values, ...(job.body || {}) }
+    const fit = fitOutline({ measures: job.sizes[fitSize], body, joints: pose.joints, cmPerPx: pose.cmPerPx, category: job.category, name: job.name || '' })
+    if (!fit.ok) {
+      $('.fitfig svg').replaceChildren()
+      msg.textContent = fit.reason
+      return
+    }
+    const missing = drawFit(fit)
+    msg.textContent = `${fitSize} 사이즈표 치수로 그린 어림 윤곽이에요. AI 없이 계산했고 아직 실측으로 검증하지 않았어요.${missing ? ` ${missing}.` : ''}`
+  } catch {
     $('.fitfig svg').replaceChildren()
-    msg.textContent = fit.reason
-    return
+    msg.textContent = '이 사이즈의 윤곽을 그리지 못했어요. 내 체형 정보를 다시 저장해 주세요.'
   }
-  const missing = drawFit(fit)
-  msg.textContent = `${fitSize} 사이즈표 치수로 그린 어림 윤곽이에요. AI 없이 계산했고 아직 실측으로 검증하지 않았어요.${missing ? ` ${missing}.` : ''}`
+}
+
+// 사진 한 장의 관절 찾기(기기 안 MediaPipe). 실패해도 이유 문장으로 끝나요(던지지 않아요).
+async function findPose(target) {
+  try {
+    const p = await detectPose(await loadImage(target))
+    const r = measureFromPose({ ...p, heightCm: Number(profile.height), want: 'upper' })
+    return r.ok ? { for: target, ok: true, cmPerPx: r.cmPerPx, joints: r.joints, width: p.width, height: p.height } : { for: target, ok: false, reason: r.reason }
+  } catch {
+    return { for: target, ok: false, reason: '사진에서 어깨·골반 위치를 찾지 못했어요. 인터넷 연결(처음 한 번 분석 모델을 받아요)과 사진을 확인해 주세요.' }
+  }
 }
 
 function say(t, err = false) {

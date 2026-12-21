@@ -6637,6 +6637,16 @@ test('모바일 입어 보기: 카드가 사이즈표 실측·추천 사이즈·
 })
 
 
+test('핏 윤곽(리뷰 반영): 옷장 사이즈표 measures가 비면 담은 사이즈 실측으로 그리고, 모바일은 분석 중 칩을 눌러도 다시 분석하지 않는다', () => {
+  const studio = readFileSync(new URL('../src/components/TryOnStudio.jsx', import.meta.url), 'utf8')
+  assert.ok(studio.includes('Object.keys(chosen?.sizeChart?.measures || {}).length ? chosen.sizeChart :'), '빈 measures({})는 사이즈표가 없는 것으로')
+  const tryon = readFileSync(new URL('../mobile/tryon.js', import.meta.url), 'utf8')
+  assert.ok(tryon.includes('if (posing?.for !== target)') && tryon.includes('await posing.promise'), '같은 사진은 한 번만 분석')
+  assert.ok(!/\bposeRun\b/.test(tryon))
+  assert.match(tryon, /try \{\n    const body = \{ \.\.\.bodyValuesForProfile/, '윤곽 계산 오류는 문장으로 알려요')
+})
+
+
 test('사진 추정값 반영: 직접 잰 값 > 사진 추정 > 키·몸무게 공식 순서로 쓰고 비교 표에 (사진 추정)으로 표시한다 (가짜 데이터)', () => {
   const base = { gender: 'male', height: 175, weight: 70, preferredFit: 'regular', usual: { top: '', bottom: '' }, measurements: {} }
   const plain = estimateBody(base)

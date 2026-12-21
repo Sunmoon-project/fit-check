@@ -36,7 +36,7 @@ export default function TryOnStudio({ wardrobe = [], profile, current = null, on
   const chosen = options.find((o) => o.key === pick) || null
   // 핏 윤곽: 사이즈표 전체가 있으면 사이즈를 바꿔 볼 수 있고, 담은 사이즈 실측만 있으면 그 사이즈만 그려요.
   const fitChart = useMemo(
-    () => (chosen?.sizeChart?.measures ? chosen.sizeChart : chosen?.measures && chosen.size ? { measures: { [chosen.size]: chosen.measures } } : null),
+    () => (Object.keys(chosen?.sizeChart?.measures || {}).length ? chosen.sizeChart : chosen?.measures && chosen.size ? { measures: { [chosen.size]: chosen.measures } } : null),
     [chosen],
   )
   const product = chosen
