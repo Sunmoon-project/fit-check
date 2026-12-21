@@ -118,6 +118,16 @@ function useStore(onSaved, onTryOn) {
   return { profile, onMessage }
 }
 
+// WebView 프로세스가 죽었을 때 스스로 다시 열어도 되는지: 1분에 두 번까지만요. 열 때마다 죽는 페이지에서 끝없이 되풀이하지 않게 해요.
+function useCrashLimit() {
+  const times = useRef([])
+  return () => {
+    const now = Date.now()
+    times.current = [...times.current.filter((t) => now - t < 60000), now]
+    return times.current.length <= 2
+  }
+}
+
 // SF Symbols 아이콘 (iOS 전용 앱이에요)
 const Icon = ({ name, size = 20, color = C.sub }) => <SymbolView name={name} size={size} tintColor={color} weight="semibold" />
 
@@ -126,6 +136,53 @@ function Btn({ onPress, style, children, label, disabled }) {
     <Pressable onPress={onPress} disabled={disabled} hitSlop={8} accessibilityRole="button" accessibilityLabel={label} style={({ pressed }) => [style, pressed && s.pressed, disabled && s.off]}>
       {children}
     </Pressable>
+  )
+}
+
+// 페이지를 못 열었을 때 WebView 자리에 보여 주는 안내
+const TROUBLE = {
+  load: ['페이지를 열지 못했어요', '인터넷 연결과 주소를 확인하고 다시 시도해 주세요.'],
+  crash: ['화면이 자꾸 멈춰요', '잠시 뒤에 다시 시도해 주세요.'],
+}
+function Trouble({ kind, onRetry, style }) {
+  const [title, body] = TROUBLE[kind]
+  return (
+    <View style={[s.trouble, style]}>
+      <Text lineBreakStrategyIOS="hangul-word" style={s.startTitle}>{title}</Text>
+      <Text lineBreakStrategyIOS="hangul-word" style={[s.body, s.center]}>{body}</Text>
+      <Btn style={[s.primary, s.retry]} onPress={onRetry} label="다시 시도">
+        <Text lineBreakStrategyIOS="hangul-word" style={s.primaryText}>다시 시도</Text>
+      </Btn>
+    </View>
+  )
+}
+
+// 시트(내 체형·입어 보기)의 WebView. 프로세스가 죽으면 입력하던 내용도 이미 사라진 뒤라 그대로 두면 빈 화면만 남아요.
+// 그래서 새로 열고(저장한 값은 다시 채워져요), 저장하지 않은 내용은 사라졌다고 알려요.
+// reload()는 baseUrl(가상의 주소)로 접속하려 해서 쓰지 않고, key를 바꿔 처음부터 다시 만들어요.
+function SheetWeb({ onMessage, ...props }) {
+  const ref = useRef(null)
+  const [round, setRound] = useState(0)
+  const [stopped, setStopped] = useState(false)
+  const canReopen = useCrashLimit()
+  function reopen() {
+    setStopped(false)
+    setRound((n) => n + 1)
+  }
+  if (stopped) return <Trouble kind="crash" onRetry={reopen} style={s.flex} />
+  return (
+    <>
+      {round > 0 && <Text lineBreakStrategyIOS="hangul-word" style={s.sheetNote}>화면이 멈춰서 다시 열었어요. 저장하지 않은 내용은 다시 넣어 주세요.</Text>}
+      <WebView
+        {...props}
+        key={round}
+        ref={ref}
+        style={s.flex}
+        originWhitelist={['*']}
+        onMessage={(e) => onMessage(ref.current, e, true)}
+        onContentProcessDidTerminate={() => (canReopen() ? reopen() : setStopped(true))}
+      />
+    </>
   )
 }
 
@@ -231,18 +288,32 @@ export default function App() {
   const [url, setUrl] = useState(null) // null이면 홈 화면
   const [address, setAddress] = useState('')
   const [canGoBack, setCanGoBack] = useState(false)
+  const [trouble, setTrouble] = useState(null) // 페이지를 못 열었으면 'load' 또는 'crash'
   const web = useRef(null)
-  const profileWeb = useRef(null)
-  const tryOnWeb = useRef(null)
+  const canReload = useCrashLimit()
 
   // 주소를 찾아 열었으면 true
   function open(next) {
     const u = toUrl(next)
     if (!u) return false
     Keyboard.dismiss()
+    setTrouble(null)
     setAddress(u)
     setUrl(u)
     return true
+  }
+
+  // 프로세스가 죽은 뒤 보던 주소(address)를 다시 열어요. 이때 reload()는 보던 페이지가 아니라 처음 연 주소(url)를 불러와요.
+  function recover() {
+    if (address !== url) setUrl(address)
+    else web.current?.reload()
+  }
+
+  // 못 연 페이지면 WebView 안에서 그 주소로 옮겨 가요. reload()는 마지막으로 열렸던 페이지를 불러오고, 이미 그 주소면 source를 바꿔도 무시돼요.
+  function retry() {
+    setTrouble(null)
+    if (trouble === 'load') web.current?.injectJavaScript(`location.href=${JSON.stringify(address)};true;`)
+    else recover()
   }
 
   // 안드로이드 뒤로 버튼: 페이지 뒤로 → 홈 순서
@@ -276,23 +347,32 @@ export default function App() {
                 <Icon name="lock.fill" size={11} color={C.mute} />
                 <Text lineBreakStrategyIOS="hangul-word" style={s.addrText} numberOfLines={1}>{host || address}</Text>
               </View>
-              <Btn style={s.iconBtn} onPress={() => web.current?.reload()} label="새로고침">
+              <Btn style={s.iconBtn} onPress={() => (trouble ? retry() : web.current?.reload())} label="새로고침">
                 <Icon name="arrow.clockwise" size={17} color={C.ink} />
               </Btn>
             </View>
-            <WebView
-              ref={web}
-              style={s.flex}
-              source={{ uri: url }}
-              injectedJavaScript={CONTENT_JS}
-              onMessage={(e) => store.onMessage(web.current, e)}
-              onNavigationStateChange={(nav) => {
-                setCanGoBack(nav.canGoBack)
-                if (nav.url) setAddress(nav.url)
-              }}
-              allowsBackForwardNavigationGestures
-              setSupportMultipleWindows={false}
-            />
+            <View style={s.flex}>
+              <WebView
+                ref={web}
+                style={s.flex}
+                source={{ uri: url }}
+                injectedJavaScript={CONTENT_JS}
+                onMessage={(e) => store.onMessage(web.current, e)}
+                onNavigationStateChange={(nav) => {
+                  setCanGoBack(nav.canGoBack)
+                  if (nav.url) setAddress(nav.url)
+                }}
+                onLoadStart={() => setTrouble(null)}
+                onError={(e) => {
+                  e.preventDefault() // 라이브러리의 영어 오류 화면 대신 아래 안내를 보여 줘요
+                  setTrouble('load')
+                }}
+                onContentProcessDidTerminate={() => (canReload() ? recover() : setTrouble('crash'))}
+                allowsBackForwardNavigationGestures
+                setSupportMultipleWindows={false}
+              />
+              {trouble && <Trouble kind={trouble} onRetry={retry} style={StyleSheet.absoluteFill} />}
+            </View>
             <View style={s.tools}>
               <Btn style={s.tool} disabled={!canGoBack} onPress={() => web.current?.goBack()} label="뒤로">
                 <Icon name="chevron.left" size={20} color={C.ink} />
@@ -317,16 +397,13 @@ export default function App() {
                 <Icon name="xmark" size={14} color={C.sub} />
               </Btn>
             </View>
-            <WebView
-              ref={profileWeb}
-              style={s.flex}
-              originWhitelist={['*']}
+            <SheetWeb
               // 카메라(getUserMedia)는 https 출처에서만 열려서 가상의 https 주소를 기준으로 둬요(실제로 접속하지 않아요).
               source={{ html: PROFILE_HTML, baseUrl: 'https://fitcheck.local/' }}
               allowsInlineMediaPlayback
               mediaPlaybackRequiresUserAction={false}
               mediaCapturePermissionGrantType="grantIfSameHostElseDeny"
-              onMessage={(e) => store.onMessage(profileWeb.current, e, true)}
+              onMessage={store.onMessage}
               keyboardDisplayRequiresUserAction={false}
             />
           </View>
@@ -341,13 +418,10 @@ export default function App() {
               </Btn>
             </View>
             {tryOn && (
-              <WebView
-                ref={tryOnWeb}
-                style={s.flex}
-                originWhitelist={['*']}
+              <SheetWeb
                 source={{ html: TRYON_HTML, baseUrl: 'https://fitcheck.local/' }}
                 injectedJavaScriptBeforeContentLoaded={`window.__fcTryOn=${JSON.stringify(tryOn)};true;`}
-                onMessage={(e) => store.onMessage(tryOnWeb.current, e, true)}
+                onMessage={store.onMessage}
               />
             )}
           </View>
@@ -393,6 +467,9 @@ const s = StyleSheet.create({
   tip: { flexDirection: 'row', alignItems: 'center', gap: 12, paddingHorizontal: 4, marginTop: 'auto' },
   fabDot: { width: 36, height: 36, borderRadius: 18, backgroundColor: C.accent, alignItems: 'center', justifyContent: 'center' },
   fabDotText: { color: '#fff', fontSize: 15, fontWeight: '800' },
+  trouble: { alignItems: 'center', justifyContent: 'center', gap: 6, padding: 32, backgroundColor: C.card },
+  center: { textAlign: 'center' },
+  retry: { paddingHorizontal: 32 },
   bar: { flexDirection: 'row', alignItems: 'center', gap: 4, paddingHorizontal: 6, height: 52, borderBottomWidth: StyleSheet.hairlineWidth, borderBottomColor: C.line },
   iconBtn: { width: 44, height: 44, alignItems: 'center', justifyContent: 'center' },
   addr: { flex: 1, flexDirection: 'row', alignItems: 'center', justifyContent: 'center', gap: 6, height: 38, borderRadius: 12, backgroundColor: C.bg, paddingHorizontal: 12 },
@@ -402,5 +479,6 @@ const s = StyleSheet.create({
   sheet: { flex: 1, backgroundColor: C.card },
   sheetHead: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', paddingHorizontal: 24, paddingTop: 24, paddingBottom: 4 },
   sheetTitle: { fontSize: 26, fontWeight: '700', color: C.ink, letterSpacing: -0.6 },
+  sheetNote: { fontSize: 14, lineHeight: 20, color: C.sub, paddingHorizontal: 24, paddingVertical: 8 },
   close: { width: 32, height: 32, borderRadius: 16, backgroundColor: C.bg, alignItems: 'center', justifyContent: 'center' },
 })
