@@ -942,7 +942,7 @@ export function parsePage(root, pageUrl = '', opts = {}) {
   // 리뷰의 'M' 같은 글자가 '1(M)' 표기의 사이즈와 이어지도록 괄호 안 글자도 후보에 넣어요.
   // 사이즈표를 못 읽었어도 구매 옵션 이름이 있으면 그 글자로 교차 확인해요.
   const sizeLabels = sizeChart
-    ? sizeChart.rows.flatMap((r) => [r[0], (r[0].match(/^\d{1,2}\(([^)]+)\)$/) || [])[1]].filter(Boolean))
+    ? sizeChart.rows.flatMap((r) => [r[0], (r[0].match(/^\d{1,3}\(([^)]+)\)$/) || [])[1]].filter(Boolean))
     : optionLabels.map((l) => (l.match(/\(([^)]+)\)/) || [])[1]).filter(Boolean)
 
   const texts = []

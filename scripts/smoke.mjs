@@ -1171,6 +1171,20 @@ test('가짜 HTML: 오류 경로 리포트는 오류 이름만 담고 페이지 
   for (const bad of [PLANT.name, '리뷰본문비밀문장', 'bad node']) assert.ok(!rep.includes(bad), bad)
 })
 
+test('사이즈 이름이 숫자(호칭)인 표도 읽는다: W컨셉 상품 페이지의 046 (95)·048 (100)', () => {
+  const table = '<table><tr><th>사이즈</th><th>가슴둘레</th><th>어깨너비</th><th>화장</th><th>총길이</th></tr><tr><td>046 (95)</td><td>119cm</td><td>59cm</td><td>-</td><td>74cm</td></tr><tr><td>048 (100)</td><td>124cm</td><td>60.5cm</td><td>-</td><td>76cm</td></tr></table>'
+  const { sizeChart } = parsePage(fakeDocument(wrapBody(table)), '')
+  assert.deepEqual(Object.values(sizeChart.display), ['046 (95)', '048 (100)'])
+  assert.equal(sizeChart.measures['048(100)'].shoulder, 60.5)
+  // 후기가 괄호 안 숫자('95')로 사이즈를 말해도 이어져요
+  const card = (t) => `<li class="review-item"><p>${t}</p></li>`
+  const p = parsePage(fakeDocument(wrapBody(`${table}<ul class="reviews">${card('176cm 72kg 95 사이즈 구매했는데 딱 맞아요')}${card('180cm 78kg 구매 옵션 048 (100) 딱 맞아요')}</ul>`)), '')
+  assert.deepEqual(p.reviews.map((r) => r.size), ['95', '048(100)'])
+  // '95 (100)'과 '100'이 섞인 표도 괄호 앞 숫자로 순서를 봐요
+  const mixed = '<table><tr><th>사이즈</th><th>가슴단면</th><th>총장</th></tr><tr><td>95 (100)</td><td>55</td><td>68</td></tr><tr><td>100</td><td>57</td><td>70</td></tr><tr><td>105</td><td>59</td><td>72</td></tr></table>'
+  assert.equal(parsePage(fakeDocument(wrapBody(mixed)), '').sizeChart.rows.length, 3)
+})
+
 test('가짜 HTML: 메뉴·상품 목록·스펙 격자는 사이즈표로 읽지 않는다', () => {
   const nav = '<ul class="nav"><li><a>기장</a><a>허리</a></li><li><a>소매</a><a>어깨</a></li><li><a>가슴</a><a>단면</a></li></ul>'
   const list = '<ul class="goods">' + Array.from({ length: 4 }, (_, i) => `<li><span>허리 편한 바지 ${i}</span><span>${10000 + i}원</span></li>`).join('') + '</ul>'
@@ -6684,6 +6698,50 @@ test('모바일 앱 소스: 쇼핑몰 화면은 전신 사진(fitcheckPhoto)을 
   const content = readFileSync(new URL('../extension/content.js', import.meta.url), 'utf8')
   assert.ok(/MOBILE && typeof chrome\.fitcheckTryOn === 'function'/.test(content), '확장(데스크톱)에서는 입어 보기 버튼이 없어요')
 })
+
+test('모바일 앱 소스: 저장소는 처음 한 번만 읽는다 (그릴 때마다 읽으면 체형을 저장한 뒤 끝없이 다시 그려요)', () => {
+  const app = readFileSync(new URL('../mobile/App.js', import.meta.url), 'utf8')
+  assert.ok(!/useRef\(\s*AsyncStorage/.test(app))
+  assert.ok(/if \(!ready\.current\) \{\s*ready\.current = AsyncStorage\.getItem\(STORE_KEY\)/.test(app))
+})
+
+// ---- 모바일 상품 주소 칸: 공유 글에서 주소 골라내기 ----
+{
+  // mobile/package.json 에는 type 이 없어 Node 20 이 바로 import 하지 못해요. 글로 읽어 모듈로 불러와요.
+  const src = readFileSync(new URL('../mobile/toUrl.js', import.meta.url), 'utf8')
+  const { toUrl } = await import(`data:text/javascript,${encodeURIComponent(src)}`)
+  test('모바일 상품 주소: 주소만 넣거나 http 없이 넣으면 지금처럼 연다', () => {
+    for (const [input, want] of [
+      ['https://www.musinsa.com/products/1642903', 'https://www.musinsa.com/products/1642903'],
+      ['  https://kream.co.kr/products/1?a=b#c \n', 'https://kream.co.kr/products/1?a=b#c'],
+      ['HTTP://example.com', 'HTTP://example.com'],
+      ['https://fruitsfamily.com/product/7989b/일본-빈티지-셔츠', 'https://fruitsfamily.com/product/7989b/일본-빈티지-셔츠'],
+      ['musinsa.com/products/1', 'https://musinsa.com/products/1'],
+      ['m.bunjang.co.kr', 'https://m.bunjang.co.kr'],
+      ['musinsa.com?q=후드', 'https://musinsa.com?q=후드'],
+    ]) assert.equal(toUrl(input), want, input)
+  })
+  test('모바일 상품 주소: 쇼핑 앱의 공유 글이면 글 안의 첫 http(s) 주소를 연다', () => {
+    const u = 'https://www.musinsa.com/products/1642903'
+    for (const input of [
+      `후디드 스웨트셔츠 [블랙] ${u}`,
+      `[무신사] 후드 티셔츠\n${u}\n앱에서 보기`,
+      `${u} 이거 어때?`,
+      `상품명:${u}`,
+      `이거 봐 (${u})`,
+      `"${u}".`,
+      `${u}을 확인해 보세요`,
+      `이 옷(${u})에서 봤어`,
+      `${u} https://kream.co.kr/products/2`,
+    ]) assert.equal(toUrl(input), u, input)
+    assert.equal(toUrl('이거 https://fruitsfamily.com/product/7989b/일본-빈티지-셔츠 어때?'), 'https://fruitsfamily.com/product/7989b/일본-빈티지-셔츠', '구분 기호 뒤의 한글은 남겨요')
+    assert.equal(toUrl('https://a.com/p/빈티지-L사이즈 봐'), 'https://a.com/p/빈티지-L사이즈', '조사가 아닌 한글은 남겨요')
+    assert.equal(toUrl('위키 https://ko.wikipedia.org/wiki/셔츠_(옷) 참고'), 'https://ko.wikipedia.org/wiki/셔츠_(옷)', '주소에 원래 있던 괄호는 남겨요')
+  })
+  test('모바일 상품 주소: 주소로 볼 수 없는 글은 null', () => {
+    for (const input of ['', '   ', '후드티', '검은색 후드 티셔츠', 'https://', 'https:// 후드', 'javascript:alert(1)', 'file:///etc/passwd', 'me@musinsa.com', '1.5']) assert.equal(toUrl(input), null, input)
+  })
+}
 
 // ---- 카메라 자동 측정 자세 판정 (가짜 관절) ----
 {

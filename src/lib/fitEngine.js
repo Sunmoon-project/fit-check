@@ -290,7 +290,7 @@ function chartSizes(sizeChart) {
 }
 
 const normKey = (s) => String(s ?? '').replace(/\s/g, '').toUpperCase()
-const tokenOf = (k) => (k.match(/^\d{1,2}\(([^)]+)\)$/) || [])[1] || null
+const tokenOf = (k) => (k.match(/^\d{1,3}\(([^)]+)\)$/) || [])[1] || null
 
 // 후기에 적힌 'M'을 사이즈표의 '1(M)'로 잇는 등, 사이즈 이름을 표/옵션에 있는 이름으로 맞춰요. 못 맞추면 그대로.
 function canonicalSize(size, keys) {

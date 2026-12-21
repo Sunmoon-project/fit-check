@@ -33,7 +33,7 @@ export const LABEL_REDUCED_TEXT = '가중치 낮춤(비슷한 체형 다수와 �
 
 const isNum = (v) => typeof v === 'number' && Number.isFinite(v)
 const normKey = (s) => String(s ?? '').replace(/\s/g, '').toUpperCase()
-const tokenOf = (k) => (k.match(/^\d{1,2}\(([^)]+)\)$/) || [])[1] || null
+const tokenOf = (k) => (k.match(/^\d{1,3}\(([^)]+)\)$/) || [])[1] || null
 const ALIAS = { F: 'FREE', 프리: 'FREE', ONESIZE: 'FREE', OS: 'FREE', XXL: '2XL', XXXL: '3XL' }
 const alias = (k) => ALIAS[k] || k
 

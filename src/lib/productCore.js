@@ -58,9 +58,9 @@ export function toNumber(cell) {
 }
 
 const ALPHA_SIZES = 'XXS|XS|S|M|L|XL|XXL|[2-5]XL|XXXL|FREE|F|프리|ONE ?SIZE'
-// '0 (S)', '1(M)', '4 (2XL)' 같은 "번호 (글자)" 표기, 글자 사이즈, 숫자 사이즈(95/100/105 등)를 모두 받아요.
+// '0 (S)', '1(M)', '4 (2XL)' 같은 "번호 (글자)" 표기, 글자 사이즈, 숫자 사이즈(95/100/105 등), '046 (95)' 같은 "호칭 (숫자)" 표기를 모두 받아요.
 export const SIZE_LABEL_RE = new RegExp(
-  `^(?:${ALPHA_SIZES}|\\d{1,2}\\(?(?:${ALPHA_SIZES})\\)|(?:${ALPHA_SIZES})\\(\\d{1,3}\\)|\\d{1,3}(?:\\.\\d)?|[0-9]{2,3}\\(?[A-Z]*\\)?)$`,
+  `^(?:${ALPHA_SIZES}|\\d{1,2}\\(?(?:${ALPHA_SIZES})\\)|(?:${ALPHA_SIZES})\\(\\d{1,3}\\)|\\d{2,3}\\(\\d{2,3}\\)|\\d{1,3}(?:\\.\\d)?|[0-9]{2,3}\\(?[A-Z]*\\)?)$`,
   'i',
 )
 // 영문 헤더(Length, Chest 등)도 읽어요. 공백은 지우고 비교합니다('발 길이' → '발길이').
@@ -71,8 +71,8 @@ const PAREN_RE = new RegExp(`^\\d{1,2}\\((?:${ALPHA_SIZES})\\)$`, 'i')
 /** 공백을 없애고 대문자로 맞춘 비교용 이름. '1 (M)' → '1(M)' */
 export const normLabel = (s) => String(s || '').replace(/\s/g, '').toUpperCase()
 const displayText = (s) => String(s || '').replace(/\s+/g, ' ').trim()
-// '1(M)' 안의 글자 'M' (없으면 null)
-const innerToken = (n) => (n.match(/^\d{1,2}\(([^)]+)\)$/) || [])[1] || null
+// '1(M)' 안의 글자 'M', '046(95)' 안의 '95' (없으면 null)
+const innerToken = (n) => (n.match(/^\d{1,3}\(([^)]+)\)$/) || [])[1] || null
 
 /** 라벨 모양: paren('1(M)'), alpha('M'), numeric('95'), mixed */
 export function labelClassOf(labels) {
@@ -80,7 +80,8 @@ export function labelClassOf(labels) {
   return classes.size === 1 ? [...classes][0] : classes.size === 0 ? 'none' : 'mixed'
 }
 const CLASS_RANK = { paren: 3, alpha: 3, mixed: 2, numeric: 1, none: 0 }
-const numOf = (l) => Number(String(l).replace(/[^\d.]/g, ''))
+// '95(100)'은 괄호 앞 숫자로 비교해요 (숫자를 이어 붙이면 95100이 돼요).
+const numOf = (l) => Number(String(l).replace(/^(\d+)\(\d+\)$/, '$1').replace(/[^\d.]/g, ''))
 const isIncreasing = (labels) => labels.every((l, i) => i === 0 || numOf(l) > numOf(labels[i - 1]))
 
 // 구매 옵션 이름과 표 라벨이 겹치는지: 이름이 같거나, 표 라벨이 옵션 안의 글자('S' vs '0 (S)')와 같으면 겹쳐요.
@@ -591,6 +592,10 @@ function uniqueSize(found, labels) {
 
 function pickReviewSize(t, sizeLabels) {
   const labels = sizeLabels.map((s) => String(s).toUpperCase())
+  const body = t.replace(USUAL_RE, ' ').replace(HABIT_RE, ' ')
+  // '046 (95)'처럼 표의 이름을 그대로 적은 경우 (표에 있는 이름만)
+  const named = [...body.matchAll(/(?<!\d)(\d{2,3})\s*\(\s*(\d{2,3})\s*\)/g)].map((m) => `${m[1]}(${m[2]})`).filter((l) => labels.includes(l))
+  if (named.length) return uniqueSize(named, labels)
   const opt = t.match(/구매\s*옵션/)
   if (opt) {
     let seg = t.slice(opt.index + opt[0].length, opt.index + opt[0].length + 40)
@@ -609,7 +614,6 @@ function pickReviewSize(t, sizeLabels) {
       if (last) return last
     }
   }
-  const body = t.replace(USUAL_RE, ' ').replace(HABIT_RE, ' ')
   const patterns = [
     new RegExp(`(?:^|[^A-Za-z0-9])(${SIZE_TOK})\\s*(?:사이즈|로|으로|구매|샀|입|주문|사)`, 'gi'),
     new RegExp(`(?<![A-Za-z0-9])\\d{1,2}\\s*\\(\\s*(${SIZE_TOK})\\s*\\)`, 'gi'),
