@@ -7066,5 +7066,15 @@ await atest('\'95 (100)\'과 \'100\'이 섞인 표: 이름이 정확히 같은 �
   assert.equal(chart.display?.['95(100)'], '95 (100)')
 })
 
+test('W컨셉: 첫 h1이 \'상품 상세 설명\' 같은 칸 제목이면 상품명으로 쓰지 않는다', () => {
+  const head = '<head><title>[티아이포맨]니트 배색 티셔츠_M224MTS771M</title><meta property="og:title" content="[W CONCEPT]"></head>'
+  const p = parsePage(fakeDocument(`<html>${head}<body><h1>상품 상세 설명</h1><h2>실측 사이즈</h2></body></html>`), '')
+  assert.equal(p.name, '[티아이포맨]니트 배색 티셔츠_M224MTS771M')
+  // 다른 쇼핑몰의 상품명은 그대로
+  assert.equal(parsePage(fakeDocument('<html><head><meta property="og:title" content="오버핏 셔츠"></head><body><h1>상품 상세 설명</h1></body></html>'), '').name, '오버핏 셔츠')
+  assert.equal(parsePage(fakeDocument('<html><body><h1>울 코트</h1></body></html>'), '').name, '울 코트')
+  assert.equal(parsePage(fakeDocument('<html><body><h1>상품 정보 고시 셔츠</h1></body></html>'), '').name, '상품 정보 고시 셔츠')
+})
+
 
 console.log(`\n${passed}개 통과`)

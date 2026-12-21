@@ -884,6 +884,8 @@ export function parseGender(text, strict = false) {
  * @returns 서버 파서와 같은 모양의 상품 객체 (엔진 입력). 이름도 못 읽으면 null.
  */
 export const SITE_ONLY_NAME_RE = /^(?:\[?\s*w\s?concept\s*\]?|w컨셉(?:\s*\(w concept\))?|무신사|musinsa|29cm|번개장터|후[르루]츠\s?패밀리)$/i
+// 상세 설명 안의 칸 제목('상품 상세 설명', '실측 사이즈' 등)은 상품명이 아니에요 (W컨셉은 첫 h1이 이런 칸 제목이에요).
+const SECTION_TITLE_RE = /^(?:상품\s*(?:상세\s*)?(?:설명|정보)|상세\s*(?:설명|정보)|상품\s*상세|실측\s*사이즈|사이즈\s*(?:정보|표|가이드)|세탁\s*정보|품질\s*보증서)$/
 
 export function parsePage(root, pageUrl = '', opts = {}) {
   const ld = collectJsonLd(root)
@@ -892,7 +894,7 @@ export function parsePage(root, pageUrl = '', opts = {}) {
   // nameOverride: 리뷰 전체보기 페이지처럼 상품명이 없는 페이지에서, 저장해 둔 상품명을 쓸 때
   // 쇼핑몰 이름뿐인 제목('[W CONCEPT]')은 건너뛰고 다음 후보를 써요.
   const nameCands = [opts.nameOverride, ldProduct?.name, metaContent(root, 'og:title'), h1, all(root, 'title')[0]?.textContent].map(clean)
-  const name = nameCands.find((n) => n && !SITE_ONLY_NAME_RE.test(n)) || nameCands.find(Boolean) || ''
+  const name = nameCands.find((n) => n && !SITE_ONLY_NAME_RE.test(n) && !SECTION_TITLE_RE.test(n)) || nameCands.find(Boolean) || ''
   // 대표 사진: og:image → JSON-LD image. https 주소만 써요(화면에 보여주기만 하고 저장·전송하지 않아요).
   const ldImage = [].concat(ldProduct?.image || [])[0]
   const imageRaw = metaContent(root, 'og:image') || (typeof ldImage === 'string' ? ldImage : ldImage?.url) || ''
