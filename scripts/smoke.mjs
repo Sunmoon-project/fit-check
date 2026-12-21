@@ -7131,5 +7131,10 @@ test('모바일 앱: \'핏\' 글자는 버튼 가운데에 띄워 그려, 페이
   assert.match(content, /\.wrap\.m \.fab::after\{content:'핏';position:absolute;inset:0;display:flex;align-items:center;justify-content:center/)
 })
 
+test('모바일 앱: 체형 시트는 키보드가 올라온 만큼 저장 버튼을 올린다', () => {
+  const build = readFileSync(new URL('./buildMobile.mjs', import.meta.url), 'utf8')
+  assert.match(build, /button\.secondary\{position:fixed;[^}]*bottom:calc\(16px \+ max\(env\(safe-area-inset-bottom\), var\(--kb, 0px\)\)\)/)
+  assert.ok(build.includes('visualViewport') && build.includes("setProperty('--kb'"))
+})
 
 console.log(`\n${passed}개 통과`)
