@@ -309,7 +309,7 @@ function makeDisplay(product) {
     if (size == null) return size
     const k = normKey(size)
     if (map[k]) return map[k]
-    const o = opts.find((x) => normKey(x) === k || tokenOf(normKey(x)) === k)
+    const o = opts.find((x) => normKey(x) === k) ?? opts.find((x) => tokenOf(normKey(x)) === k)
     return o || k
   }
 }

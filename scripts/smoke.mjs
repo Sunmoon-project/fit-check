@@ -7030,4 +7030,41 @@ test('착용 사진: 피부가 조금 보이면 착용, 없거나 화면 대부�
   assert.equal(wornFromPixels(px(100, 80)), false)
 })
 
+test('후기의 산 사이즈: 평소 입는 \'95 (100)\'이 아니라 산 사이즈를 고르고, \'046 (95)\'처럼 표 이름을 그대로 적은 것도 읽는다', () => {
+  const mixed = ['95(100)', '100', '105']
+  assert.equal(parseReviewText('95 (100) 입는 편인데 100 샀어요', mixed).size, '100')
+  assert.equal(parseReviewText('95 (100) 입는데 XL 구매', [...mixed, 'XL']).size, 'XL')
+  assert.equal(parseReviewText('100 샀어요. 95 (100)은 작아 보여요', mixed).size, '100')
+  assert.equal(parseReviewText('구매 옵션 100. 95 (100)은 작을 것 같아요', mixed).size, null, '구매 옵션에 적은 사이즈가 먼저예요')
+  assert.equal(parseReviewText('구매 옵션 블랙 / 95 (100). 100 살걸', mixed).size, '95(100)')
+  assert.equal(parseReviewText('95 (100) 샀어요 딱 맞아요', mixed).size, '95(100)')
+  const w = ['046(95)', '95', '048(100)', '100']
+  assert.equal(parseReviewText('046 (95) 딱 맞아요', w).size, '046(95)')
+  assert.equal(parseReviewText('046 (95) 입는데 048 (100) 샀어요', w).size, '048(100)')
+  assert.equal(parseReviewText('95 사이즈 구매했는데 딱 맞아요', w).size, '95')
+  assert.equal(parseReviewText('046 (95)는 작을 것 같아서 한 치수 큰 걸로 했어요', w).size, null, '고민만 한 이름은 산 사이즈가 아니에요')
+  // 흔한 표기는 그대로
+  assert.equal(parseReviewText('M 샀어요', ['S', 'M', 'L']).size, 'M')
+  assert.equal(parseReviewText('구매 옵션 블랙 / 1(M)', ['0(S)', '1(M)', 'M']).size, 'M')
+  assert.equal(parseReviewText('평소 L 입는데 M 샀어요', ['M', 'L']).size, 'M')
+  assert.equal(parseReviewText('28 사이즈 구매', ['28', '30']).size, '28')
+  assert.equal(parseReviewText('265 샀어요 발볼 편해요', ['265', '270']).size, '265')
+  assert.equal(parseReviewText('100(L) 샀어요', ['95(M)', '100(L)']).size, null, '글자 섞인 이름은 이 규칙으로 읽지 않아요(전과 같음)')
+})
+
+await atest('\'95 (100)\'과 \'100\'이 섞인 표: 이름이 정확히 같은 사이즈를 먼저 고른다 (표 줄 이름·판매글·화면 이름)', async () => {
+  const { analyzeUsedListing } = await import('../src/lib/usedAnalyze.js')
+  // 사이즈표 DB 근거: 판매글 '100'은 '95(100)'이 아니라 '100' 줄
+  const entry = { brand: '', model: 'x', category: 'top', sizeChart: { measures: { '95(100)': { chest: 100, shoulder: 44 }, '100': { chest: 110, shoulder: 47 } } } }
+  const out = analyzeUsedListing({ title: '셔츠 100 사이즈', text: '셔츠 100 사이즈' }, usedProfile, { chartMatches: [{ score: 95, reasons: ['테스트'], entry }] })
+  assert.equal(out.listingSize, '100')
+  // 구매 옵션 '95 (100)', '100' 이 있는 표: '100' 줄은 옵션 '100'과 이어진다
+  const table = '<table><tr><th>사이즈</th><th>가슴단면</th><th>총장</th></tr><tr><td>95 (100)</td><td>55</td><td>68</td></tr><tr><td>100</td><td>57</td><td>70</td></tr></table>'
+  const opts = '<select><option>95 (100)</option><option>100</option></select>'
+  const chart = parsePage(fakeDocument(wrapBody(opts + table)), '').sizeChart
+  assert.equal(chart.display?.['100'] ?? '100', '100')
+  assert.equal(chart.display?.['95(100)'], '95 (100)')
+})
+
+
 console.log(`\n${passed}개 통과`)

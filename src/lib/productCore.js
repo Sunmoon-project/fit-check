@@ -103,6 +103,9 @@ function matchOption(label, optionList) {
   const n = normLabel(label)
   const t = innerToken(n) || headToken(n)
   const numeric = /^\d{1,2}$/.test(n)
+  // 이름이 정확히 같은 옵션이 먼저예요 (표 '100'이 옵션 '95 (100)'에 먼저 걸리지 않게).
+  const same = optionList.find((o) => normLabel(o) === n)
+  if (same) return same
   for (const o of optionList) {
     const keys = optionKeys(o)
     if (keys.includes(n) || (t && keys.includes(t))) return o
@@ -579,8 +582,9 @@ const FIT_WORDS = {
 // 2) 없으면 '평소/보통 L 입는데' 같은 평소 사이즈 표현을 뺀 본문에서 'M 샀어요/구매/주문' 표현만 봅니다.
 // 서로 다른 사이즈가 둘 이상 나오면 어느 쪽인지 알 수 없어 비워 둬요.
 const SIZE_TOK = 'XXS|XS|S|M|L|XL|XXL|2XL|3XL|FREE|프리'
-const USUAL_RE = new RegExp(`(?:평소|보통|원래|항상|주로|평상시|늘)\\s*(?:에는|엔|는|은)?\\s*(?:사이즈\\s*(?:는|가)?\\s*)?(?:${SIZE_TOK}|\\d{2,3})(?![A-Za-z0-9])\\s*(?:사이즈|로|으로)?`, 'gi')
-const HABIT_RE = new RegExp(`(?<![A-Za-z0-9])(?:${SIZE_TOK}|\\d{2,3})\\s*(?:mm|㎜)?\\s*(?:사이즈)?\\s*(?:입는|신는)`, 'gi')
+const NAMED_TOK = '\\d{2,3}\\s*\\(\\s*\\d{2,3}\\s*\\)' // '046 (95)'
+const USUAL_RE = new RegExp(`(?:평소|보통|원래|항상|주로|평상시|늘)\\s*(?:에는|엔|는|은)?\\s*(?:사이즈\\s*(?:는|가)?\\s*)?(?:${NAMED_TOK}|${SIZE_TOK}|\\d{2,3})(?![A-Za-z0-9])\\s*(?:사이즈|로|으로)?`, 'gi')
+const HABIT_RE = new RegExp(`(?<![A-Za-z0-9])(?:${NAMED_TOK}|${SIZE_TOK}|\\d{2,3})\\s*(?:mm|㎜)?\\s*(?:사이즈)?\\s*(?:입는|신는)`, 'gi')
 const OPTION_CUT_RE = /평소|보통|원래|항상|주로|평상시|입는|키\s*\d|몸무게|\d{2,3}\s*(?:cm|kg)|[.!?。]/i
 const normTok = (x) => x.toUpperCase().replace('프리', 'FREE')
 
@@ -593,14 +597,15 @@ function uniqueSize(found, labels) {
 function pickReviewSize(t, sizeLabels) {
   const labels = sizeLabels.map((s) => String(s).toUpperCase())
   const body = t.replace(USUAL_RE, ' ').replace(HABIT_RE, ' ')
-  // '046 (95)'처럼 표의 이름을 그대로 적은 경우 (표에 있는 이름만)
-  const named = [...body.matchAll(/(?<!\d)(\d{2,3})\s*\(\s*(\d{2,3})\s*\)/g)].map((m) => `${m[1]}(${m[2]})`).filter((l) => labels.includes(l))
-  if (named.length) return uniqueSize(named, labels)
+  // '046 (95)'처럼 표의 이름을 그대로 적은 것 (표에 있는 이름만). after: 바로 뒤에 와야 하는 말
+  const namedIn = (s, after = '') => [...s.matchAll(new RegExp(`(?<!\\d)(${NAMED_TOK})${after}`, 'g'))].map((m) => m[1].replace(/\s/g, '')).filter((l) => labels.includes(l))
   const opt = t.match(/구매\s*옵션/)
   if (opt) {
     let seg = t.slice(opt.index + opt[0].length, opt.index + opt[0].length + 40)
     const cut = seg.search(OPTION_CUT_RE)
     if (cut >= 0) seg = seg.slice(0, cut)
+    const named = namedIn(seg)
+    if (named.length) return uniqueSize(named, labels)
     const re = new RegExp(`(?<![A-Za-z0-9가-힣])(?:\\d{1,2}\\s*\\(\\s*)?(${SIZE_TOK})(?![A-Za-z0-9가-힣])`, 'gi')
     const found = [...seg.matchAll(re)].map((m) => m[1])
     if (found.length) return uniqueSize(found, labels)
@@ -620,11 +625,15 @@ function pickReviewSize(t, sizeLabels) {
     /(?<![\d.,])(\d{2,3})\s*(?:mm|㎜)?\s*(?:사이즈|인치|로 구매|으로 구매|샀|구매|주문|신어|신었|신고)/g,
     /(?<![\d.])(2[0-9]\d|3[01]\d)\s*(?:mm|㎜)(?![A-Za-z])/g, // 신발 '265mm'
   ]
+  const bought = namedIn(body, '\\s*(?:사이즈)?\\s*(?:를|로|으로)?\\s*(?:샀|구매|주문)')
   for (const re of patterns) {
-    const found = [...body.matchAll(re)].map((m) => m[1])
+    const found = [...body.matchAll(re)].map((m) => m[1]).concat(bought)
     if (found.length) return uniqueSize(found, labels)
   }
-  return null
+  // 산 사이즈라고 적은 다른 이름이 없을 때만, 표에 있는 이름을 그대로 적은 글을 써요.
+  // '046 (95)는 작을 것 같아서 큰 걸로 했어요'처럼 고민하거나 바꾼 이름이면 산 사이즈로 치지 않아요.
+  if (opt || /것\s*같|대신|말고|걸로|보다|바꿨|바꿔|교환/.test(body)) return null
+  return uniqueSize(namedIn(body), labels)
 }
 
 export function parseReviewText(text, sizeLabels = []) {

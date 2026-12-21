@@ -128,7 +128,7 @@ function fromChartDb(parsed, matches, ctx) {
   const cat = top.entry.category || parsed.category
   const keys = Object.keys(chart.measures)
   const wanted = parsed.sizes.map((s) => norm(s.label))
-  const key = keys.find((k) => wanted.includes(norm(k)) || wanted.includes(tokenOf(norm(k))))
+  const key = keys.find((k) => wanted.includes(norm(k))) ?? keys.find((k) => wanted.includes(tokenOf(norm(k))))
   const head = `사이즈표 DB(${USED_APPROX_FLAG}): 점수 ${top.score}점 · ${top.reasons.join(', ')}`
   const where = [top.entry.brand, top.entry.model].filter(Boolean).join(' ')
   const lines = [head, `일치한 상품: ${where || '(이름 없음)'}${top.viaPhoto ? ' (사진 검색 후보로 찾음)' : ''}`]
