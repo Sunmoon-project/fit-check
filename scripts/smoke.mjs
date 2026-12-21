@@ -7126,5 +7126,10 @@ test('번개장터: og 태그가 사이트 기본값(제목 \'번개장터\', �
   assert.equal(readListing(fakeDocument(BUNJANG_HTML)).photos[0], 'https://img.example.com/a.jpg')
 })
 
+test('모바일 앱: \'핏\' 글자는 버튼 가운데에 띄워 그려, 페이지가 막 열렸을 때도 밀리거나 잘리지 않는다', () => {
+  const content = readFileSync(new URL('../extension/content.js', import.meta.url), 'utf8')
+  assert.match(content, /\.wrap\.m \.fab::after\{content:'핏';position:absolute;inset:0;display:flex;align-items:center;justify-content:center/)
+})
+
 
 console.log(`\n${passed}개 통과`)

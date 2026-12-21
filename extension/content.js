@@ -42,7 +42,9 @@ const CSS = `
 .fab:disabled{opacity:.8;cursor:default;transform:none}
 .wrap.m{right:12px;bottom:26vh}
 .wrap.m .fab{touch-action:none;width:52px;height:52px;padding:0;gap:0;letter-spacing:0;line-height:1;justify-content:center;font-size:0;background:#3182f6;opacity:.9;box-shadow:0 6px 18px rgba(49,130,246,.35),0 1px 3px rgba(0,0,0,.15);transition:opacity .2s,transform .15s var(--e)}
-.wrap.m .fab::after{content:'핏';font-size:19px;font-weight:800}
+/* '핏' 글자는 버튼 가운데에 띄워 그려요. 숨긴 글(font-size:0)이 페이지가 막 열렸을 때 잠깐 자리를 차지해도 글자가 밀리지 않게요. */
+.wrap.m .fab{position:relative;overflow:hidden;color:transparent;-webkit-text-size-adjust:none;text-size-adjust:none}
+.wrap.m .fab::after{content:'핏';position:absolute;inset:0;display:flex;align-items:center;justify-content:center;color:#fff;font-size:19px;line-height:1;font-weight:800}
 .wrap.m .fab:active,.wrap.m .fab:focus-visible,.wrap.m .fab:disabled{opacity:1}
 .wrap.m .fab:disabled::after{content:none}
 .fab:disabled::before{content:'';width:10px;height:10px;border-radius:50%;border:2px solid rgba(255,255,255,.3);border-top-color:#fff;animation:spin .8s linear infinite}
