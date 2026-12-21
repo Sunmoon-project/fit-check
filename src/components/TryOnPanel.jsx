@@ -7,6 +7,7 @@ import { shoeWardrobeFields, SHOE_UNSUPPORTED_NOTE } from '../lib/shoeFit.js'
 import FitOverlay, { FitSizeChips, useFitOutline } from './FitOverlay.jsx'
 import { overlayShapes } from '../lib/fitGeometry.js'
 import { fitMaskPixels, fitMaskDataUrl, fitMaskNote, tryOnMask, NO_FIT_NOTE } from '../lib/fitMask.js'
+import { tryOnGarment, scaledGarmentDataUrl, SCALE_MODE, GARMENT_KEEP_NOTE } from '../lib/garmentScale.js'
 
 // 공개 IDM-VTON 모델은 상반신만 인식해서 상의·아우터만 입혀요 (server/hfTryOn.js의 TRYON_CATEGORIES와 같아요).
 const TRYON_CATEGORIES = ['top', 'outer']
@@ -132,6 +133,21 @@ export default function TryOnPanel({ product, profile, verdicts, selectedSize, c
     }
   }
 
+  // 고른 사이즈(핏 윤곽 칩)의 비율로 늘이거나 줄인 옷 그림. 못 만들면(사이즈표 없음, 다른 출처 사진, 기준점을 못 찾음) 원래 옷 사진을 보내요.
+  async function sizeGarment(padded) {
+    const measures = (sizeChart || product.sizeChart)?.measures || null
+    const size = outline.size
+    if (!measures || !size || !outline.show) return { garmentImage: null, note: `${GARMENT_KEEP_NOTE} (사이즈표 실측이 없어요).` }
+    try {
+      const person = outline.pose && outline.height ? { personCmPerPx: outline.pose.cmPerPx, personHeight: outline.height / (padded.rect?.h || 1) } : {}
+      const r = await scaledGarmentDataUrl(garmentImage, { sizes: measures, size, category: product.category, mode: SCALE_MODE, ...person })
+      if (!r.ok) return { garmentImage: null, note: `${GARMENT_KEEP_NOTE} (${r.reason})` }
+      return { garmentImage: r.dataUrl, size, note: `${r.note}. AI가 이 비율대로 그리지 않을 수 있어요(아직 검증 전).` }
+    } catch {
+      return { garmentImage: null, note: `${GARMENT_KEEP_NOTE} (옷 그림을 바꾸지 못했어요).` }
+    }
+  }
+
   // 한 번 누르면 한 번만 불러요(사이즈를 바꿔도 자동으로 다시 부르지 않아요: 무료 GPU 사용량).
   async function runTryOn() {
     if (!photo) return setAi((a) => ({ ...a, error: '먼저 내 전신 사진을 올려 주세요.' }))
@@ -142,10 +158,12 @@ export default function TryOnPanel({ product, profile, verdicts, selectedSize, c
       const padded = await padToAspect(photo).catch(() => ({ dataUrl: photo, rect: null }))
       // 사이즈 마스크는 기본 꺼짐(fitMask.SEND_FIT_MASK, 시험용). 꺼져 있으면 마스크 없이, 문구 없이 지금처럼 보내요.
       const { maskImage, size, note } = tryOnMask(() => sizeMask(padded))
+      // 옷 그림 늘이기도 기본 꺼짐(garmentScale.SCALE_GARMENT, 시험용). 꺼져 있으면 옷 사진을 그대로 보내요.
+      const scaled = await tryOnGarment(() => sizeGarment(padded))
       const r = await fetch(apiUrl('/api/tryon'), {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ personImage: padded.dataUrl, garmentImage, category: product.category, garmentName: product.name, model: 'auto', ...(maskImage ? { maskImage } : {}) }),
+        body: JSON.stringify({ personImage: padded.dataUrl, garmentImage: scaled.garmentImage || garmentImage, category: product.category, garmentName: product.name, model: 'auto', ...(maskImage ? { maskImage } : {}) }),
       })
       const data = await r.json().catch(() => ({}))
       if (!r.ok) return setAi({ loading: false, image: null, error: data.message || '가상 피팅에 실패했어요. 잠시 후 다시 시도해 주세요.', fitNote: '', size: null })
@@ -153,8 +171,9 @@ export default function TryOnPanel({ product, profile, verdicts, selectedSize, c
       if (!image) return setAi({ loading: false, image: null, error: '결과 이미지를 원본 비율로 자르지 못했어요. 다시 시도해 주세요.', fitNote: '', size: null })
       // 서버가 마스크를 실제로 썼을 때만 '치수 반영' 문구를 써요(예: 서버가 Leffa로 보냈으면 마스크를 쓰지 않아요).
       const applied = Boolean(maskImage && data.maskApplied)
-      const fitNote = applied || !maskImage ? note : `${NO_FIT_NOTE} (이번 합성 모델은 치수 마스크를 쓰지 않았어요).`
-      setAi({ loading: false, image, error: '', fitNote, size: applied ? size || null : null })
+      const maskNote = applied || !maskImage ? note : `${NO_FIT_NOTE} (이번 합성 모델은 치수 마스크를 쓰지 않았어요).`
+      const fitNote = [maskNote, scaled.note].filter(Boolean).join(' ')
+      setAi({ loading: false, image, error: '', fitNote, size: applied ? size || null : scaled.size || null })
       onResult?.({ image, kind: 'ai' })
     } catch {
       setAi({ loading: false, image: null, error: '연결하지 못했어요. 인터넷 연결을 확인해 주세요.', fitNote: '', size: null })
