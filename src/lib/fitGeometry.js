@@ -239,8 +239,8 @@ export function fitOutline({ measures, body = {}, joints, cmPerPx, category = 't
   }
 }
 
-// 라벨 글자 폭 어림(글자 크기 대비): 한글 1, 숫자·영문 0.62, 공백 0.3
-const charW = (c) => (/[가-힣]/.test(c) ? 1 : c === ' ' ? 0.3 : c === '·' ? 0.4 : 0.62)
+// 라벨 글자 폭 어림(글자 크기 대비): 한글 1.02, 숫자·영문 0.68, 공백 0.32 (아이폰 시스템 글꼴이 웹 글꼴보다 넓어 넉넉히)
+const charW = (c) => (/[가-힣]/.test(c) ? 1.02 : c === ' ' ? 0.32 : c === '·' ? 0.4 : 0.68)
 const textW = (t) => [...t].reduce((s, c) => s + charW(c), 0)
 
 /**
@@ -251,7 +251,7 @@ const textW = (t) => [...t].reduce((s, c) => s + charW(c), 0)
 export function overlayShapes(fit, width, height) {
   if (!fit?.ok || !(width > 0 && height > 0)) return null
   const stroke = r1(Math.max(width, height) / 260)
-  const font = r1(width / 26)
+  const font = r1(width / 22)
   const pad = r1(font * 0.4)
   const lineH = r1(font * 1.25)
   const gap = r1(font * 0.4)
@@ -275,9 +275,12 @@ export function overlayShapes(fit, width, height) {
     }
     x = clamp(x, 0, width - w)
     y = clamp(y, 0, height - h)
-    // 앞 라벨과 겹치면 아래로 내려요
-    for (const b of boxes) if (x < b.x + b.w && b.x < x + w && y < b.y + b.h && b.y < y + h) y = b.y + b.h + 2
-    y = clamp(y, 0, height - h)
+    // 앞 라벨과 겹치면 그 라벨 바로 위나 아래 중 원래 자리에 가까운 빈 곳으로 옮겨요
+    const hits = (yy) => boxes.some((b) => x < b.x + b.w && b.x < x + w && yy < b.y + b.h && b.y < yy + h)
+    if (hits(y)) {
+      const tries = boxes.flatMap((b) => [b.y - h - 2, b.y + b.h + 2]).map((yy) => clamp(yy, 0, height - h)).filter((yy) => !hits(yy))
+      if (tries.length) y = tries.sort((a, b) => Math.abs(a - y) - Math.abs(b - y))[0]
+    }
     boxes.push({ x: r1(x), y: r1(y), w, h, text: l.text, lines, key: l.key, tx: r1(x + pad), ty: r1(y + font * 0.17 + lineH * 0.8), lineH })
   }
   const miss = fit.labels.filter((l) => !isNum(l.x) || !isNum(l.y)).map((l) => l.text.replace(/ 정보 없음$/, ''))
