@@ -66,15 +66,17 @@ const FIT_LABEL = { slim: '슬림', regular: '레귤러', relaxed: '오버핏' }
 function useStore(onSaved, onTryOn) {
   const ref = useRef(null) // null이면 아직 읽는 중
   const [profile, setProfile] = useState(null)
-  const ready = useRef(
-    AsyncStorage.getItem(STORE_KEY)
+  const ready = useRef(null)
+  // 처음 한 번만 읽어요. 그릴 때마다 읽으면 읽은 값이 매번 새 객체라 끝없이 다시 그리고, 방금 저장한 값을 예전 값으로 덮을 수 있어요.
+  if (!ready.current) {
+    ready.current = AsyncStorage.getItem(STORE_KEY)
       .then((raw) => JSON.parse(raw || '{}'))
       .catch(() => ({}))
       .then((data) => {
         ref.current = data
         setProfile(data[PROFILE_KEY] || null)
-      }),
-  )
+      })
+  }
 
   // WebView가 보낸 저장 요청을 처리하고 같은 WebView에 답을 돌려줘요.
   // trusted: 앱이 직접 만든 화면(내 체형 입력)만 true. 쇼핑몰 WebView는 주소가 허용 목록일 때만 받아요.

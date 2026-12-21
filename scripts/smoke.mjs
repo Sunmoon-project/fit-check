@@ -6685,6 +6685,12 @@ test('모바일 앱 소스: 쇼핑몰 화면은 전신 사진(fitcheckPhoto)을 
   assert.ok(/MOBILE && typeof chrome\.fitcheckTryOn === 'function'/.test(content), '확장(데스크톱)에서는 입어 보기 버튼이 없어요')
 })
 
+test('모바일 앱 소스: 저장소는 처음 한 번만 읽는다 (그릴 때마다 읽으면 체형을 저장한 뒤 끝없이 다시 그려요)', () => {
+  const app = readFileSync(new URL('../mobile/App.js', import.meta.url), 'utf8')
+  assert.ok(!/useRef\(\s*AsyncStorage/.test(app))
+  assert.ok(/if \(!ready\.current\) \{\s*ready\.current = AsyncStorage\.getItem\(STORE_KEY\)/.test(app))
+})
+
 // ---- 카메라 자동 측정 자세 판정 (가짜 관절) ----
 {
   const { checkPose, poseMotion, STILL_MOTION } = await import('../src/lib/poseCheck.js')
