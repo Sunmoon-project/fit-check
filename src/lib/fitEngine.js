@@ -10,6 +10,7 @@ import { classifyBrandRegion, regionInputOf, regionLine } from './brandRegion.js
 import { sizeSystemHint, estimateLetterSize } from './sizeSystems.js'
 import { reviewBodyEstimate } from './reviewBodyEstimate.js'
 import { outerKindOf } from './outerKind.js'
+import { noLongSleeve } from './garmentKind.js'
 
 // ---------- 신발 허용 구간 (휴리스틱) ----------
 // d = 신발 사이즈(mm) - 발길이(mm). 브랜드/라스트마다 달라서 정확한 값이 아니라 일반적인 착용감을 바탕으로 한 기준이에요.
@@ -84,6 +85,8 @@ export function bodyValuesForProfile(profile, product = null) {
   const outer = product ? outerKindOf(product.name, product.category) : null
   if (outer) out.outerLength = round1(profile.height * outer.ratio)
   if (product?.category === 'outer') out.layer = LAYER_ALLOWANCE[LAYER_GROUP[outer?.kind]] || LAYER_ALLOWANCE.jacket
+  // 반팔·민소매는 소매가 팔을 덮지 않아서 팔길이와 비교하지 않아요 (partVerdicts가 소매 판정을 건너뛰어요).
+  if (product && noLongSleeve(product.name, product.category)) out.noSleeve = true
   // 다리길이를 직접 쟀으면 바지 총장 기준을 키 대신 다리길이 비율로 잡아요 (평균 다리길이 = 키 × LEG_RATIO).
   if (measured.has('leg') || photo.has('leg')) out.inseam = round1(values.leg * (LENGTH_RATIO.inseam / LEG_RATIO))
   return { values: out, measured, photo }
@@ -129,7 +132,7 @@ const SKIP_PARTS = { top: ['waist', 'hip', 'thigh'], outer: ['waist', 'hip', 'th
 
 export function partVerdicts(bodyValues, measuresForSize, category, calibration = {}, learned = null) {
   if (!measuresForSize) return []
-  const skip = SKIP_PARTS[category] || []
+  const skip = [...(SKIP_PARTS[category] || []), ...(bodyValues?.noSleeve ? ['arm'] : [])]
   const order = [...new Set([...(CATEGORY_PARTS[category] || []), ...Object.keys(measuresForSize)])].filter((p) => !skip.includes(p))
   const out = []
   for (const part of order) {

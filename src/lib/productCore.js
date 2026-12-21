@@ -20,6 +20,9 @@ export function mapHeader(header, category) {
   const flat = /단면/.test(h)
   // 더 구체적인 이름(소매통·밑위·밑단 등)을 먼저 보고, 그다음 일반 이름을 봅니다. 단면은 둘레(×2), 길이는 그대로예요.
   if (/소매통|암홀|소매단면|소매폭|armhole/i.test(h)) return { key: 'sleeveWidth', flat, flatBelow: 30 }
+  // 소매단(소매 끝 둘레·커프스)은 소매 길이가 아니에요. '소매'로 읽으면 소매단 둘레 40cm를 소매 길이로 써요.
+  // '소매길이(어깨~소매끝)'처럼 길이를 설명하는 이름은 소매 길이 그대로 읽어요. '둘레'라고 적었으면 값이 작아도 단면으로 보지 않아요.
+  if (/소매단|소매끝|소매부리|커프스?|cuff/i.test(h) && !/길이|기장|화장|length/i.test(h)) return { key: 'sleeveHem', flat, flatBelow: /둘레/.test(h) ? 0 : 16 }
   if (/밑위|rise/i.test(h)) return { key: 'rise' }
   if (/밑단|헴|hem/i.test(h)) return { key: 'hem', flat, flatBelow: 30 }
   if (/무릎|knee/i.test(h)) return { key: 'knee', flat, flatBelow: 30 }

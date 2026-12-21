@@ -2,7 +2,7 @@
 // 국내 사이즈표처럼 가슴·허리·엉덩이·허벅지는 화면에서 단면(둘레의 절반)으로 보여주고 입력받아요.
 // 계산·저장은 그대로 둘레(cm)로 해요 — 화면에 보여줄 때 toSection, 입력을 저장할 때 fromSection으로 바꿔요.
 // 소매통·밑단·무릎도 사이즈표에 단면으로 적혀 있어 같이 단면으로 보여줘요(신체 비교는 없어요).
-export const SECTION_PARTS = ['chest', 'waist', 'hip', 'thigh', 'sleeveWidth', 'hem', 'knee']
+export const SECTION_PARTS = ['chest', 'waist', 'hip', 'thigh', 'sleeveWidth', 'sleeveHem', 'hem', 'knee']
 const r1 = (v) => Math.round(v * 10) / 10
 export const isSectionPart = (part) => SECTION_PARTS.includes(part)
 /** 둘레 → 화면에 보여줄 단면. 숫자가 아니거나 단면 부위가 아니면 그대로. */
@@ -31,6 +31,7 @@ PART_LABEL.leg = '다리길이'
 // 사이즈표에는 있지만 신체 비교 기준(BODY_FIELDS, EASE_RULES)이 없는 부위: 실측만 보여줘요.
 export const EXTRA_PART_LABEL = {
   sleeveWidth: '소매통',
+  sleeveHem: '소매단',
   rise: '밑위',
   hem: '밑단',
   knee: '무릎',

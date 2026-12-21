@@ -24,7 +24,7 @@ import {
 } from './lib/bodyMetrics.mjs'
 import { PRODUCTS } from '../src/data/mockData.js'
 import { edgeAverageColor } from '../src/lib/imageTools.js'
-import { parseReviewText, analyzeSizeCharts, stripColumnNumbers, buildSizeChart } from '../src/lib/productCore.js'
+import { parseReviewText, analyzeSizeCharts, stripColumnNumbers, buildSizeChart, mapHeader } from '../src/lib/productCore.js'
 import { parseProductHtml } from '../server/productParser.js'
 import { setRectProvider, readOptionLabels, parsePage, isProductPage, splitSentences, extractCardView, parseGender } from '../src/lib/pageParser.js'
 import { analyzePage, manualChartRows } from '../src/lib/extAnalyze.js'
@@ -7074,6 +7074,43 @@ test('W컨셉: 첫 h1이 \'상품 상세 설명\' 같은 칸 제목이면 상품
   assert.equal(parsePage(fakeDocument('<html><head><meta property="og:title" content="오버핏 셔츠"></head><body><h1>상품 상세 설명</h1></body></html>'), '').name, '오버핏 셔츠')
   assert.equal(parsePage(fakeDocument('<html><body><h1>울 코트</h1></body></html>'), '').name, '울 코트')
   assert.equal(parsePage(fakeDocument('<html><body><h1>상품 정보 고시 셔츠</h1></body></html>'), '').name, '상품 정보 고시 셔츠')
+})
+
+test('사이즈표: 소매단 둘레(소매 끝)를 소매 길이로 읽지 않는다 (W컨셉 반팔 니트 표)', () => {
+  const table = '<table><tr><th>사이즈</th><th>가슴둘레</th><th>어깨너비</th><th>소매길이</th><th>화장</th><th>총길이</th><th>소매통둘레</th><th>소매단둘레</th></tr><tr><td>046 (95)</td><td>119cm</td><td>59cm</td><td>24.5cm</td><td>-</td><td>74cm</td><td>48cm</td><td>40 cm</td></tr><tr><td>048 (100)</td><td>124cm</td><td>60.5cm</td><td>25.5cm</td><td>-</td><td>76cm</td><td>50cm</td><td>42 cm</td></tr></table>'
+  const m = parsePage(fakeDocument(`<html><head><meta property="og:title" content="니트 배색 티셔츠"></head><body>${table}</body></html>`), '').sizeChart.measures['046(95)']
+  assert.equal(m.arm, undefined, '소매단 둘레 40cm는 소매 길이가 아니에요')
+  assert.equal(m.sleeveHem, 40)
+  assert.equal(m.sleeveWidth, 48)
+  assert.equal(mapHeader('소매길이', 'top').key, 'arm')
+  assert.equal(mapHeader('소매단면', 'top').key, 'sleeveWidth')
+  assert.equal(mapHeader('소매단', 'top').key, 'sleeveHem')
+  // 소매 끝까지 잰 '길이'는 소매 길이 그대로예요
+  assert.notEqual(mapHeader('소매길이(어깨~소매끝)', 'top').key, 'sleeveHem')
+  assert.notEqual(mapHeader('화장(뒷목~소매끝)', 'top').key, 'sleeveHem')
+  assert.notEqual(mapHeader('Sleeve length (to cuff)', 'top').key, 'sleeveHem')
+  // '둘레'라고 적은 작은 값(22cm)은 단면으로 보고 두 배 하지 않아요
+  const cuff = '<table><tr><th>사이즈</th><th>가슴단면</th><th>총장</th><th>소매단둘레</th></tr><tr><td>M</td><td>55</td><td>70</td><td>22</td></tr><tr><td>L</td><td>57</td><td>72</td><td>23</td></tr></table>'
+  assert.equal(parsePage(fakeDocument(`<html><head><meta property="og:title" content="셔츠"></head><body>${cuff}</body></html>`), '').sizeChart.measures.M.sleeveHem, 22)
+})
+
+await atest('반팔·민소매는 팔길이와 비교하지 않고, 긴팔의 짧은 소매는 그대로 작다고 알린다', async () => {
+  const { noLongSleeve } = await import('../src/lib/garmentKind.js')
+  assert.equal(noLongSleeve('반팔 티셔츠', 'top'), true)
+  assert.equal(noLongSleeve('나시 원피스', 'dress'), true)
+  assert.equal(noLongSleeve('오버핏 티셔츠', 'top'), false, '이름에 반팔이라고 적힌 것만 봐요')
+  assert.equal(noLongSleeve('반팔 셔츠', 'bottom'), false)
+  // 긴팔인데 이름에 비슷한 말이 든 경우: 소매 판정을 그대로 해요
+  for (const n of ['[베스트] 옥스포드 긴팔 셔츠', '베스트셀러 맨투맨', '1/2 집업 맨투맨', 'harvest 셔츠', '반팔 긴팔 레이어드 티']) assert.equal(noLongSleeve(n, 'top'), false, n)
+  for (const n of ['패딩 베스트', '니트베스트', 'down vest', '코튼 반소매 셔츠']) assert.equal(noLongSleeve(n, 'top'), true, n)
+  const p = { gender: 'male', height: 175, weight: 70 }
+  const m = { shoulder: 46, chest: 108, arm: 50 }
+  const short = bodyValuesForProfile(p, { name: '코튼 반팔 티셔츠', category: 'top' }).values
+  assert.ok(!partVerdicts(short, m, 'top').some((v) => v.part === 'arm'))
+  const rows = compareSizes({ chart: { measures: { M: m }, category: 'top' }, bodyValues: short, category: 'top' }).sizes[0].rows
+  assert.match(rows.find((r) => r.part === 'arm').note, /반팔/)
+  const long = bodyValuesForProfile(p, { name: '긴팔 티셔츠', category: 'top' }).values
+  assert.equal(partVerdicts(long, m, 'top').find((v) => v.part === 'arm').level, 0, '긴팔인데 소매 50cm면 작을 수 있어요')
 })
 
 
