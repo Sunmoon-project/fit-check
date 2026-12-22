@@ -8098,4 +8098,53 @@ await atest('핏 윤곽: 저장한 사이즈 이름이 1 (M) 꼴이어도 그 �
   assert.equal(await sizeFor(null), 'S')
 })
 
+await atest('핏 윤곽(웹): 인터넷 문제로 사진 분석이 실패하면 다시 연결되거나 사이즈를 누를 때 다시 분석한다', async () => {
+  let offline = true
+  let calls = 0
+  const good = fakePose({ armGap: 260 })
+  const detect = async () => {
+    calls += 1
+    if (offline) throw new TypeError('Failed to fetch dynamically imported module')
+    return good
+  }
+  const a = await openFitOutline({ measures: FIT_CHART, selectedSize: 'M', detect })
+  assert.equal(calls, 1)
+  assert.match(a.now().note, /인터넷 연결/)
+  await a.tapSize('S')
+  assert.equal(calls, 2, '사이즈를 누르면 다시 분석해요')
+  assert.match(a.now().note, /사이즈를 누르면 다시 찾아요/)
+  await a.tapSize('S')
+  assert.equal(calls, 3, '같은 사이즈를 눌러도 다시 분석해요')
+  offline = false
+  await a.online()
+  assert.equal(calls, 4, '다시 연결되면 스스로 다시 분석해요')
+  assert.ok(a.now().fit && !a.now().note, a.now().note)
+  assert.equal(a.now().size, 'S', '고른 사이즈는 그대로예요')
+  await a.tapSize('L')
+  await a.online()
+  assert.equal(calls, 4, '성공한 분석은 다시 하지 않아요')
+  // 사람이 안 보이는 사진은 다시 해도 같으니 한 번만 분석해요
+  calls = 0
+  const b = await openFitOutline({ measures: FIT_CHART, selectedSize: 'M', detect: async () => { calls += 1; return { ...good, landmarks: null } } })
+  await b.tapSize('S')
+  await b.online()
+  assert.equal(calls, 1)
+  assert.ok(!b.now().fit && b.now().note)
+  // 분석하는 동안 다시 연결됐는데 그 분석이 실패하면, 연결 알림이 또 오지 않으니 바로 한 번 더 해요
+  calls = 0
+  let fail
+  const c = await openFitOutline({ measures: FIT_CHART, selectedSize: 'M', detect: () => { calls += 1; return calls === 1 ? new Promise((_, no) => { fail = no }) : calls === 2 ? Promise.reject(new TypeError('Failed to fetch')) : good } })
+  await c.online()
+  assert.equal(calls, 1, '분석 중에는 겹쳐 시작하지 않아요')
+  fail(new TypeError('Failed to fetch'))
+  await c.idle()
+  assert.equal(calls, 2, '한 번만 더 해요')
+  assert.match(c.now().note, /인터넷 연결/)
+  await c.online()
+  assert.ok(calls === 3 && c.now().fit)
+  // 화면을 떠나면 듣기를 멈춰요
+  a.close()
+  assert.equal(a.listeners(), 0)
+})
+
 console.log(`\n${passed}개 통과`)
