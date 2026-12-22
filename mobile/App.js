@@ -63,7 +63,7 @@ const num = (v) => (Number.isFinite(Number(v)) && v !== '' && v !== null ? Strin
 const FIT_LABEL = { slim: '슬림', regular: '레귤러', relaxed: '오버핏' }
 
 // 입어 보기 시트로 넘기는 치수: 알려진 키의 0~300 숫자만, 사이즈는 최대 20개 (쇼핑몰 페이지가 보낸 값을 믿지 않아요)
-const FIT_MEASURE_KEYS = ['shoulder', 'chest', 'arm', 'topLength', 'outerLength', 'sleeveWidth', 'sleeveHem', 'hem']
+const FIT_MEASURE_KEYS = ['shoulder', 'chest', 'arm', 'topLength', 'outerLength', 'sleeveLength', 'sleeveWidth', 'sleeveHem', 'hem']
 const FIT_BODY_KEYS = ['shoulder', 'chest', 'arm', 'topLength', 'outerLength']
 function cleanNumbers(o, keys, withLayer = false) {
   if (!o || typeof o !== 'object' || Array.isArray(o)) return null

@@ -30,6 +30,7 @@ PART_LABEL.leg = '다리길이'
 
 // 사이즈표에는 있지만 신체 비교 기준(BODY_FIELDS, EASE_RULES)이 없는 부위: 실측만 보여줘요.
 export const EXTRA_PART_LABEL = {
+  sleeveLength: '소매길이', // 40cm 미만(반팔). 긴팔 소매는 팔길이(arm)로 비교해요
   sleeveWidth: '소매통',
   sleeveHem: '소매단',
   rise: '밑위',

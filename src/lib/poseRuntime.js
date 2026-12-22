@@ -5,9 +5,14 @@ const CDN = `https://cdn.jsdelivr.net/npm/@mediapipe/tasks-vision@${VERSION}`
 const MODEL = 'https://storage.googleapis.com/mediapipe-models/pose_landmarker/pose_landmarker_full/float16/1/pose_landmarker_full.task'
 
 let ready = null
+let failed = 0 // 모듈을 받지 못한 횟수
 
 async function create(delegate) {
-  const vision = await import(/* @vite-ignore */ `${CDN}/vision_bundle.mjs`)
+  // 브라우저에 따라 받지 못한 모듈 주소를 기억해 다시 받지 않을 수 있어서, 실패한 뒤에는 주소를 조금 바꿔 다시 받아요.
+  const vision = await import(/* @vite-ignore */ `${CDN}/vision_bundle.mjs${failed ? `?retry=${failed}` : ''}`).catch((e) => {
+    failed += 1
+    throw e
+  })
   const files = await vision.FilesetResolver.forVisionTasks(`${CDN}/wasm`)
   return vision.PoseLandmarker.createFromOptions(files, {
     baseOptions: { modelAssetPath: MODEL, delegate },

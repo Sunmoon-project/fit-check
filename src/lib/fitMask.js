@@ -190,7 +190,7 @@ const NOTE_NAME = { length: '총장', shoulder: '어깨', arm: '소매' }
 export function fitMaskNote({ size, measures, category = 'top', applied = [] } = {}) {
   const m = measures || {}
   const lengthCm = category === 'outer' ? m.outerLength || m.topLength : m.topLength || m.outerLength
-  const vals = { length: lengthCm, shoulder: m.shoulder, arm: m.arm }
+  const vals = { length: lengthCm, shoulder: m.shoulder, arm: m.arm ?? m.sleeveLength }
   const parts = ['length', 'shoulder', 'arm']
     .filter((p) => applied.includes(p) && isNum(vals[p]) && vals[p] > 0)
     .map((p) => `${NOTE_NAME[p]} ${Math.round(vals[p] * 10) / 10}cm`)

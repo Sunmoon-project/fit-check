@@ -30,7 +30,7 @@ const SVG_NS = 'http://www.w3.org/2000/svg'
 const sizes = job.sizes && typeof job.sizes === 'object' ? Object.keys(job.sizes) : []
 const norm = (v) => String(v ?? '').replace(/\s/g, '').toUpperCase()
 let fitSize = sizes.find((x) => norm(x) === norm(job.size)) || sizes[0] || null
-let pose = null // { for: 사진, ok, cmPerPx, joints, width, height, person, reason }
+let pose = null // { for: 사진, ok, cmPerPx, joints, width, height, person, reason, retry }. retry: 분석을 못 끝냈어요(인터넷 등). 다음에 다시 분석해요
 let lastFit = null // { for: 사진, size, fit }: 지금 그린 윤곽. 입혀 보기가 이 사이즈로 마스크를 만들어요
 let shownSize = null // 지금 결과 그림의 사이즈 (마스크 없이 합성했으면 null)
 let posing = null // { for: 사진, promise }: 분석 중인 사진. 칩을 눌러도 다시 분석하지 않고 이걸 기다려요
@@ -79,7 +79,7 @@ function showSizes() {
   }
 }
 
-// 사진이 바뀔 때만 관절을 다시 찾고, 사이즈 칩을 바꾸면 윤곽만 다시 계산해요.
+// 사진이 바뀌거나 지난 분석을 못 끝냈을 때만 관절을 다시 찾고, 사이즈 칩을 바꾸면 윤곽만 다시 계산해요.
 async function updateFit() {
   const sec = $('.fit')
   const msg = $('.fitmsg')
@@ -92,14 +92,16 @@ async function updateFit() {
     msg.textContent = '내 체형(키·몸무게)을 저장하면 사진 위에 사이즈별 옷 윤곽을 그려요.'
     return
   }
-  if (pose?.for !== photo) {
+  if (pose?.for !== photo || pose.retry) {
     const target = photo
     if (posing?.for !== target) {
       $('.fitfig svg').replaceChildren()
       msg.textContent = '사진에서 어깨·골반 위치를 찾는 중이에요 (이 기기 안에서만 분석해요)…'
       posing = { for: target, promise: findPose(target) }
     }
+    const run = posing
     const found = await posing.promise
+    if (found.retry && posing === run) posing = null
     if (target !== photo) return // 기다리는 사이에 사진을 바꿨어요: 새 사진의 updateFit이 그려요
     pose = found
   }
@@ -134,7 +136,7 @@ async function findPose(target) {
     const person = p.mask ? { mask: p.mask, maskW: p.maskW, maskH: p.maskH } : null
     return r.ok ? { for: target, ok: true, cmPerPx: r.cmPerPx, joints: r.joints, width: p.width, height: p.height, person } : { for: target, ok: false, reason: r.reason }
   } catch {
-    return { for: target, ok: false, reason: '사진에서 어깨·골반 위치를 찾지 못했어요. 인터넷 연결(처음 한 번 분석 모델을 받아요)과 사진을 확인해 주세요.' }
+    return { for: target, ok: false, retry: true, reason: '사진에서 어깨·골반 위치를 찾지 못했어요. 인터넷 연결(처음 한 번 분석 모델을 받아요)과 사진을 확인해 주세요. 다시 연결되거나 사이즈를 누르면 다시 찾아요.' }
   }
 }
 
@@ -206,6 +208,11 @@ store.get([PHOTO_KEY, PROFILE_KEY], (res) => {
   photo = typeof res?.[PHOTO_KEY] === 'string' && res[PHOTO_KEY].startsWith('data:image/') ? res[PHOTO_KEY] : null
   profile = res?.[PROFILE_KEY] || null
   showPhoto()
+})
+
+// 인터넷이 다시 연결되면 못 끝낸 사진 분석을 이어서 해요.
+window.addEventListener('online', () => {
+  if (pose?.retry) updateFit()
 })
 
 $('.pick').addEventListener('click', () => $('input[type=file]').click())
