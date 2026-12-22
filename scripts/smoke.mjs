@@ -7062,6 +7062,166 @@ test('옷 붙이기(garmentPaste): 그림자를 켜도 옷 앞의 맨팔은 어�
   assert.ok(gpNear(r, 150, 480, [200, 140, 110]), [...r.data.subarray((480 * 500 + 150) * 4, (480 * 500 + 150) * 4 + 3)].join())
 })
 
+// 어깨 모양(도, cm): 어깨 안쪽 아래 점에서 부채꼴로 옷의 바깥 경계를 따라가요 (AI 다듬기 4차 보고서의 지표와 같은 방법)
+// turn: 앞뒤 2.5cm의 방향이 가장 크게 꺾인 각도, horn: 어깨~그 아래 12cm 윤곽이 두 점을 이은 선보다 안으로 파인 깊이
+function shoulderShape(alpha, w, joints, cmPerPx) {
+  const cm = 1 / cmPerPx
+  const h = alpha.length / w
+  const on = (x, y) => x >= 0 && y >= 0 && x < w && y < h && alpha[Math.floor(y) * w + Math.floor(x)] >= 0.5
+  let turn = 0
+  let horn = 0
+  for (const [sh, sg] of [[joints.shoulderL, Math.sign(joints.shoulderL.x - joints.shoulderR.x)], [joints.shoulderR, Math.sign(joints.shoulderR.x - joints.shoulderL.x)]]) {
+    const edge = []
+    for (let a = -100; a <= 40; a += 0.5) {
+      const d = [sg * Math.cos((a * Math.PI) / 180), Math.sin((a * Math.PI) / 180)]
+      let r = 0
+      while (r < 32 * cm && on(sh.x - sg * 5 * cm + d[0] * r, sh.y + 9 * cm + d[1] * r)) r += 0.5
+      edge.push([sh.x - sg * 5 * cm + d[0] * r, sh.y + 9 * cm + d[1] * r])
+    }
+    // 1px 간격으로 다시 나누고 0.35cm만큼만 매끈하게(픽셀 계단 없애기)
+    const line = [edge[0]]
+    for (let i = 1, left = 1; i < edge.length; i++) {
+      const [a, b] = [edge[i - 1], edge[i]]
+      const l = Math.hypot(b[0] - a[0], b[1] - a[1])
+      for (; left <= l; left++) line.push([0, 1].map((k) => a[k] + ((b[k] - a[k]) * left) / l))
+      left -= l
+    }
+    const sig = 0.35 * cm
+    const c = line.map((_, i) => {
+      const sum = [0, 0, 0]
+      for (let k = -Math.ceil(sig * 3); k <= Math.ceil(sig * 3); k++) {
+        const g = Math.exp(-0.5 * (k / sig) ** 2)
+        const q = line[Math.max(0, Math.min(line.length - 1, i + k))]
+        sum[0] += q[0] * g
+        sum[1] += q[1] * g
+        sum[2] += g
+      }
+      return [sum[0] / sum[2], sum[1] / sum[2]]
+    })
+    const L = Math.round(2.5 * cm)
+    for (let i = L; i < c.length - L; i++) {
+      if (c[i][1] < sh.y - 3.5 * cm || c[i][1] > sh.y + 8 * cm || (c[i][0] - sh.x) * sg < -3 * cm) continue
+      const [a, b] = [[c[i][0] - c[i - L][0], c[i][1] - c[i - L][1]], [c[i + L][0] - c[i][0], c[i + L][1] - c[i][1]]]
+      turn = Math.max(turn, (Math.atan2((a[0] * b[1] - a[1] * b[0]) * sg, a[0] * b[0] + a[1] * b[1]) * 180) / Math.PI)
+    }
+    const near = c.filter(([x, y]) => y > sh.y - 2.5 * cm && y < sh.y + 12 * cm && (x - sh.x) * sg > -6 * cm)
+    for (let i = 0; i < near.length; i += 4) {
+      for (let j = i + 12; j < near.length; j += 4) {
+        const v = [near[j][0] - near[i][0], near[j][1] - near[i][1]]
+        for (let k = i; k < j; k++) horn = Math.max(horn, (((near[k][0] - near[i][0]) * v[1] - (near[k][1] - near[i][1]) * v[0]) * -sg) / Math.hypot(...v) / cm)
+      }
+    }
+  }
+  return { turn, horn }
+}
+const GP_XXL = { shoulder: 54, chest: 124, topLength: 76, arm: 64 }
+const GP_TEE_XXL = { shoulder: 55, chest: 118, topLength: 76, arm: 23 }
+const GP_SHAPES = [['S', FIT_CHART.S], ['L', FIT_CHART.L], ['XXL', GP_XXL], ['반팔 S', { shoulder: 45, chest: 100, topLength: 64, arm: 19 }, '반팔 티셔츠'], ['반팔 XXL', GP_TEE_XXL, '반팔 티셔츠']]
+// 어깨가 둥근 사람 윤곽(fakePersonMask는 어깨가 네모라 몸을 덮으면 옷도 네모가 돼요)
+const gpRoundPerson = () => {
+  const p = fakePersonMask()
+  const m = new Uint8Array(500 * 1000)
+  for (let y = 90; y < 215; y++) m.fill(1, y * 500 + 215, y * 500 + 285)
+  const half = [[285, 205], [325, 228], [345, 243], [358, 262], [366, 300], [372, 400], [370, 545], [335, 545], [335, 400], [325, 300], [312, 320], [305, 620], [305, 980]]
+  FM.fillPolygon(m, 500, 1000, [...half, ...half.map(([x, y]) => [500 - x, y]).reverse()].map(([x, y]) => ({ x, y })))
+  return { ...p, mask: Float32Array.from(m) }
+}
+
+test('옷 붙이기(garmentPaste): 어깨가 각지지 않고, 큰 사이즈도 어깨 끝에 뿔이 없다', () => {
+  for (const [k, m, name] of GP_SHAPES) {
+    const r = pasteOf(m, { ...(name ? { name } : {}), paste: { person: gpRoundPerson() } })
+    assert.ok(r.ok, r.reason)
+    const s = shoulderShape(r.alpha, r.width, fitJoints(), FIT_CM_PER_PX)
+    // 실제로 입은 티셔츠 3장이 22~29도예요
+    assert.ok(s.turn <= 32, `${k} 꺾임 ${s.turn.toFixed(1)}도`)
+    assert.ok(s.horn <= 0.2, `${k} 뿔 ${s.horn.toFixed(2)}cm`)
+  }
+})
+
+test('옷 붙이기(garmentPaste): 어깨를 둥글게 해도 어깨 폭·목 옆점·소매 끝은 사이즈 윤곽 그대로다', () => {
+  for (const [k, m, name] of GP_SHAPES) {
+    const extra = name ? { name } : {}
+    const fit = fitOf(m, extra)
+    const r = pasteOf(m, { ...extra, paste: { person: null } }) // 몸을 덮으려고 넓히는 것은 빼고 봐요
+    const on = Uint8Array.from(r.alpha, (v) => (v >= 0.5 ? 1 : 0))
+    const expected = FM.fillPolygon(new Uint8Array(500 * 1000), 500, 1000, fit.outline)
+    const { errCm } = TEV.compareRun({ expected, detected: on, width: 500, height: 1000, fit, joints: fitJoints(), cmPerPx: FIT_CM_PER_PX })
+    // 재는 줄에서 윤곽은 직선이라, 볼록한 옷이 2~3cm 넓게 나와요 (고치기 전은 3.2cm까지)
+    assert.ok(Math.abs(errCm.shoulder) <= 3, `${k} 어깨 폭 ${errCm.shoulder}cm`)
+    assert.ok(Math.abs(errCm.sleeve) <= 1.5, `${k} 소매 끝 ${errCm.sleeve}cm`)
+    // 목 옆점: 바로 바깥 열의 옷 윗선이 목 옆점에서 COVER_CM 안에 있어요
+    for (const [neck, dir] of [[fit.parts.neckL, -1], [fit.parts.neckR, 1]]) {
+      const x = Math.round(neck.x) + dir * 3
+      let y = 0
+      while (y < 1000 && !on[y * 500 + x]) y++
+      assert.ok(Math.abs(y - neck.y) * FIT_CM_PER_PX <= GP.PASTE.COVER_CM + GP.PASTE.COVER_MARGIN_CM, `${k} 목 옆점 ${neck.y} ${y}`)
+    }
+  }
+})
+
+test('옷 붙이기(garmentPaste): 주름을 옮겨도 지금 입은 옷의 밑단 선은 새 옷에 남지 않고, 위쪽 주름은 남는다', () => {
+  // 밑단이 y 560인 흰 티: 밑단 바로 위가 어둡고(접힌 선), 가슴 아래(y 400)에 주름이 있어요. 그 아래는 검은 바지예요
+  const photo = gpPhoto()
+  for (let y = 260; y < 980; y++) {
+    const v = y >= 560 ? 40 : (y >= 535 && y < 556) || (y >= 395 && y < 405) ? 190 : 240
+    for (let x = 190; x < 310; x++) photo.data.set([v, v, v, 255], (y * 500 + x) * 4)
+  }
+  // 흰 신발을 밑단으로 착각하지 않아요
+  for (let y = 940; y < 980; y++) for (let x = 195; x < 305; x++) photo.data.set([240, 240, 240, 255], (y * 500 + x) * 4)
+  const r = pasteOf(GP_XXL, { paste: { photo, shade: 0.8 } })
+  assert.ok(r.ok, r.reason)
+  // 몸판 가운데 띠의 줄별 빨강 평균
+  const row = (y) => {
+    let s = 0
+    for (let x = 225; x < 275; x++) s += r.data[(y * 500 + x) * 4]
+    return s / 50
+  }
+  const around = Array.from({ length: 30 }, (_, i) => row(545 + i)) // 옛 밑단 ±3cm. 새 밑단 띠는 578부터예요
+  const step = Math.max(...around) - Math.min(...around)
+  assert.ok(step <= 2, `옛 밑단 자리의 밝기 차이 ${step.toFixed(1)}`)
+  assert.ok(row(380) - row(400) > 8, `주름 ${row(380).toFixed(1)} ${row(400).toFixed(1)}`)
+})
+
+test('옷 붙이기(garmentPaste): 팔을 옆으로 벌려도 소매 끝 무늬가 눌리지 않고, 어깨에서 몸판과 소매가 벌어지지 않는다', () => {
+  const green = (r) => {
+    let n = 0
+    for (let i = 0; i < r.data.length; i += 4) if (Math.hypot(r.data[i] - 20, r.data[i + 1] - 160, r.data[i + 2] - 60) < 30) n++
+    return n
+  }
+  const measures = { ...FIT_CHART.M, arm: 26 }
+  const down = green(pasteOf(measures, { paste: { person: null } }))
+  for (const rise of [-140, -90, -60, 0, 40]) { // 팔 끝이 어깨보다 올라간 높이(px)
+    const J = fitJoints()
+    for (const [s, dir] of [['L', -1], ['R', 1]]) {
+      const sh = J[`shoulder${s}`]
+      J[`elbow${s}`] = { x: sh.x + dir * 72, y: sh.y - rise / 2 }
+      J[`wrist${s}`] = { x: sh.x + dir * 144, y: sh.y - rise }
+    }
+    const fit = fitOf(measures, { joints: J })
+    const r = pasteOf(measures, { paste: { fit, joints: J, person: null } })
+    assert.ok(r.ok, r.reason)
+    assert.ok(green(r) > down * 0.5, `소매 끝 ${rise}: ${green(r)} / ${down}`)
+    // 어깨 솔기 둘레의 열마다: 옷 윗선부터 솔기 높이까지 빈 곳이 없어요
+    for (const seam of [fit.parts.seamL, fit.parts.seamR]) {
+      for (let x = Math.round(seam.x) - 25; x <= seam.x + 25; x++) {
+        let y = 0
+        while (y < 999 && r.alpha[y * 500 + x] < 0.5) y++
+        for (; y < seam.y + 5; y++) assert.ok(r.alpha[y * 500 + x] >= 0.5, `틈 ${rise}: ${x},${y}`)
+      }
+    }
+  }
+})
+
+test('옷 붙이기(garmentPaste): 지금 입은 소매가 상한보다 더 튀어나와도 상한까지는 덮는다', () => {
+  // 위팔 옆으로 4cm 튀어나온 옛 소매. 상한을 넘었다고 아예 덮지 않으면 850px쯤 드러나요
+  const person = gpRoundPerson()
+  for (let y = 270; y < 320; y++) for (let k = 0; k < 20; k++) person.mask[y * 500 + 133 - k] = person.mask[y * 500 + 366 + k] = 1
+  const r = pasteOf(GP_SHAPES[3][1], { name: '반팔 티셔츠', paste: { person } })
+  let bare = 0
+  for (let y = 270; y < 320; y++) for (let x = 0; x < 500; x++) if (person.mask[y * 500 + x] && r.alpha[y * 500 + x] < 0.5) bare++
+  assert.ok(bare < 500, `드러난 픽셀 ${bare}`)
+})
+
 test('옷 붙이기(garmentPaste): 바탕과 색이 비슷한 옷도 찾고, 여러 벌·접은 옷·소매가 붙은 옷·앞이 열린 아우터는 이유를 준다', () => {
   // 연회색 바탕(228)의 거의 흰 옷: 허용값 40으로는 바탕과 구분되지 않아 좁혀서 다시 찾아요
   const recolor = (g, f) => {

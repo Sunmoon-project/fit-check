@@ -6,12 +6,19 @@
 // - 치수(밑단·소매 끝·옆선)는 윤곽 그대로 두고, 어깨 윗선과 소매 바깥선만 몸이 비어져 나오지 않게 몸 윤곽까지 넓혀요(상한 있음).
 // 한계: 지금 입은 옷이 새 옷보다 크면 밖으로 보여요(지우려면 뒤를 새로 그려야 해요). 상수는 휴리스틱이에요.
 import { garmentMask, garmentLandmarks, singleGarment, shapeReason, runAt, GARMENT } from './garmentLandmarks.js'
+import { fillPolygon } from './fitMask.js'
 
 export const PASTE = Object.freeze({
   STATIONS: 24, // 소매를 나누는 띠 수
   FEATHER_PX: 1, // 경계를 부드럽게 하는 반지름(두 번 흐려요)
   COVER_CM: 3, // 어깨 윗선·소매 바깥선을 몸 윤곽까지 넓히는 상한
   COVER_MARGIN_CM: 0.4, // 몸 윤곽보다 이만큼 더 덮어요
+  ROUND_CM: 3, // 어깨선~소매 바깥선을 둥글게 하는 세기(가우시안 표준편차)
+  ROUND_HULL_CM: 26, // 어깨 솔기에서 소매를 따라 이만큼(팔꿈치쯤)까지는 파인 곳(뿔)을 펴요
+  ROUND_COVER_CM: 1.5, // 둥글게 깎아 몸이 드러난 곳을 다시 넓히는 상한
+  ROUND_MIN_SLOPE: 0.5, // 소매가 이 기울기(세로/가로)보다 덜 내려가면 어깨를 둥글게 하지 않아요
+  SEAM_NEAR_CM: 5, // 둥근 선에서 몸판과 소매를 나누는 점을 어깨 솔기에서 이만큼 안에서만 찾아요
+  ARMHOLE_BOW: 0.07, // 진동 둘레(소매가 붙는 선)가 몸판 쪽으로 휜 정도 (길이 대비)
   NECK_COLOR_TOL: 15, // 뒷목 안쪽 색을 가르는 RGB 거리
   NECK_MIN: 0.12, // 목 폭이 어깨 폭의 이 비율보다 좁으면 목 옆점을 잘못 찾은 것으로 봐요
   NECK_TOP_BAND: 0.02, // 그때 목으로 볼 높이 범위 (옷 길이 대비, 맨 위부터)
@@ -22,6 +29,10 @@ export const PASTE = Object.freeze({
   NECK_CLEAR_CM: 3, // 목 옆점에서 이만큼 안쪽의 어두운 픽셀은 머리카락이 아니라 목으로 봐요
   HOLE_CM: 4, // 소매와 몸판 사이에 갇힌 구멍이 (이 값)² cm²보다 작으면 옷으로 메워요
   OPEN_COLOR_TOL: 45, // 아우터 앞이 열렸는지 볼 때 가운데와 앞판의 RGB 거리
+  HEM_CLEAR_CM: 2, // 옛 옷의 밑단·소매 끝에서 이만큼은 주름을 옮기지 않아요
+  HEM_FADE_CM: 8, // 그 위로 이만큼에 걸쳐 주름을 되살려요 (몸판)
+  CUFF_FADE_CM: 3, // 같은 값 (소매)
+  LOW_SIDE_CM: 15, // 옛 옷의 맨 아래가 이만큼 넘게 위면 몸판이 아니라 소매로 봐요
   HAIR_BELOW_CM: 14, // 목 옆점 아래 이만큼까지 옷 앞으로 내려온 머리카락을 찾아요
 })
 
@@ -304,7 +315,9 @@ function drawTriangle(layer, w, h, [t0, t1, t2], [s0, s1, s2], sample) {
 
 const newLayer = (n) => ({ on: new Float32Array(n), rgb: new Float32Array(n * 3) })
 
-function drawBody(F, fit, top, w, h, sample) {
+// sample 없이 부르면 모양(on)만 만들어요.
+// lims: 둥근 어깨선에서 소매가 시작하는 점(왼쪽, 오른쪽, 둥글게 하지 않았으면 null). 솔기보다 바깥이면 소매와 벌어지지 않게 거기까지 몸판을 이어요
+function drawBody(F, fit, top, w, h, sample = null, lims = null) {
   const layer = newLayer(w * h)
   const P = fit.parts
   const S = F.lm
@@ -313,8 +326,8 @@ function drawBody(F, fit, top, w, h, sample) {
   // 앞 목선 깊이는 옷 그림의 비율을 따라요(총장이 길어지면 같은 비율로)
   const yScale = (P.hemY - neckY) / (S.hemY - S.top)
   const mx = (y) => piecewise(y, [neckY, P.hemY], [(P.neckL.x + P.neckR.x) / 2, (P.hemL.x + P.hemR.x) / 2])
-  const x0 = Math.max(0, Math.floor(Math.min(P.seamL.x, P.armpitL.x, P.hemL.x)))
-  const x1 = Math.min(w - 1, Math.ceil(Math.max(P.seamR.x, P.armpitR.x, P.hemR.x)))
+  const x0 = Math.max(0, Math.floor(Math.min(P.seamL.x, P.armpitL.x, P.hemL.x, lims?.[0]?.x ?? Infinity)))
+  const x1 = Math.min(w - 1, Math.ceil(Math.max(P.seamR.x, P.armpitR.x, P.hemR.x, lims?.[1]?.x ?? -Infinity)))
   const y0 = Math.max(0, Math.floor(Math.min(...top.filter(Number.isFinite))))
   for (let y = y0; y < Math.min(h, P.hemY); y++) {
     const cy = y + 0.5
@@ -327,7 +340,10 @@ function drawBody(F, fit, top, w, h, sample) {
     // 두 겨드랑이 높이가 다르면 낮은 쪽은 아직 소매가 붙어 있어요 → 몸판 옆선에서 끊어요
     if (run && ysRow < S.armpitL.y) run[0] = Math.max(run[0], S.bodyL)
     if (run && ysRow < S.armpitR.y) run[1] = Math.min(run[1], S.bodyR)
-    for (let x = Math.max(x0, Math.ceil(L - 0.5)); x <= Math.min(x1, Math.floor(R - 0.5)); x++) {
+    const reach = (lim, armpit) => piecewise(Math.max(cy, lim.y), [lim.y, pit], [lim.x, armpit.x])
+    const from = above && lims?.[0] ? Math.min(L, reach(lims[0], P.armpitL)) : L
+    const to = above && lims?.[1] ? Math.max(R, reach(lims[1], P.armpitR)) : R
+    for (let x = Math.max(x0, Math.ceil(from - 0.5)); x <= Math.min(x1, Math.floor(to - 0.5)); x++) {
       const cxp = x + 0.5
       const knots = [L, P.neckL.x, mx(cy), P.neckR.x, R]
       const sKnots = (l, r) => [l, F.neckL.x, S.cx, F.neckR.x, r]
@@ -348,7 +364,7 @@ function drawBody(F, fit, top, w, h, sample) {
       }
       const p = y * w + x
       layer.on[p] = 1
-      sample(xs, ys, layer.rgb, p * 3)
+      if (sample) sample(xs, ys, layer.rgb, p * 3)
     }
   }
   return layer
@@ -551,7 +567,8 @@ function frontOfGarment(photo, isPerson, joints, fit, cuffs, px) {
 }
 
 // 지금 입은 (밝은 단색) 옷의 밝기 변화 = 주름·그늘. 넓게 흐린 밝기 대비 비율(1 = 그대로)
-function wornShading(photo, isPerson, front, w, h, px) {
+// hipY: 골반 높이. 옛 밑단은 여기 위에서 이어진 옷에서만 찾아요
+function wornShading(photo, isPerson, front, w, h, px, hipY) {
   const lum = new Float32Array(w * h)
   const on = new Float32Array(w * h)
   for (let p = 0; p < w * h; p++) {
@@ -575,7 +592,163 @@ function wornShading(photo, isPerson, front, w, h, px) {
   const cnt = boxBlur(boxBlur(on, w, h, r), w, h, r)
   const ratio = new Float32Array(w * h).fill(1)
   for (let p = 0; p < w * h; p++) if (on[p] && cnt[p] > 0.05) ratio[p] = clamp(lum[p] / (wide[p] / cnt[p]), 0.6, 1.25)
+  // 옛 옷의 밑단·소매 끝 선이 새 옷에 비치지 않게, 열마다 옛 옷의 맨 아래를 찾아 그 위에서 주름을 서서히 없애요
+  const low = new Float32Array(w).fill(-1)
+  // 흰 신발처럼 옷과 떨어진 밝은 곳을 밑단으로 보지 않게, 골반 위에서 이어진 픽셀만 봐요
+  const cloth = new Uint8Array(w * h)
+  const stack = []
+  for (let p = 0; p < w * clamp(Math.round(hipY), 0, h); p++) if (on[p]) stack.push(p)
+  for (const p of stack) cloth[p] = 1
+  while (stack.length) {
+    const p = stack.pop()
+    const x = p % w
+    const y = (p - x) / w
+    low[x] = Math.max(low[x], y)
+    for (const q of [x > 0 ? p - 1 : -1, x < w - 1 ? p + 1 : -1, p - w, y < h - 1 ? p + w : -1]) {
+      if (q >= 0 && on[q] && !cloth[q]) {
+        cloth[q] = 1
+        stack.push(q)
+      }
+    }
+  }
+  const lowest = low.reduce((a, b) => Math.max(a, b), -1)
+  for (let x = 0; x < w; x++) {
+    if (low[x] < 0) continue
+    // 이웃 열의 중앙값으로 골라요. 맨 아래가 LOW_SIDE_CM 넘게 다르면 몸판과 소매라 섞지 않아요
+    const side = px(PASTE.LOW_SIDE_CM)
+    const v = []
+    for (let q = Math.max(0, x - 6); q <= Math.min(w - 1, x + 6); q++) if (low[q] >= 0 && Math.abs(low[q] - low[x]) < side) v.push(low[q])
+    const end = median(v)
+    const fade = low[x] > lowest - side ? PASTE.HEM_FADE_CM : PASTE.CUFF_FADE_CM
+    for (let y = 0; y < h; y++) {
+      const t = clamp((end - px(PASTE.HEM_CLEAR_CM) - y) / px(fade), 0, 1)
+      const p = y * w + x
+      ratio[p] = mix(1, ratio[p], t * t * (3 - 2 * t))
+    }
+  }
   return boxBlur(boxBlur(ratio, w, h, 2), w, h, 2)
+}
+
+// 어깨 윗선(top)과 소매 바깥선(T의 outer)을 한 곡선으로 이어 둥글게 해요. 치수점(목 옆점·소매 끝)은 그대로예요.
+// top을 새 곡선 높이로 고치고(그 뒤에 몸판을 그려야 해요), 새 소매 띠(strips)와 진동 둘레 곡선(armhole)을 돌려줘요.
+function roundShoulder({ top, T, neck, seam, pit, isPerson, px, w }) {
+  const dir = Math.sign(seam.x - neck.x) || 1
+  // 팔을 옆이나 위로 들면 어깨가 원래 꺾여 있어요. 볼록하게 펴면 소매가 눌리므로 그대로 둬요
+  const cuff = midP(T[T.length - 1].outer, T[T.length - 1].inner)
+  if (cuff.y - seam.y < Math.abs(cuff.x - seam.x) * PASTE.ROUND_MIN_SLOPE) return { strips: T, armhole: [], lim: null }
+  // 1px 간격 꺾은선: 목 옆점 → 어깨 솔기(top) → 소매 바깥선 → 소매 끝
+  const raw = []
+  for (let k = 0; k < Math.abs(seam.x - neck.x); k++) {
+    const x = neck.x + dir * k
+    raw.push({ x, y: top[clamp(Math.floor(x), 0, w - 1)] })
+  }
+  const nSeam = raw.length
+  raw.push(...T.map((q) => q.outer))
+  // 소매 쪽은 어깨에서 ROUND_HULL_CM(팔꿈치쯤)까지만 볼록하게 펴요. 굽은 팔의 오목한 곳은 남겨요
+  let run = 0
+  let cut = raw.length
+  for (let i = nSeam + 1; i < raw.length; i++) {
+    run += Math.hypot(raw[i].x - raw[i - 1].x, raw[i].y - raw[i - 1].y)
+    if (run > px(PASTE.ROUND_HULL_CM)) {
+      cut = i
+      break
+    }
+  }
+  const hull = []
+  for (const q of raw.slice(0, cut)) {
+    while (hull.length > 1) {
+      const [a, b] = hull.slice(-2)
+      if (((b.x - a.x) * (q.y - a.y) - (b.y - a.y) * (q.x - a.x)) * dir <= 0) hull.pop()
+      else break
+    }
+    hull.push(q)
+  }
+  const resample = (poly) => {
+    const out = [poly[0]]
+    let left = 1
+    for (let i = 1; i < poly.length; i++) {
+      const [a, b] = [poly[i - 1], poly[i]]
+      const l = Math.hypot(b.x - a.x, b.y - a.y)
+      let d = left
+      for (; d <= l; d++) out.push(mixP(a, b, d / l))
+      left = d - l
+    }
+    out.push(poly[poly.length - 1])
+    return out
+  }
+  // 호를 따라 가우시안으로 둥글게. 양 끝에서는 폭을 0으로 줄여 목 옆점과 소매 끝을 지켜요
+  const smooth = (c) => c.map((q, i) => {
+    const sig = Math.min(px(PASTE.ROUND_CM), i / 2.5, (c.length - 1 - i) / 2.5)
+    if (sig < 0.5) return q
+    let sx = 0
+    let sy = 0
+    let sw = 0
+    const r = Math.floor(sig * 2.5)
+    for (let k = -r; k <= r; k++) {
+      const g = Math.exp(-0.5 * (k / sig) ** 2)
+      sx += c[i + k].x * g
+      sy += c[i + k].y * g
+      sw += g
+    }
+    return { x: sx / sw, y: sy / sw }
+  })
+  let c = smooth(resample([...hull, ...raw.slice(cut)]))
+  // 둥글게 깎다가 몸(어깨·위팔)이 드러나면 그만큼만 다시 넓혀요(목·머리카락 쪽은 빼고, 이웃과 평균)
+  const from = Math.round(nSeam * 0.6)
+  const cap = px(PASTE.ROUND_COVER_CM)
+  const nrm = (i) => {
+    const u = unit(c[Math.max(0, i - 6)], c[Math.min(c.length - 1, i + 6)])
+    return { x: u.y * dir, y: -u.x * dir }
+  }
+  const push = c.map((q, i) => {
+    if (i < from || i > c.length - px(2)) return 0
+    const n = nrm(i)
+    let r = 0
+    while (r <= cap && isPerson(q.x + n.x * r, q.y + n.y * r)) r++
+    if (r > cap) return i < nSeam ? 0 : cap // 어깨 쪽에서 상한을 넘으면 몸이 아니라 목·머리카락이에요
+    return r && r + px(0.2)
+  })
+  const half = Math.round(px(1.5))
+  const wide = push.map((_, i) => Math.max(...push.slice(Math.max(0, i - half), i + half + 1)))
+  c = c.map((q, i) => {
+    const near = wide.slice(Math.max(0, i - half), i + half + 1)
+    const r = near.reduce((a, b) => a + b, 0) / near.length
+    const n = nrm(i)
+    return { x: q.x + n.x * r, y: q.y + n.y * r }
+  })
+  // 진동선(솔기→겨드랑이)과 만나는 곳: 여기까지 몸판, 여기부터 소매
+  const sideOf = (q) => ((pit.x - seam.x) * (q.y - seam.y) - (pit.y - seam.y) * (q.x - seam.x)) * dir
+  const s0 = sideOf(neck)
+  const gap = c.map((q) => Math.hypot(q.x - seam.x, q.y - seam.y))
+  const nearest = gap.indexOf(Math.min(...gap))
+  // 팔을 들면 소매가 진동선과 나란해 엉뚱한 곳에서 만나요 → 솔기 둘레에서만 찾고, 없으면 솔기에서 가장 가까운 곳
+  let m = c.findIndex((q, i) => Math.abs(i - nearest) <= px(PASTE.SEAM_NEAR_CM) && i > nSeam * 0.5 && sideOf(q) * s0 <= 0)
+  m = clamp(m < 0 ? nearest : m, 1, c.length - 2)
+  // 몸판 윗선: 열마다 곡선 높이. 곡선 바깥 열은 비워요
+  const lim = c[m]
+  const lo = Math.min(neck.x, lim.x)
+  const hi = Math.max(neck.x, lim.x)
+  let i = 0
+  for (let k = 0; k <= Math.ceil(Math.abs(lim.x - neck.x)); k++) {
+    const x = neck.x + dir * k
+    while (i < m && (c[i].x - x) * dir < 0) i++
+    const col = Math.floor(x)
+    if (col >= 0 && col < w && x >= lo && x <= hi) top[col] = c[i].y
+  }
+  for (let x = dir > 0 ? Math.floor(lim.x) : 0; x <= (dir > 0 ? w - 1 : Math.floor(lim.x)); x++) top[x] = lim.y
+  // 소매 바깥점: 남은 곡선을 띠 수만큼 나눠요
+  const rest = c.slice(m)
+  const old = [0]
+  for (let k = 1; k < T.length; k++) old.push(old[k - 1] + Math.hypot(T[k].outer.x - T[k - 1].outer.x, T[k].outer.y - T[k - 1].outer.y))
+  const strips = T.map((q, k) => ({ inner: q.inner, outer: rest[Math.round((old[k] / (old[old.length - 1] || 1)) * (rest.length - 1))] }))
+  // 진동 둘레: 몸판 쪽으로 휜 2차 곡선
+  const L = Math.hypot(pit.x - lim.x, pit.y - lim.y)
+  const u = unit(lim, pit)
+  let n = { x: -u.y, y: u.x }
+  if (n.x * dir > 0) n = { x: -n.x, y: -n.y }
+  const ctl = { x: (lim.x + pit.x) / 2 + n.x * L * PASTE.ARMHOLE_BOW * 2, y: (lim.y + pit.y) / 2 + n.y * L * PASTE.ARMHOLE_BOW * 2 }
+  const armhole = Array.from({ length: 41 }, (_, k) => mixP(mixP(lim, ctl, k / 40), mixP(ctl, pit, k / 40), k / 40))
+  return { strips, armhole, lim }
 }
 
 /**
@@ -603,11 +776,14 @@ export function pasteGarment({ photo, garment, fit, joints, cmPerPx, person = nu
   }
   const sample = sampler(bleedColors(garment, F.mask, [F.lm.armpitL, F.lm.armpitR]), garment.width, garment.height)
 
-  const body = drawBody(F, fit, shoulderTop(fit, isPerson, w, px), w, h, sample)
+  const top = shoulderTop(fit, isPerson, w, px)
+  const rough = drawBody(F, fit, top, w, h) // 소매 안쪽선을 넓힐 때 멈출 곳. 몸판은 어깨를 둥글게 한 뒤에 그려요
   const arms = [[joints.shoulderL, joints.elbowL], [joints.shoulderR, joints.elbowR]].sort((a, b) => a[0].x - b[0].x)
   const sleeves = newLayer(n)
+  const armholes = []
+  const lims = []
   const lengthScale = (fit.parts.hemY - (fit.parts.neckL.y + fit.parts.neckR.y) / 2) / (F.lm.hemY - F.lm.top)
-  const covered = (x, y) => x >= 0 && y >= 0 && x < w && y < h && body.on[Math.floor(y) * w + Math.floor(x)] > 0
+  const covered = (x, y) => x >= 0 && y >= 0 && x < w && y < h && rough.on[Math.floor(y) * w + Math.floor(x)] > 0
   for (const i of [0, 1]) {
     const [seam, outer, inner, pit] = ends[i].points
     const S = F.sleeves[i]
@@ -617,12 +793,16 @@ export function pasteGarment({ photo, garment, fit, joints, cmPerPx, person = nu
       const q = S[Math.round(clamp(t, 0, 1) * PASTE.STATIONS)]
       return Math.min(Math.hypot(q.outer.x - q.inner.x, q.outer.y - q.inner.y) * lengthScale, endW * mix(1.25, 1, t))
     }
-    const T = sleeveStrips({ seam, pit, end: { outer, inner }, arm: arms[i], widthAt, isPerson, covered, px })
+    const straight = sleeveStrips({ seam, pit, end: { outer, inner }, arm: arms[i], widthAt, isPerson, covered, px })
+    const { strips: T, armhole, lim } = roundShoulder({ top, T: straight, neck: i ? fit.parts.neckR : fit.parts.neckL, seam, pit, isPerson, px, w })
+    armholes.push(armhole)
+    lims.push(lim)
     for (let k = 0; k < PASTE.STATIONS; k++) {
       drawTriangle(sleeves, w, h, [T[k].outer, T[k + 1].outer, T[k].inner], [S[k].outer, S[k + 1].outer, S[k].inner], sample)
       drawTriangle(sleeves, w, h, [T[k + 1].outer, T[k + 1].inner, T[k].inner], [S[k + 1].outer, S[k + 1].inner, S[k].inner], sample)
     }
   }
+  const body = drawBody(F, fit, top, w, h, sample, lims)
 
   const soft = (m) => boxBlur(boxBlur(m, w, h, PASTE.FEATHER_PX), w, h, PASTE.FEATHER_PX)
   const front = person ? soft(frontOfGarment(photo, isPerson, joints, fit, ends.map(({ points }) => midP(points[1], points[2])), px)) : new Float32Array(n)
@@ -669,15 +849,18 @@ export function pasteGarment({ photo, garment, fit, joints, cmPerPx, person = nu
   }
 
   const data = new Uint8ClampedArray(photo.data)
-  const shading = shade > 0 ? wornShading(photo, isPerson, front, w, h, px) : null
-  const near = shade > 0 ? boxBlur(boxBlur(sleeves.on, w, h, Math.round(px(1))), w, h, Math.round(px(1))) : null
+  const shading = shade > 0 ? wornShading(photo, isPerson, front, w, h, px, (joints.hipL.y + joints.hipR.y) / 2) : null
+  // 소매 옆 그늘은 진동 둘레 곡선을 따라요: 소매 = 소매 띠 + 곡선 안쪽
+  const sleeveSide = shade > 0 ? Float32Array.from(sleeves.on) : null
+  if (sleeveSide) for (const a of armholes) fillPolygon(sleeveSide, w, h, a)
+  const near = shade > 0 ? boxBlur(boxBlur(sleeveSide, w, h, Math.round(px(1))), w, h, Math.round(px(1))) : null
   const under = shade > 0 ? boxBlur(boxBlur(union, w, h, Math.round(px(0.8))), w, h, Math.round(px(0.8))) : null
   for (let p = 0; p < n; p++) {
     const a = known[p] ? visibleBody[p] : 0
     let k = 1
     let bg = 1
     if (shade > 0) {
-      k = mix(1, shading[p], shade) * (body.on[p] && !sleeves.on[p] ? 1 - 0.45 * shade * near[p] : 1)
+      k = mix(1, shading[p], shade) * (body.on[p] && !sleeveSide[p] ? 1 - 0.45 * shade * near[p] : 1)
       if (isPerson(p % w, (p - (p % w)) / w)) bg = 1 - 0.5 * shade * under[p] * (1 - front[p]) // 옷 밖 몸·바지에(옷 앞의 팔·머리카락은 빼고) 지는 그림자
     }
     for (let c = 0; c < 3; c++) data[p * 4 + c] = mix(photo.data[p * 4 + c] * bg, rgb[p * 3 + c] * k, a)
