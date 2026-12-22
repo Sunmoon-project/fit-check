@@ -2,7 +2,9 @@
 // AI 합성을 부르지 않고 사진을 어디로도 보내지 않아요(상품 사진은 화면에 보이는 그 주소에서 픽셀을 읽을 수 있게 다시 받아요).
 import { loadImage } from './imageTools.js'
 import { detectPose } from './poseRuntime.js'
-import { garmentFeatures, pasteGarment } from './garmentPaste.js'
+import { garmentFeatures, garmentFabric, pasteGarment } from './garmentPaste.js'
+import { referenceLengthCm } from './fabricSheet.js'
+import { KEEP_FABRIC_SCALE } from './fitMask.js'
 import { fitOutline } from './fitGeometry.js'
 
 export const COMPARE_NOTE = '크기 비교용 그림이에요. 실제로 입은 모습과 다를 수 있어요.'
@@ -78,9 +80,22 @@ export async function readGarment(src, category) {
   return features.ok ? { ok: true, garment, features } : features
 }
 
-/** 내 사진 위에 고른 사이즈의 옷을 붙인 그림. fit·pose: useFitOutline 결과 */
-export async function drawSizeCompare({ photo, read, fit, pose }) {
-  const r = pasteGarment({ photo: pixels(await loadImage(photo), { backdrop: '#fff' }), garment: read.garment, features: read.features, fit, joints: pose.joints, cmPerPx: pose.cmPerPx, person: pose.person })
+/**
+ * 무늬 크기를 지킬 때 쓰는 원단. 옷(read)마다 한 번만 만들어 두고 사이즈를 바꿔도 다시 써요. chart: { 사이즈: 실측 }
+ * 꺼져 있거나 사이즈표에 총장이 없으면 null(기존 방식)
+ */
+export function fabricFor(read, chart, category, enabled = KEEP_FABRIC_SCALE) {
+  if (!enabled) return null
+  const lengthCm = referenceLengthCm(chart, category)
+  if (!read.fabric || read.fabric.lengthCm !== lengthCm) read.fabric = { lengthCm, sheet: garmentFabric({ garment: read.garment, features: read.features, lengthCm }) }
+  return read.fabric.sheet
+}
+
+/** 내 사진 위에 고른 사이즈의 옷을 붙인 그림. fit·pose: useFitOutline 결과, chart: 모든 사이즈의 실측(sizeChart.measures) */
+export async function drawSizeCompare({ photo, read, fit, pose, chart = null, category = 'top' }) {
+  const fabric = fabricFor(read, chart, category)
+  if (fabric) await new Promise((r) => setTimeout(r)) // 원단 계산과 붙이기 사이에 화면이 한 번 움직일 틈을 줘요
+  const r = pasteGarment({ photo: pixels(await loadImage(photo), { backdrop: '#fff' }), garment: read.garment, features: read.features, fit, joints: pose.joints, cmPerPx: pose.cmPerPx, person: pose.person, fabric })
   if (!r.ok) return r
   const c = document.createElement('canvas')
   c.width = r.width

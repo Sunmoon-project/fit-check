@@ -211,6 +211,11 @@ export const SEND_FIT_MASK = false
 // 꺼져 있으면 화면·요청이 도입 전과 같고, 붙이기 코드도 웹 묶음에 들어가지 않아요. 모바일은 아직 쓰지 않아요.
 export const SHOW_SIZE_COMPARE = false
 
+// 「크기 비교용 그림」에서 사이즈가 커져도 원단 무늬의 cm 크기를 지킬지 정하는 시험용 스위치(fabricSheet). SHOW_SIZE_COMPARE도 켜야 보여요.
+// 큰 사이즈에서 원단을 접어 채운 자국이 보이고 실제 옷으로는 2벌만 확인해서(2026-12-22 6차 실험) 기본은 꺼 둬요.
+// 꺼져 있으면 옷 그림을 통째로 늘리는 기존 그림과 픽셀까지 같아요.
+export const KEEP_FABRIC_SCALE = false
+
 /** 스위치가 켜져 있을 때만 make()로 마스크를 만들어요. 꺼져 있으면 계산도 하지 않아요. */
 export function tryOnMask(make, enabled = SEND_FIT_MASK) {
   return enabled ? make() : { maskImage: null, size: null, note: '' }

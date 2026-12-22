@@ -7,6 +7,7 @@
 // 한계: 지금 입은 옷이 새 옷보다 크면 밖으로 보여요(지우려면 뒤를 새로 그려야 해요). 상수는 휴리스틱이에요.
 import { garmentMask, garmentLandmarks, singleGarment, shapeReason, runAt, GARMENT } from './garmentLandmarks.js'
 import { fillPolygon } from './fitMask.js'
+import { buildFabric, layFabric, armAxis, FABRIC } from './fabricSheet.js'
 
 export const PASTE = Object.freeze({
   HEM_ROOM_CM: 1, // 밑단 아래로 사진이 이만큼은 남아야 그려요(흐린 경계와 밑단 그림자 0.8cm가 들어갈 자리)
@@ -416,15 +417,21 @@ function shoulderTop(fit, isPerson, w, px) {
   return top
 }
 
+// 소매 가운데 선: 어깨 → (소매가 팔꿈치를 넘으면 거기서 꺾어) → 소매 끝
+function armChain([shoulder, elbow], end) {
+  if (!okPt(elbow)) return [shoulder, end]
+  const u = unit(shoulder, elbow)
+  const bent = Math.hypot(elbow.x - shoulder.x, elbow.y - shoulder.y) < (end.x - shoulder.x) * u.x + (end.y - shoulder.y) * u.y
+  return bent ? [shoulder, elbow, end] : [shoulder, end]
+}
+
 // 사진 쪽 소매 띠: 팔 관절선(어깨→팔꿈치→소매 끝)을 가운데로, 바깥선은 어깨 솔기에서 안쪽선은 겨드랑이에서 부드럽게 이어져요.
 // widthAt(t): 소매 폭(px). covered(x, y): 이미 몸판이 덮은 곳(안쪽선을 넓힐 때 거기서 멈춰요)
 function sleeveStrips({ seam, pit, end, arm: [shoulder, elbow], widthAt, isPerson, covered, px }) {
   const E = midP(end.outer, end.inner)
-  const upper = okPt(elbow) ? Math.hypot(elbow.x - shoulder.x, elbow.y - shoulder.y) : Infinity
   const ue = okPt(elbow) ? unit(shoulder, elbow) : unit(shoulder, E)
-  // 소매가 팔꿈치를 넘으면 거기서 꺾어요
-  const bent = upper < (E.x - shoulder.x) * ue.x + (E.y - shoulder.y) * ue.y
-  const chain = bent ? [shoulder, elbow, E] : [shoulder, E]
+  const chain = armChain([shoulder, elbow], E)
+  const bent = chain.length === 3
   const lens = chain.slice(1).map((q, i) => Math.hypot(q.x - chain[i].x, q.y - chain[i].y))
   const total = lens.reduce((a, b) => a + b, 0)
   const at = (d) => {
@@ -752,15 +759,70 @@ function roundShoulder({ top, T, neck, seam, pit, isPerson, px, w }) {
   return { strips, armhole, lim }
 }
 
+// 바탕색을 뺀 옷 색
+const garmentColors = (garment, F) => bleedColors(garment, F.mask, [F.lm.armpitL, F.lm.armpitR])
+
+/**
+ * 무늬 크기 지키기에 쓸 원단. pasteGarment의 fabric으로 넘겨요. 옷과 기준 총장이 같으면 사이즈를 바꿔도 다시 만들지 않아요.
+ * lengthCm: 옷 사진 속 옷의 총장(fabricSheet.referenceLengthCm). 모르거나 말이 안 되는 값이면 null = 기존 방식(통째로 늘리기)
+ */
+export function garmentFabric({ garment, features, lengthCm } = {}) {
+  if (!features?.ok || !(lengthCm >= FABRIC.LENGTH_CM[0] && lengthCm <= FABRIC.LENGTH_CM[1])) return null
+  const colors = garmentColors(garment, features)
+  return { ...buildFabric(garment, features, lengthCm, colors), colors }
+}
+
+// 원단을 깔 때 좌표와 함께 적는 조각 번호. 두 소매는 한 층에 그리고 팔이 몸 앞을 지나면 가운데를 넘어가서, 픽셀마다 어느 소매인지 적어요
+const PART = Object.freeze({ body: -1, sleeves: [-2, -3] })
+
+// 기존 변형 좌표가 적힌 몸판·소매에 원단을 깔아요. 원단 1cm는 어느 사이즈에서나 사진의 1cm예요. ends: 소매 윤곽, arms: 어깨·팔꿈치 관절(왼쪽부터)
+function dressInFabric({ fabric, F, fit, body, sleeves, ends, arms, w, h, cmPerPx, colors }) {
+  const k = cmPerPx / fabric.srcCm // 사진 1px이 옷 그림 몇 px인지
+  const P = fit.parts
+  const neckY = (P.neckL.y + P.neckR.y) / 2
+  const neckX = (P.neckL.x + P.neckR.x) / 2
+  const hemX = (P.hemL.x + P.hemR.x) / 2
+  const lean = (hemX - neckX) / (P.hemY - neckY)
+  layFabric(body, w, h, fabric, fabric.sheets.body, (x, y, m) => {
+    const inside = y > neckY && y < P.hemY
+    m[0] = F.lm.cx + 0.5 + (x - neckX - lean * (clamp(y, neckY, P.hemY) - neckY)) * k
+    m[1] = F.lm.top + (y - neckY) * k
+    m[2] = k
+    m[3] = 0
+    m[4] = inside ? -lean * k : 0
+    m[5] = k
+  }, colors, PART.body)
+  for (const i of [0, 1]) {
+    const [seam, outer, inner] = ends[i].points
+    const at = armAxis(armChain(arms[i], midP(outer, inner)), { x: outer.x - inner.x, y: outer.y - inner.y }, (cm) => cm / cmPerPx)
+    const A = fabric.axis[i]
+    const q = new Float64Array(5)
+    const s0 = at(seam.x, seam.y, q)[0]
+    layFabric(sleeves, w, h, fabric, fabric.sheets.sleeves[i], (x, y, m) => {
+      at(x, y, q)
+      const s = A.s0 + (q[0] - s0) * k
+      const t = q[1] * k
+      m[0] = A.o.x + A.u.x * s + A.n.x * t + 0.5
+      m[1] = A.o.y + A.u.y * s + A.n.y * t + 0.5
+      const [ux, uy, side] = [q[2] * k, q[3] * k, q[4]]
+      m[2] = A.u.x * ux - A.n.x * uy * side
+      m[3] = A.u.y * ux - A.n.y * uy * side
+      m[4] = A.u.x * uy + A.n.x * ux * side
+      m[5] = A.u.y * uy + A.n.y * ux * side
+    }, colors, PART.sleeves[i])
+  }
+}
+
 /**
  * 옷 그림을 사이즈 윤곽대로 사진에 붙여요.
  * photo·garment: { width, height, data: RGBA }, fit: fitOutline 결과, joints·cmPerPx: measureFromPose 결과(사진 픽셀),
  * person: { mask(0~1), maskW, maskH } 사람 윤곽(없으면 몸에 맞춘 넓히기와 팔·머리카락 가림을 하지 않아요),
  * features: garmentFeatures 결과(같은 옷을 사이즈만 바꿔 여러 번 붙일 때 다시 찾지 않게. 없으면 여기서 category로 찾아요),
- * shade: 0~1. 지금 입은 밝은 옷의 주름과 소매·밑단 그림자를 옮기는 세기(기본 0 = 옷 그림 색 그대로)
+ * shade: 0~1. 지금 입은 밝은 옷의 주름과 소매·밑단 그림자를 옮기는 세기(기본 0 = 옷 그림 색 그대로),
+ * fabric: garmentFabric 결과. 있으면 사이즈가 커져도 무늬의 cm 크기를 지켜요(기본 null = 옷 그림을 통째로 늘려요. 옷 모양은 어느 쪽이든 같아요)
  * @returns {{ ok: true, width, height, data: RGBA, alpha: Float32Array(붙인 옷이 보이는 정도 0~1) } | { ok: false, reason }}
  */
-export function pasteGarment({ photo, garment, fit, joints, cmPerPx, person = null, features = null, category = 'top', shade = 0 } = {}) {
+export function pasteGarment({ photo, garment, fit, joints, cmPerPx, person = null, features = null, category = 'top', shade = 0, fabric = null } = {}) {
   if (!fit?.ok) return fail(fit?.reason || '옷 윤곽을 그리지 못했어요.')
   if (!(cmPerPx > 0)) return fail('사진 축척을 몰라 옷을 붙이지 못했어요.')
   if (fit.missing?.includes('length')) return fail('사이즈표에 총장이 없어 옷을 붙이지 못했어요.')
@@ -777,7 +839,9 @@ export function pasteGarment({ photo, garment, fit, joints, cmPerPx, person = nu
     if (!person || x < 0 || y < 0 || x >= w || y >= h) return false
     return person.mask[Math.floor((Math.floor(y) * person.maskH) / h) * person.maskW + Math.floor((Math.floor(x) * person.maskW) / w)] >= 0.5
   }
-  const sample = sampler(bleedColors(garment, F.mask, [F.lm.armpitL, F.lm.armpitR]), garment.width, garment.height)
+  const colors = sampler(fabric?.colors || garmentColors(garment, F), garment.width, garment.height)
+  // 무늬 크기를 지킬 때는 옷 그림 좌표만 적어 두고, 색은 모양을 다 그린 뒤 원단에서 가져와요
+  const sampleFor = (part) => (fabric ? (x, y, out, o) => { out[o] = x; out[o + 1] = y; out[o + 2] = part } : colors)
 
   const top = shoulderTop(fit, isPerson, w, px)
   const rough = drawBody(F, fit, top, w, h) // 소매 안쪽선을 넓힐 때 멈출 곳. 몸판은 어깨를 둥글게 한 뒤에 그려요
@@ -800,12 +864,14 @@ export function pasteGarment({ photo, garment, fit, joints, cmPerPx, person = nu
     const { strips: T, armhole, lim } = roundShoulder({ top, T: straight, neck: i ? fit.parts.neckR : fit.parts.neckL, seam, pit, isPerson, px, w })
     armholes.push(armhole)
     lims.push(lim)
+    const sample = sampleFor(PART.sleeves[i])
     for (let k = 0; k < PASTE.STATIONS; k++) {
       drawTriangle(sleeves, w, h, [T[k].outer, T[k + 1].outer, T[k].inner], [S[k].outer, S[k + 1].outer, S[k].inner], sample)
       drawTriangle(sleeves, w, h, [T[k + 1].outer, T[k + 1].inner, T[k].inner], [S[k + 1].outer, S[k + 1].inner, S[k].inner], sample)
     }
   }
-  const body = drawBody(F, fit, top, w, h, sample, lims)
+  const body = drawBody(F, fit, top, w, h, sampleFor(PART.body), lims)
+  if (fabric) dressInFabric({ fabric, F, fit, body, sleeves, ends, arms, w, h, cmPerPx, colors })
 
   const soft = (m) => boxBlur(boxBlur(m, w, h, PASTE.FEATHER_PX), w, h, PASTE.FEATHER_PX)
   const front = person ? soft(frontOfGarment(photo, isPerson, joints, fit, ends.map(({ points }) => midP(points[1], points[2])), px)) : new Float32Array(n)

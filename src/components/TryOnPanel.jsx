@@ -260,7 +260,7 @@ export default function TryOnPanel({ product, profile, verdicts, selectedSize, c
 
       {/* 크기 비교용 그림(AI 아님): 기본 꺼짐(fitMask.SHOW_SIZE_COMPARE, 시험용). AI 결과와 섞이지 않게 칸을 나누고 옷장에도 저장하지 않아요. */}
       {SHOW_SIZE_COMPARE && photo && garmentImage && outline.show && (
-        <SizeCompare photo={photo} garmentImage={garmentImage} category={product.category} name={product.name || ''} outline={outline} />
+        <SizeCompare photo={photo} garmentImage={garmentImage} category={product.category} name={product.name || ''} chart={(sizeChart || product.sizeChart)?.measures || null} outline={outline} />
       )}
 
       {!supported ? (
