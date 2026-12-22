@@ -7029,6 +7029,24 @@ test('옷 붙이기(garmentPaste): 반팔이면 몸판에 겹친 맨팔이 옷 �
   assert.ok(gpNear(r, 250, 480, [200, 40, 50]), '몸통은 옷')
 })
 
+test('옷 붙이기(garmentPaste): 밑단이 사진 밖이면 그리지 않고 전신에 가까운 사진이 필요하다고 알린다', () => {
+  const hemY = fitOf(FIT_CHART.M).parts.hemY
+  // 사진 아래쪽을 잘라 밑단 아래로 room(cm)만 남겨요
+  const cut = (room, measures = FIT_CHART.M) => {
+    const height = Math.round(hemY + room / FIT_CM_PER_PX)
+    const p = fakePersonMask()
+    return pasteOf(measures, { paste: { photo: { width: 500, height, data: gpPhoto().data.slice(0, 500 * height * 4) }, person: { ...p, mask: p.mask.slice(0, 500 * height), maskH: height } } })
+  }
+  for (const room of [-10, -4, 0, 0.6]) {
+    const r = cut(room)
+    assert.equal(r.ok, false, `여유 ${room}cm`)
+    assert.match(r.reason, /전신에 가까운 사진이 필요해요/)
+  }
+  for (const room of [1.4, 2, 7]) assert.ok(cut(room).ok, `여유 ${room}cm`)
+  // 같은 사진이라도 짧은 사이즈는 그려요 (S는 M보다 3cm 짧아요)
+  assert.ok(cut(-1, FIT_CHART.S).ok)
+})
+
 test('옷 붙이기(garmentPaste): 총장·소매가 없거나 옷을 못 찾으면 붙이지 않고 이유를 준다', () => {
   assert.match(pasteOf({ shoulder: 46, chest: 104, arm: 60 }).reason, /총장/)
   assert.match(pasteOf({ shoulder: 46, chest: 104, topLength: 69 }).reason, /소매/)
