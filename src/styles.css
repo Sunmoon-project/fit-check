@@ -533,6 +533,13 @@ p.muted { max-width: 60ch; }
 .fit-photo { position: relative; }
 .fit-overlay { position: absolute; inset: 0; width: 100%; height: 100%; pointer-events: none; overflow: visible; }
 .fit-note { margin: 8px 0 0; }
+.size-compare { margin: 14px 0; padding: 12px; border: 1px dashed var(--line); border-radius: var(--radius-sm); }
+.size-compare h4 { margin: 0; font-size: 15px; }
+.size-compare-photo { position: relative; overflow: hidden; margin-top: 10px; border-radius: var(--radius-sm); }
+.size-compare-photo img { display: block; width: 100%; height: auto; }
+.size-compare-photo.is-loading img { filter: saturate(.6) brightness(.7); }
+.size-compare-badge { position: absolute; left: 8px; top: 8px; padding: 3px 9px; border-radius: 6px; background: rgba(0, 0, 0, .65); color: #fff; font-size: 12px; font-weight: 700; }
+.size-compare p { margin: 8px 0 0; }
 .tryon-garment-thumb.is-corner { right: auto; bottom: auto; left: 8px; top: 8px; width: 18%; }
 .tryon-garment { position: absolute; height: auto; pointer-events: none; filter: drop-shadow(0 4px 8px rgba(0, 0, 0, 0.18)); }
 .tryon-garment.raw { opacity: .85; border-radius: 6px; }

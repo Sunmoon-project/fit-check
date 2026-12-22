@@ -37,7 +37,7 @@ for (const p of manifest.persons) {
     for (const size of sizes) {
       const fit = fitOutline({ measures: g.sizes[size], body: p.bodies?.[g.id] || {}, joints: p.joints, cmPerPx: p.cmPerPx, category: g.category, name: g.name })
       const t = performance.now()
-      const r = pasteGarment({ photo, garment, fit, joints: p.joints, cmPerPx: p.cmPerPx, person, shade })
+      const r = pasteGarment({ photo, garment, fit, joints: p.joints, cmPerPx: p.cmPerPx, person, category: g.category, shade })
       const ms = Math.round(performance.now() - t)
       log.push({ person: p.id, garment: g.id, size, ok: r.ok, reason: r.reason, ms, approx: fit.approx })
       console.log(`${p.id}-${g.id}-${size}: ${r.ok ? `${ms}ms` : r.reason}`)

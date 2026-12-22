@@ -1,11 +1,11 @@
 // 입어 보기 실험(2026-12-22): 평평한 옷 그림을 고른 사이즈의 윤곽(fitGeometry)대로 변형해 사람 사진 위에 붙여요.
-// AI도 외부 호출도 없는 순수 함수예요. 아직 화면(웹·모바일)에는 연결하지 않았어요.
+// AI도 외부 호출도 없는 순수 함수예요. 웹 입어 보기의 「크기 비교용 그림」(SizeCompare, 기본 꺼짐)이 써요. 모바일은 아직이에요.
 // - 몸판: 가로는 옆선·목 옆점, 세로는 어깨선·겨드랑이·밑단을 기준으로 조각별로 늘여요.
 // - 소매: 어깨→팔꿈치→소매 끝을 따라 띠로 잘라 삼각형마다 아핀 변형해요(팔이 굽어도 따라가요).
 // - 겹치는 순서: 사진 → 몸판 → 맨팔·머리카락(사진에서 되살림) → 소매. 뒷목 안쪽은 목에 가려지므로 붙이지 않아요.
 // - 치수(밑단·소매 끝·옆선)는 윤곽 그대로 두고, 어깨 윗선과 소매 바깥선만 몸이 비어져 나오지 않게 몸 윤곽까지 넓혀요(상한 있음).
 // 한계: 지금 입은 옷이 새 옷보다 크면 밖으로 보여요(지우려면 뒤를 새로 그려야 해요). 상수는 휴리스틱이에요.
-import { garmentMask, garmentLandmarks, runAt } from './garmentLandmarks.js'
+import { garmentMask, garmentLandmarks, singleGarment, shapeReason, runAt, GARMENT } from './garmentLandmarks.js'
 
 export const PASTE = Object.freeze({
   STATIONS: 24, // 소매를 나누는 띠 수
@@ -13,12 +13,15 @@ export const PASTE = Object.freeze({
   COVER_CM: 3, // 어깨 윗선·소매 바깥선을 몸 윤곽까지 넓히는 상한
   COVER_MARGIN_CM: 0.4, // 몸 윤곽보다 이만큼 더 덮어요
   NECK_COLOR_TOL: 15, // 뒷목 안쪽 색을 가르는 RGB 거리
+  NECK_MIN: 0.12, // 목 폭이 어깨 폭의 이 비율보다 좁으면 목 옆점을 잘못 찾은 것으로 봐요
+  NECK_TOP_BAND: 0.02, // 그때 목으로 볼 높이 범위 (옷 길이 대비, 맨 위부터)
   NECK_MAX: 0.2, // 앞 목선 깊이 상한 (옷 길이 대비)
   ARM_BAND_CM: 6.5, // 팔 관절선에서 이 안쪽만 맨팔로 봐요
   HAND_CM: 22, // 손목 너머 손까지
   CHROMA_MAX: 0.09, // 맨팔 색과의 색도 거리 상한
   NECK_CLEAR_CM: 3, // 목 옆점에서 이만큼 안쪽의 어두운 픽셀은 머리카락이 아니라 목으로 봐요
   HOLE_CM: 4, // 소매와 몸판 사이에 갇힌 구멍이 (이 값)² cm²보다 작으면 옷으로 메워요
+  OPEN_COLOR_TOL: 45, // 아우터 앞이 열렸는지 볼 때 가운데와 앞판의 RGB 거리
   HAIR_BELOW_CM: 14, // 목 옆점 아래 이만큼까지 옷 앞으로 내려온 머리카락을 찾아요
 })
 
@@ -78,12 +81,61 @@ function bleedColors(img, mask, pits, inset = 2, spread = 8) {
   return data
 }
 
-/** 옷 그림에서 붙이기에 쓸 기준점: 목 옆점, 앞 목선(줄마다), 옷 윗선, 옆선, 소매 띠 */
-export function garmentFeatures(img) {
+// 앞이 열린 아우터: 가운데로 안감이나 안에 입은 옷이 보여요. 여러 높이에서 가운데 띠와 좌우 앞판의 색을 비교해요.
+// 지퍼·단추 선(가운데 ±2%)은 건너뛰어요. 안감이 겉과 같은 색이면 알아채지 못해요.
+function openFront(img, lm) {
+  const { width: w, data } = img
+  const bw = lm.bodyR - lm.bodyL
+  const at = (y, f) => {
+    const v = [[], [], []]
+    for (const s of [-1, 1]) {
+      const x0 = Math.round(lm.cx + s * f * bw)
+      for (let x = x0 - 2; x <= x0 + 2; x++) for (let c = 0; c < 3; c++) v[c].push(data[(y * w + x) * 4 + c])
+    }
+    return v.map(median)
+  }
+  let open = 0
+  const rows = 20
+  for (let k = 0; k < rows; k++) {
+    const y = Math.round(mix(lm.top, lm.hemY, 0.4 + (0.5 * k) / rows))
+    const [mid, l] = [at(y, 0.035), at(y, 0.25)]
+    if (Math.hypot(...mid.map((v, c) => v - l[c])) > PASTE.OPEN_COLOR_TOL) open++
+  }
+  return open >= rows * 0.7
+}
+
+/**
+ * 옷 그림에서 붙이기에 쓸 기준점: 목 옆점, 앞 목선(줄마다), 옷 윗선, 옆선, 소매 띠.
+ * 바탕과 비슷한 색의 옷은 한 번에 못 찾을 수 있어 바탕색 허용값을 좁혀 가며 다시 찾아요. 끝내 못 찾으면 첫 번째 이유를 돌려줘요.
+ * 확실한 이유(정말 여러 벌, 앞이 열림)면 다시 찾지 않아요: 허용값을 좁히면 그림자가 두 옷을 이어 한 벌처럼 보일 수 있어요.
+ */
+export function garmentFeatures(img, { category = 'top' } = {}) {
+  let first = null
+  for (const tol of [GARMENT.BG_TOL, ...GARMENT.BG_TOL_RETRY]) {
+    const r = featuresAt(img, tol, category)
+    if (r.ok || r.sure) return r
+    first = first || r
+  }
+  return first
+}
+
+function featuresAt(img, tol, category) {
   const { width: w, height: h, data } = img
-  const { mask } = garmentMask(data, w, h)
+  const one = singleGarment(garmentMask(data, w, h, { tol }).mask, w, h)
+  if (!one.ok) {
+    // 덩어리 하나가 그대로 온전한 옷이면 정말 여러 벌이에요. 아니면 한 벌이 바탕색 때문에 조각난 것일 수 있어요
+    const whole = (m) => {
+      const l = garmentLandmarks(m, w, h)
+      return l.ok && !shapeReason(l, m, w)
+    }
+    return { ok: false, reason: one.reason, sure: (one.pieces || []).some(whole) }
+  }
+  const { mask } = one
   const lm = garmentLandmarks(mask, w, h)
   if (!lm.ok) return lm
+  const odd = shapeReason(lm, mask, w)
+  if (odd) return fail(odd)
+  if (category === 'outer' && openFront(img, lm)) return { ...fail('앞이 열린 아우터 사진은 아직 그리지 못해요.'), sure: true }
   if (!lm.sleeveL || !lm.sleeveR) return fail('옷 사진에서 소매를 찾지 못했어요.')
   const pitY = (lm.armpitL.y + lm.armpitR.y) / 2
   const topOf = new Float32Array(w)
@@ -98,9 +150,20 @@ export function garmentFeatures(img) {
     for (let x = best; (end - x) * dir >= 0; x += dir) if (topOf[x] <= topOf[best]) best = x
     return { x: best, y: topOf[best] }
   }
-  const neckL = peak(-1, lm.seamL.x)
-  const neckR = peak(1, lm.seamR.x)
-  if (neckR.x - neckL.x < 4) return fail('옷 사진에서 목 자리를 찾지 못했어요.')
+  let neckL = peak(-1, lm.seamL.x)
+  let neckR = peak(1, lm.seamR.x)
+  const narrow = () => neckR.x - neckL.x < (lm.seamR.x - lm.seamL.x) * PASTE.NECK_MIN
+  if (narrow()) {
+    // 뒷목 가운데가 가장 높은 옷(둥근 시보리·셔츠 깃): 맨 위에서 조금 내려온 높이까지를 목으로 봐요
+    const edge = (dir, end) => {
+      let x = Math.round(lm.cx)
+      while ((end - x) * dir > 0 && topOf[x + dir] <= lm.top + (lm.hemY - lm.top) * PASTE.NECK_TOP_BAND) x += dir
+      return { x, y: topOf[x] }
+    }
+    neckL = edge(-1, lm.seamL.x)
+    neckR = edge(1, lm.seamR.x)
+  }
+  if (narrow()) return fail('옷 사진에서 목 자리를 찾지 못했어요.')
   // 앞 목선: 가운데 맨 위 색이 옷 전체 색과 다르면 뒷목 안쪽이 보이는 것으로 보고, 그 색이 끝나는 곳을 앞 목선으로 봐요.
   // 같은 색이면(뒷목이 안 보이거나 구분이 안 됨) 윗선 그대로예요. 다른 색 시보리만 보이는 옷은 시보리를 뒷목으로 잘못 볼 수 있어요.
   const colorOf = (x0, x1, y0, y1, step) => [0, 1, 2].map((c) => {
@@ -519,16 +582,17 @@ function wornShading(photo, isPerson, front, w, h, px) {
  * 옷 그림을 사이즈 윤곽대로 사진에 붙여요.
  * photo·garment: { width, height, data: RGBA }, fit: fitOutline 결과, joints·cmPerPx: measureFromPose 결과(사진 픽셀),
  * person: { mask(0~1), maskW, maskH } 사람 윤곽(없으면 몸에 맞춘 넓히기와 팔·머리카락 가림을 하지 않아요),
+ * features: garmentFeatures 결과(같은 옷을 사이즈만 바꿔 여러 번 붙일 때 다시 찾지 않게. 없으면 여기서 category로 찾아요),
  * shade: 0~1. 지금 입은 밝은 옷의 주름과 소매·밑단 그림자를 옮기는 세기(기본 0 = 옷 그림 색 그대로)
  * @returns {{ ok: true, width, height, data: RGBA, alpha: Float32Array(붙인 옷이 보이는 정도 0~1) } | { ok: false, reason }}
  */
-export function pasteGarment({ photo, garment, fit, joints, cmPerPx, person = null, shade = 0 } = {}) {
+export function pasteGarment({ photo, garment, fit, joints, cmPerPx, person = null, features = null, category = 'top', shade = 0 } = {}) {
   if (!fit?.ok) return fail(fit?.reason || '옷 윤곽을 그리지 못했어요.')
   if (!(cmPerPx > 0)) return fail('사진 축척을 몰라 옷을 붙이지 못했어요.')
   if (fit.missing?.includes('length')) return fail('사이즈표에 총장이 없어 옷을 붙이지 못했어요.')
   const ends = fit.paths.filter((p) => p.part === 'sleeve')
-  if (ends.length !== 2) return fail('소매 자리를 정하지 못해 옷을 붙이지 못했어요(소매 정보·팔 관절 필요).')
-  const F = garmentFeatures(garment)
+  if (ends.length !== 2) return fail(fit.missing?.includes('arm') ? '사이즈표에 소매 길이가 없어 옷을 붙이지 못했어요.' : '팔이 사진에 다 보이지 않아 소매를 붙이지 못했어요.')
+  const F = features || garmentFeatures(garment, { category })
   if (!F.ok) return F
   const { width: w, height: h } = photo
   const n = w * h

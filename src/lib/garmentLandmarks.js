@@ -4,6 +4,15 @@
 export const GARMENT = Object.freeze({
   // 바탕색(그림 가장자리 색의 중앙값)과 RGB 거리가 이보다 크면 옷으로 봐요
   BG_TOL: 40,
+  // 옷 색이 바탕과 비슷하면(흰옷·밝은 줄무늬) 옷 안까지 바탕으로 번져요 → 못 찾으면 이 값으로 좁혀 다시 찾아요
+  BG_TOL_RETRY: [24, 12],
+  // 가장 큰 덩어리의 이 비율을 넘는 덩어리가 또 있으면 옷이 여러 벌인 사진이에요(그보다 작은 로고·글자는 지워요)
+  OTHER_PIECE: 0.15,
+  // 펼친 옷 한 벌인지 확인(실제 상품 사진 9장으로 정함: 제대로 찾으면 좌우 겹침 0.95 이상·겨드랑이 0.31~0.55, 잘못 찾으면 0.7 이하·0.9 이상)
+  MIRROR_MIN: 0.9, // 가운데로 접었을 때 겹치는 비율(IoU). 접은 옷·겹친 옷·비스듬한 사진은 작아요
+  ARMPIT_MIN: 0.15, // 겨드랑이 높이 (맨 위 0 ~ 밑단 1)
+  ARMPIT_MAX: 0.7,
+  BODY_MIN: 0.3, // 몸판 폭 ÷ 옷 전체 폭
   // 밑단은 옷 가운데 ± (옷 폭 × 이 값) 기둥에서 가장 아래 줄로 찾아요
   CENTER_BAND: 0.1,
   // 몸판 옆선은 밑단보다 (옷 높이 × 이 값)만큼 위 줄에서 재요(밑단 시보리·둥근 모서리를 피해서)
@@ -75,6 +84,62 @@ export function garmentMask(data, w, h, { tol = GARMENT.BG_TOL } = {}) {
     }
   }
   return { mask, bg, area }
+}
+
+/**
+ * 가장 큰 덩어리만 남겨요. 큰 덩어리가 또 있으면(옷 여러 벌) 실패예요.
+ * @returns {{ ok: true, mask } | { ok: false, reason, pieces?: Uint8Array[] }} pieces: 여러 벌일 때 큰 덩어리들
+ */
+export function singleGarment(mask, w, h) {
+  const id = new Int32Array(w * h)
+  const sizes = [0]
+  const stack = []
+  for (let s = 0; s < w * h; s++) {
+    if (!mask[s] || id[s]) continue
+    const n = sizes.length
+    let area = 0
+    id[s] = n
+    stack.push(s)
+    while (stack.length) {
+      const p = stack.pop()
+      const x = p % w
+      area++
+      for (const q of [x > 0 ? p - 1 : -1, x < w - 1 ? p + 1 : -1, p - w, p + w < w * h ? p + w : -1]) {
+        if (q >= 0 && mask[q] && !id[q]) {
+          id[q] = n
+          stack.push(q)
+        }
+      }
+    }
+    sizes.push(area)
+  }
+  if (sizes.length < 2) return fail('옷 사진에서 옷을 찾지 못했어요.')
+  let best = 1
+  for (let n = 2; n < sizes.length; n++) if (sizes[n] > sizes[best]) best = n
+  const only = (n) => Uint8Array.from(id, (v) => (v === n ? 1 : 0))
+  const big = sizes.map((_, n) => n).filter((n) => n && (n === best || sizes[n] > sizes[best] * GARMENT.OTHER_PIECE))
+  if (big.length > 1) return { ...fail('옷이 여러 벌 있는 사진이에요. 한 벌만 펼쳐 찍은 사진이 필요해요.'), pieces: big.slice(0, 6).map(only) }
+  return { ok: true, mask: only(best) }
+}
+
+/** 찾은 기준점이 펼친 옷 한 벌로 말이 되는지. 아니면 이유를 돌려줘요(괜찮으면 null). 망가진 그림을 보여주지 않으려고 확인해요. */
+export function shapeReason(lm, mask, w) {
+  const { x0, x1, y0, y1 } = lm.bbox
+  const pits = [lm.armpitL, lm.armpitR].map((p) => (p.y - lm.top) / (lm.hemY - lm.top))
+  if (Math.max(...pits) > GARMENT.ARMPIT_MAX) return '소매가 몸판에 붙어 있어 나누지 못했어요. 소매를 벌려 펼쳐 찍은 사진이 필요해요.'
+  if (Math.min(...pits) < GARMENT.ARMPIT_MIN || lm.bodyR - lm.bodyL < (x1 - x0) * GARMENT.BODY_MIN) return '옷 사진에서 몸판과 소매를 제대로 나누지 못했어요.'
+  let both = 0
+  let any = 0
+  for (let y = y0; y <= y1; y++) {
+    for (let x = 0; x < w; x++) {
+      const m = Math.round(2 * lm.cx - x)
+      const a = mask[y * w + x]
+      const b = m >= 0 && m < w ? mask[y * w + m] : 0
+      if (a && b) both++
+      if (a || b) any++
+    }
+  }
+  return both / any < GARMENT.MIRROR_MIN ? '옷의 왼쪽과 오른쪽 모양이 많이 달라요. 접거나 겹치지 않고 한 벌만 펼쳐 찍은 사진이 필요해요.' : null
 }
 
 // 줄 y에서 x0를 품은(없으면 가장 가까운) 이어진 옷 구간 [l, r]
