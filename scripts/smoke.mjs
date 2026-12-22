@@ -7970,4 +7970,36 @@ await atest('모바일 입어 보기: 인터넷 문제로 사진 분석이 실�
   assert.ok(!b.drawn())
 })
 
+test('옷 윤곽(fitGeometry): 팔을 수평이나 그보다 높이 들어도 소매 윤곽이 꼬이지 않는다', () => {
+  const cross = (a, b, c) => (b.x - a.x) * (c.y - a.y) - (b.y - a.y) * (c.x - a.x)
+  const hits = (a, b, c, d) => cross(a, b, c) * cross(a, b, d) < 0 && cross(c, d, a) * cross(c, d, b) < 0
+  // 팔을 편 각도(도): 90 = 아래, 0 = 수평, -60 = 위
+  for (const deg of [90, 60, 30, 0, -20, -45, -60]) {
+    const J = fitJoints()
+    for (const [s, dir] of [['L', -1], ['R', 1]]) {
+      const at = (r) => ({ x: J[`shoulder${s}`].x + dir * Math.cos((deg * Math.PI) / 180) * r, y: J[`shoulder${s}`].y + Math.sin((deg * Math.PI) / 180) * r })
+      J[`elbow${s}`] = at(150)
+      J[`wrist${s}`] = at(280)
+    }
+    const f = fitOf(FIT_CHART.M, { joints: J })
+    const sleeves = f.paths.filter((p) => p.part === 'sleeve')
+    assert.equal(sleeves.length, 2)
+    for (const [i, { points: [seam, outer, inner, pit] }] of sleeves.entries()) {
+      assert.ok(!hits(seam, outer, inner, pit), `${deg}도 ${i ? '오른쪽' : '왼쪽'} 소매가 꼬임`)
+      // 팔을 들면 어깨 솔기에서 이어지는 쪽이 소매의 위쪽이에요
+      if (deg <= 0) assert.ok(outer.y < inner.y, `${deg}도 위쪽 모서리`)
+    }
+  }
+  // 팔꿈치를 굽힌 자세(가슴에 손, 휴대폰 들기, 만세)도 꼬이지 않아요
+  for (let up = -75; up <= 105; up += 15) for (let fore = -75; fore <= 255; fore += 15) for (const arm of [45, 52, 60]) {
+    const J = fitJoints()
+    for (const [s, dir] of [['L', -1], ['R', 1]]) {
+      const go = (p, deg, r) => ({ x: p.x + dir * Math.cos((deg * Math.PI) / 180) * r, y: p.y + Math.sin((deg * Math.PI) / 180) * r })
+      J[`elbow${s}`] = go(J[`shoulder${s}`], up, 150)
+      J[`wrist${s}`] = go(J[`elbow${s}`], fore, 130)
+    }
+    for (const { points: [seam, outer, inner, pit] } of fitOf({ ...FIT_CHART.M, arm }, { joints: J }).paths.filter((p) => p.part === 'sleeve')) assert.ok(!hits(seam, outer, inner, pit), `위팔 ${up}도 아래팔 ${fore}도 소매 ${arm}cm`)
+  }
+})
+
 console.log(`\n${passed}개 통과`)
