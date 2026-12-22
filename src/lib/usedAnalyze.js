@@ -24,7 +24,7 @@ export const USED_PRIORITY_TEXT = '근거 우선순위: ① 판매글 실측 →
 export const USED_APPROX_FLAG = '근사/추정'
 
 const CORE_PARTS = ['shoulder', 'chest', 'waist', 'hip', 'thigh']
-const PART_LABEL_KO = { shoulder: '어깨', chest: '가슴', arm: '소매', waist: '허리', hip: '엉덩이', thigh: '허벅지', topLength: '총장', outerLength: '총장', dressLength: '총장', inseam: '총장', rise: '밑위' }
+const PART_LABEL_KO = { shoulder: '어깨', chest: '가슴', arm: '소매', sleeveLength: '소매', waist: '허리', hip: '엉덩이', thigh: '허벅지', topLength: '총장', outerLength: '총장', dressLength: '총장', inseam: '총장', rise: '밑위' }
 const norm = (s) => String(s ?? '').replace(/\s+/g, '').toUpperCase()
 const tokenOf = (k) => (k.match(/^\d{1,3}\(([^)]+)\)$/) || [])[1] || null
 const signed = (v) => `${v > 0 ? '+' : ''}${v}`

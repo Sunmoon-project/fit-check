@@ -14,6 +14,7 @@ export const CATEGORY_EMOJI = { top: '👕', outer: '🧥', bottom: '👖', dres
 const LENGTH_KEY = { top: 'topLength', outer: 'outerLength', bottom: 'inseam', dress: 'dressLength' }
 
 // ---------- 사이즈표 ----------
+const MIN_SLEEVE_CM = 5 // 이보다 짧은 값은 소매 길이로 보지 않아요
 // 표 헤더 이름 → 핏 엔진이 쓰는 치수 키. 단면 값은 둘레(×2)로 바꿔 비교합니다.
 export function mapHeader(header, category) {
   const h = header.replace(/\s/g, '')
@@ -37,7 +38,7 @@ export function mapHeader(header, category) {
   if (/엉덩이|힙|hip/i.test(h)) return { key: 'hip', flat, flatBelow: 70 }
   if (/허리|waist/i.test(h)) return { key: 'waist', flat, flatBelow: 55 }
   if (/화장/.test(h)) return { key: 'arm', minValue: 40, fromNeck: true }
-  if (/소매|팔|sleeve/i.test(h)) return { key: 'arm', minValue: 40 }
+  if (/소매|팔|sleeve/i.test(h)) return { key: 'arm', minValue: 40, width: /너비|둘레|통|폭|width/i.test(h) }
   if (/발길이|발사이즈|footlength|footsize/i.test(h)) return { key: 'footLength', scaleBelow: 40 }
   // 총장·총기장·총길이·전체길이·상의/하의/옷 길이처럼 쇼핑몰마다 다르게 적는 '옷 길이' 이름들 (소매·발·신발 길이는 위에서 먼저 걸러요)
   if (/총장|기장|총기장|총길이|전체길이|전장|상의길이|하의길이|아우터길이|원피스길이|스커트길이|옷길이|^길이$|length/i.test(h)) return LENGTH_KEY[category] ? { key: LENGTH_KEY[category] } : null
@@ -480,6 +481,7 @@ export function analyzeSizeCharts(rowsListIn, category, optionLabels = []) {
     if (shown !== label) display[label] = shown
     const m = {}
     const cells = []
+    let shortSleeve = null
     r.forEach((cell, i) => {
       const map = mapping[i]
       if (i > 0) cells.push({ raw: displayText(cell), value: null, converted: false })
@@ -502,7 +504,11 @@ export function analyzeSizeCharts(rowsListIn, category, optionLabels = []) {
         cells[i - 1].converted = true
         return
       }
-      if (map.minValue && v < map.minValue) return
+      if (map.minValue && v < map.minValue) {
+        // 40cm 미만은 반팔 소매예요. 팔길이(arm)와 비교하면 '매우 짧음'이 되니 따로 두고 실측으로만 써요.
+        if (v >= MIN_SLEEVE_CM && !map.width && (!shortSleeve || shortSleeve.fromNeck)) shortSleeve = { v, fromNeck: !!map.fromNeck }
+        return
+      }
       // 단면 → 둘레(×2). 발볼처럼 cm로 적힌 값(30 미만)은 mm로 바꿔요.
       const raw = map.divideFrom && v >= map.divideFrom ? v / 10 : v // 굽높이가 mm(50)로 적힌 표는 cm(5)로
       const converted = map.divideFrom ? raw : map.scaleBelow && v < map.scaleBelow ? v * 10 : map.flat || (map.flatBelow && v < map.flatBelow) ? v * 2 : v
@@ -518,6 +524,11 @@ export function analyzeSizeCharts(rowsListIn, category, optionLabels = []) {
       const sh = m.shoulder != null ? m.shoulder : m.chest != null ? (m.chest / 2) * 0.9 : null
       if (sh != null) m.arm = Math.round((m.arm - sh / 2) * 10) / 10
       else delete m.arm
+    }
+    if (shortSleeve && m.arm == null) {
+      const half = m.shoulder != null ? m.shoulder / 2 : m.chest != null ? (m.chest / 4) * 0.9 : null
+      const len = !shortSleeve.fromNeck ? shortSleeve.v : half != null ? Math.round((shortSleeve.v - half) * 10) / 10 : 0
+      if (len >= MIN_SLEEVE_CM) m.sleeveLength = len
     }
     if (Object.keys(m).length) measures[label] = m
     viewRows.push({ label, shown, cells: cells.slice(0, 10) })

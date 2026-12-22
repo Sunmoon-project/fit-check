@@ -84,7 +84,7 @@ export function fitOutline({ measures, body = {}, joints, cmPerPx, category = 't
   const sleeveless = !!kind.sleeveless
   const noSleeveCompare = noLongSleeve(name, category) // 반팔·민소매: 팔길이와 비교하지 않아요 (fitEngine과 같은 규칙)
   const shortSleeve = noSleeveCompare && !sleeveless
-  if (shortSleeve && g.arm > GEOMETRY.SHORT_SLEEVE_MAX_CM) g.arm = null
+  if (shortSleeve && !(g.arm <= GEOMETRY.SHORT_SLEEVE_MAX_CM && g.arm)) g.arm = num(m.sleeveLength) // 페이지에서 읽은 반팔 소매(40cm 미만)는 sleeveLength에 있어요
   if (!g.shoulder && !g.chest && !g.length && !(g.arm && !sleeveless)) return fail('이 사이즈의 실측(어깨·가슴·총장·소매)이 사이즈표에 없어요.')
 
   // 부위별 판정은 기존 핏 엔진(partVerdicts)과 같은 기준·색을 써요.
