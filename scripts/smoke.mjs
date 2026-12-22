@@ -6946,6 +6946,125 @@ test('평가(tryOnFitEval): 결과에 그린 옷 영역을 찾아 사이즈표 �
   assert.deepEqual(TEV.dominantColor({ width: 10, height: 10, data: new Uint8ClampedArray(400).map((_, i) => (i % 4 === 3 ? 255 : i % 4 === 0 ? 31 : i % 4 === 1 ? 58 : 104)) }), [31, 58, 104])
 })
 
+// ---- 입어 보기 실험: 옷 그림을 사이즈 윤곽대로 사진에 붙이기 (garmentPaste, AI 없음) ----
+const GP = await import('../src/lib/garmentPaste.js').catch(() => ({}))
+const GP_W = 400
+const GP_H = 500
+// 펼친 긴팔 그림: 흰 바탕, 빨간 몸판·소매, 왼쪽 소매 끝만 초록, 밑단 띠 파랑, 뒷목 안쪽 어두운 색
+function flatGarment() {
+  const data = new Uint8ClampedArray(GP_W * GP_H * 4).fill(255)
+  const poly = (color, pts) => {
+    const m = FM.fillPolygon(new Uint8Array(GP_W * GP_H), GP_W, GP_H, pts.map(([x, y]) => ({ x, y })))
+    for (let i = 0; i < m.length; i++) if (m[i]) data.set([...color, 255], i * 4)
+  }
+  poly([200, 40, 50], [[160, 60], [110, 80], [30, 340], [70, 355], [112, 180], [112, 430], [288, 430], [288, 180], [330, 355], [370, 340], [290, 80], [240, 60]])
+  poly([20, 160, 60], [[39, 310], [30, 340], [70, 355], [78, 325]])
+  poly([30, 50, 200], [[112, 410], [112, 430], [288, 430], [288, 410]])
+  poly([90, 10, 20], [[160, 60], [180, 72], [200, 76], [220, 72], [240, 60]])
+  return { width: GP_W, height: GP_H, data }
+}
+const gpPhoto = () => {
+  const p = fakePersonMask()
+  const data = new Uint8ClampedArray(500 * 1000 * 4)
+  for (let i = 0; i < p.mask.length; i++) data.set(p.mask[i] ? [240, 240, 240, 255] : [128, 128, 128, 255], i * 4)
+  // 맨팔(살색): 팔꿈치 아래
+  for (let y = 380; y < 545; y++) for (const [a, b] of [[130, 170], [330, 370]]) for (let x = a; x < b; x++) data.set([200, 140, 110, 255], (y * 500 + x) * 4)
+  return { width: 500, height: 1000, data }
+}
+const pasteOf = (measures, extra = {}) =>
+  GP.pasteGarment({ photo: gpPhoto(), garment: flatGarment(), fit: fitOf(measures, extra), joints: fitJoints(), cmPerPx: FIT_CM_PER_PX, person: fakePersonMask(), ...(extra.paste || {}) })
+const gpNear = (r, x, y, c) => {
+  const i = (Math.round(y) * 500 + Math.round(x)) * 4
+  return Math.hypot(...c.map((v, k) => r.data[i + k] - v)) < 30
+}
+
+test('옷 붙이기(garmentPaste): 붙인 옷의 밑단·소매 끝이 사이즈 윤곽과 맞고 S<M<L로 커진다', () => {
+  const area = []
+  for (const k of ['S', 'M', 'L']) {
+    const fit = fitOf(FIT_CHART[k])
+    const r = pasteOf(FIT_CHART[k])
+    assert.ok(r.ok, r.reason)
+    const on = Uint8Array.from(r.alpha, (v) => (v >= 0.5 ? 1 : 0))
+    const expected = FM.fillPolygon(new Uint8Array(500 * 1000), 500, 1000, fit.outline)
+    const opt = { fit, joints: fitJoints(), cmPerPx: FIT_CM_PER_PX }
+    const [e, d] = [TEV.measureRegion(expected, 500, 1000, opt), TEV.measureRegion(on, 500, 1000, opt)]
+    assert.ok(Math.abs(e.hemY - d.hemY) * FIT_CM_PER_PX <= 0.5, `${k} 밑단 ${e.hemY} ${d.hemY}`)
+    for (const i of [0, 1]) assert.ok(Math.abs(e.sleeves[i] - d.sleeves[i]) * FIT_CM_PER_PX <= 1.5, `${k} 소매 ${e.sleeves} ${d.sleeves}`)
+    // 소매 폭은 옷 그림을, 목선은 둥근 목을 따르므로(윤곽은 어림 폭·V자) 완전히 겹치지는 않아요
+    assert.ok(TEV.iou(expected, on) > 0.8, `${k} IoU ${TEV.iou(expected, on)}`)
+    area.push(on.reduce((s, v) => s + v, 0))
+  }
+  assert.ok(area[0] < area[1] && area[1] < area[2], area.join())
+})
+
+test('옷 붙이기(garmentPaste): 몸판과 소매를 나눠 옮겨 밑단 띠는 밑단에, 왼 소매 끝 색은 왼 소매 끝에 온다', () => {
+  const fit = fitOf(FIT_CHART.M)
+  const r = pasteOf(FIT_CHART.M)
+  const P = fit.parts
+  const mx = (P.hemL.x + P.hemR.x) / 2
+  assert.ok(gpNear(r, mx, P.hemY - 5, [30, 50, 200]), '밑단 띠')
+  assert.ok(gpNear(r, mx, (P.armpitL.y + P.hemY) / 2, [200, 40, 50]), '몸판')
+  const back = (end, el) => ({ x: end.x + (el.x - end.x) * 0.08, y: end.y + (el.y - end.y) * 0.08 })
+  const l = back(P.sleeveEndL, fitJoints().elbowL.x < 250 ? fitJoints().elbowL : fitJoints().elbowR)
+  const rr = back(P.sleeveEndR, fitJoints().elbowL.x < 250 ? fitJoints().elbowR : fitJoints().elbowL)
+  assert.ok(gpNear(r, l.x, l.y, [20, 160, 60]), '왼 소매 끝은 초록')
+  assert.ok(gpNear(r, rr.x, rr.y, [200, 40, 50]), '오른 소매 끝은 빨강')
+  // 뒷목 안쪽(어두운 색)은 목에 가려지므로 붙이지 않아요
+  for (let i = 0; i < r.data.length; i += 4) assert.ok(Math.hypot(r.data[i] - 90, r.data[i + 1] - 10, r.data[i + 2] - 20) > 20)
+  // 옷에서 먼 곳(얼굴·배경·바지)은 사진 그대로예요
+  const photo = gpPhoto()
+  for (const [x, y] of [[250, 120], [20, 500], [250, 900]]) assert.ok(gpNear(r, x, y, [...photo.data.subarray((y * 500 + x) * 4, (y * 500 + x) * 4 + 3)]))
+})
+
+test('옷 붙이기(garmentPaste): 반팔이면 몸판에 겹친 맨팔이 옷 앞에 남는다', () => {
+  // 몸판이 팔까지 덮을 만큼 넓은 반팔
+  const wide = { shoulder: 50, chest: 190, topLength: 72, arm: 20 }
+  const extra = { name: '반팔 티셔츠' }
+  const fit = fitOf(wide, extra)
+  assert.ok(fit.parts.armpitL.x < 145, '몸판이 팔을 덮는 상황')
+  const r = pasteOf(wide, extra)
+  assert.ok(r.ok, r.reason)
+  assert.ok(gpNear(r, 150, 480, [200, 140, 110]), '팔이 앞')
+  assert.ok(gpNear(r, 250, 480, [200, 40, 50]), '몸통은 옷')
+})
+
+test('옷 붙이기(garmentPaste): 총장·소매가 없거나 옷을 못 찾으면 붙이지 않고 이유를 준다', () => {
+  assert.match(pasteOf({ shoulder: 46, chest: 104, arm: 60 }).reason, /총장/)
+  assert.match(pasteOf({ shoulder: 46, chest: 104, topLength: 69 }).reason, /소매/)
+  const blank = { width: 50, height: 50, data: new Uint8ClampedArray(10000).fill(255) }
+  assert.equal(pasteOf(FIT_CHART.M, { paste: { garment: blank } }).ok, false)
+  assert.equal(pasteOf(FIT_CHART.M, { paste: { fit: { ok: false, reason: 'x' } } }).reason, 'x')
+})
+
+test('옷 붙이기(garmentPaste): 넓은 몸판·투명 바탕 흰옷·가슴 무늬·다른 색 목 시보리에서도 옷 색이 깨지지 않는다', () => {
+  // 몸판이 어깨 솔기보다 넓어도 색이 빈(NaN → 검정) 픽셀이 없어요
+  const wide = pasteOf({ shoulder: 44, chest: 160, topLength: 69, arm: 60 })
+  assert.ok(wide.ok, wide.reason)
+  for (let p = 0; p < wide.alpha.length; p++) if (wide.alpha[p] > 0.99) assert.ok(wide.data[p * 4] + wide.data[p * 4 + 1] + wide.data[p * 4 + 2] > 60, `검은 픽셀 ${p % 500},${Math.floor(p / 500)}`)
+  // 투명 바탕의 흰옷
+  const white = flatGarment()
+  for (let i = 0; i < white.data.length; i += 4) {
+    if (white.data[i] === 255 && white.data[i + 1] === 255) white.data[i + 3] = 0
+    else white.data.set([250, 250, 250], i)
+  }
+  assert.ok(GP.garmentFeatures(white).ok, GP.garmentFeatures(white).reason)
+  // 가슴 무늬와 파란 목 시보리(뒷목 안쪽 아래): 목선은 뒷목 안쪽이 끝나는 곳이고 시보리는 남아요
+  const g = flatGarment()
+  for (let y = 120; y < 200; y++) for (let x = 170; x < 230; x++) g.data.set([20, 160, 60], (y * GP_W + x) * 4)
+  for (let x = 170; x < 230; x++) for (let y = 60, n = 0; n < 8; y++) if (g.data[(y * GP_W + x) * 4] === 200) { g.data.set([30, 50, 200], (y * GP_W + x) * 4); n++ }
+  const f = GP.garmentFeatures(g)
+  assert.ok(f.front[200] >= 74 && f.front[200] <= 79, String(f.front[200]))
+})
+
+test('옷 붙이기(garmentPaste): 그림자를 켜도 옷 앞의 맨팔은 어두워지지 않는다', () => {
+  const r = pasteOf({ shoulder: 50, chest: 190, topLength: 72, arm: 20 }, { name: '반팔 티셔츠', paste: { shade: 0.8 } })
+  assert.ok(gpNear(r, 150, 480, [200, 140, 110]), [...r.data.subarray((480 * 500 + 150) * 4, (480 * 500 + 150) * 4 + 3)].join())
+})
+
+test('옷 붙이기(garmentPaste): 웹·모바일 화면 코드에서는 아직 쓰지 않는다', () => {
+  for (const f of ['src/components/TryOnPanel.jsx', 'mobile/tryon.js']) assert.ok(!readFileSync(f, 'utf8').includes('garmentPaste'))
+})
+
 test('사진 추정값 반영: 직접 잰 값 > 사진 추정 > 키·몸무게 공식 순서로 쓰고 비교 표에 (사진 추정)으로 표시한다 (가짜 데이터)', () => {
   const base = { gender: 'male', height: 175, weight: 70, preferredFit: 'regular', usual: { top: '', bottom: '' }, measurements: {} }
   const plain = estimateBody(base)
