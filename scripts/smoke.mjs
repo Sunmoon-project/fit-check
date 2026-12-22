@@ -7970,4 +7970,201 @@ await atest('모바일 입어 보기: 인터넷 문제로 사진 분석이 실�
   assert.ok(!b.drawn())
 })
 
+test('옷 윤곽(fitGeometry): 팔을 수평이나 그보다 높이 들어도 소매 윤곽이 꼬이지 않는다', () => {
+  const cross = (a, b, c) => (b.x - a.x) * (c.y - a.y) - (b.y - a.y) * (c.x - a.x)
+  const hits = (a, b, c, d) => cross(a, b, c) * cross(a, b, d) < 0 && cross(c, d, a) * cross(c, d, b) < 0
+  // 팔을 편 각도(도): 90 = 아래, 0 = 수평, -60 = 위
+  for (const deg of [90, 60, 30, 0, -20, -45, -60]) {
+    const J = fitJoints()
+    for (const [s, dir] of [['L', -1], ['R', 1]]) {
+      const at = (r) => ({ x: J[`shoulder${s}`].x + dir * Math.cos((deg * Math.PI) / 180) * r, y: J[`shoulder${s}`].y + Math.sin((deg * Math.PI) / 180) * r })
+      J[`elbow${s}`] = at(150)
+      J[`wrist${s}`] = at(280)
+    }
+    const f = fitOf(FIT_CHART.M, { joints: J })
+    const sleeves = f.paths.filter((p) => p.part === 'sleeve')
+    assert.equal(sleeves.length, 2)
+    for (const [i, { points: [seam, outer, inner, pit] }] of sleeves.entries()) {
+      assert.ok(!hits(seam, outer, inner, pit), `${deg}도 ${i ? '오른쪽' : '왼쪽'} 소매가 꼬임`)
+      // 팔을 들면 어깨 솔기에서 이어지는 쪽이 소매의 위쪽이에요
+      if (deg <= 0) assert.ok(outer.y < inner.y, `${deg}도 위쪽 모서리`)
+    }
+  }
+  // 팔꿈치를 굽힌 자세(가슴에 손, 휴대폰 들기, 만세)도 꼬이지 않아요
+  for (let up = -75; up <= 105; up += 15) for (let fore = -75; fore <= 255; fore += 15) for (const arm of [45, 52, 60]) {
+    const J = fitJoints()
+    for (const [s, dir] of [['L', -1], ['R', 1]]) {
+      const go = (p, deg, r) => ({ x: p.x + dir * Math.cos((deg * Math.PI) / 180) * r, y: p.y + Math.sin((deg * Math.PI) / 180) * r })
+      J[`elbow${s}`] = go(J[`shoulder${s}`], up, 150)
+      J[`wrist${s}`] = go(J[`elbow${s}`], fore, 130)
+    }
+    for (const { points: [seam, outer, inner, pit] } of fitOf({ ...FIT_CHART.M, arm }, { joints: J }).paths.filter((p) => p.part === 'sleeve')) assert.ok(!hits(seam, outer, inner, pit), `위팔 ${up}도 아래팔 ${fore}도 소매 ${arm}cm`)
+  }
+})
+
+// 웹의 useFitOutline(FitOverlay.jsx)을 화면 없이 그대로 실행해요. react와 사진 분석(poseRuntime)만 작은 가짜로 바꿔 끼워요.
+async function openFitOutline({ measures, selectedSize = null, detect = async () => fakePose({ armGap: 260 }) }) {
+  const { build } = await import('esbuild')
+  const fakes = {
+    react: 'export const { useState, useEffect, useMemo, useRef, useCallback } = globalThis.__hooks',
+    'react/jsx-runtime': 'export const jsx = () => null; export const jsxs = jsx; export const Fragment = null',
+  }
+  const out = await build({
+    entryPoints: [resolvePath(import.meta.dirname, '../src/components/FitOverlay.jsx')], bundle: true, write: false, format: 'iife', globalName: 'mod', jsx: 'automatic', logLevel: 'silent',
+    plugins: [{ name: 'fakes', setup(b) {
+      b.onResolve({ filter: /^react(\/jsx-runtime)?$/ }, (a) => ({ path: a.path, namespace: 'fake' }))
+      b.onLoad({ filter: /.*/, namespace: 'fake' }, (a) => ({ contents: fakes[a.path] }))
+      b.onLoad({ filter: /poseRuntime\.js$/ }, () => ({ contents: 'export const loadImage = async (s) => s; export const detectPose = (i) => globalThis.__detect(i)' }))
+    } }],
+  })
+  const cells = []
+  let at = 0
+  let dirty = false
+  let effects = []
+  const changed = (a, b) => !a || !b || a.length !== b.length || a.some((v, i) => !Object.is(v, b[i]))
+  const cell = (make) => (cells[at] ??= make(), cells[at++])
+  const useMemo = (fn, deps) => {
+    const c = cell(() => ({}))
+    if (changed(c.deps, deps)) Object.assign(c, { value: fn(), deps })
+    return c.value
+  }
+  const hooks = {
+    useMemo,
+    useCallback: (fn, deps) => useMemo(() => fn, deps),
+    useRef: (v) => cell(() => ({ current: v })),
+    useState: (init) => {
+      const c = cell(() => {
+        const s = { value: typeof init === 'function' ? init() : init }
+        s.set = (v) => {
+          const next = typeof v === 'function' ? v(s.value) : v
+          if (!Object.is(next, s.value)) dirty = true
+          s.value = next
+        }
+        return s
+      })
+      return [c.value, c.set]
+    },
+    useEffect: (fn, deps) => {
+      const c = cell(() => ({ effect: true }))
+      if (changed(c.deps, deps)) effects.push(() => { c.off?.(); c.off = fn() })
+      c.deps = deps
+    },
+  }
+  const on = new Set()
+  const ctx = { console, setTimeout, __hooks: hooks, __detect: detect, addEventListener: (t, f) => t === 'online' && on.add(f), removeEventListener: (t, f) => on.delete(f) }
+  ctx.window = ctx
+  ctx.globalThis = ctx
+  vm.runInNewContext(`${out.outputFiles[0].text};globalThis.mod = mod`, ctx)
+  const props = { photo: 'data:image/jpeg;base64,AA', product: { name: '긴팔 티셔츠', category: 'top' }, profile: { gender: 'male', height: 175, weight: 70 }, measures, selectedSize }
+  let value
+  const settle = async () => {
+    for (let i = 0; i < 10; i++) {
+      do {
+        dirty = false
+        at = 0
+        value = ctx.mod.useFitOutline(props)
+        const run = effects
+        effects = []
+        for (const f of run) f()
+      } while (dirty)
+      await new Promise((r) => setTimeout(r, 1))
+    }
+  }
+  await settle()
+  return {
+    now: () => value,
+    idle: settle,
+    tapSize: async (s) => { value.setSize(s); await settle() },
+    online: async () => { for (const f of [...on]) f(); await settle() },
+    close: () => { for (const c of cells) if (c.effect) c.off?.() },
+    listeners: () => on.size,
+  }
+}
+
+await atest('핏 윤곽: 저장한 사이즈 이름이 1 (M) 꼴이어도 그 사이즈로 연다', async () => {
+  const measures = { S: FIT_CHART.S, M: FIT_CHART.M, L: FIT_CHART.L }
+  const sizeFor = async (selectedSize, m = measures) => (await openFitOutline({ measures: m, selectedSize })).now().size
+  assert.equal(await sizeFor('1 (M)'), 'M')
+  assert.equal(await sizeFor('M'), 'M')
+  assert.equal(await sizeFor(' l '), 'L')
+  assert.equal(await sizeFor('046 (95)', { 90: FIT_CHART.S, 95: FIT_CHART.M }), '95')
+  // 거꾸로 표가 '1(M)'이고 저장한 이름이 'M'이어도 이어요
+  const paren = { '0(S)': FIT_CHART.S, '1(M)': FIT_CHART.M }
+  assert.equal(await sizeFor('M', paren), '1(M)')
+  assert.equal(await sizeFor('1 (M)', paren), '1(M)')
+  // 이름이 똑같은 사이즈가 먼저예요
+  assert.equal(await sizeFor('95 (100)', { 100: FIT_CHART.S, '95(100)': FIT_CHART.M }), '95(100)')
+  // 고른 사이즈가 없으면 첫 사이즈
+  assert.equal(await sizeFor(null), 'S')
+})
+
+await atest('핏 윤곽(웹): 인터넷 문제로 사진 분석이 실패하면 다시 연결되거나 사이즈를 누를 때 다시 분석한다', async () => {
+  let offline = true
+  let calls = 0
+  const good = fakePose({ armGap: 260 })
+  const detect = async () => {
+    calls += 1
+    if (offline) throw new TypeError('Failed to fetch dynamically imported module')
+    return good
+  }
+  const a = await openFitOutline({ measures: FIT_CHART, selectedSize: 'M', detect })
+  assert.equal(calls, 1)
+  assert.match(a.now().note, /인터넷 연결/)
+  await a.tapSize('S')
+  assert.equal(calls, 2, '사이즈를 누르면 다시 분석해요')
+  assert.match(a.now().note, /사이즈를 누르면 다시 찾아요/)
+  await a.tapSize('S')
+  assert.equal(calls, 3, '같은 사이즈를 눌러도 다시 분석해요')
+  offline = false
+  await a.online()
+  assert.equal(calls, 4, '다시 연결되면 스스로 다시 분석해요')
+  assert.ok(a.now().fit && !a.now().note, a.now().note)
+  assert.equal(a.now().size, 'S', '고른 사이즈는 그대로예요')
+  await a.tapSize('L')
+  await a.online()
+  assert.equal(calls, 4, '성공한 분석은 다시 하지 않아요')
+  // 사람이 안 보이는 사진은 다시 해도 같으니 한 번만 분석해요
+  calls = 0
+  const b = await openFitOutline({ measures: FIT_CHART, selectedSize: 'M', detect: async () => { calls += 1; return { ...good, landmarks: null } } })
+  await b.tapSize('S')
+  await b.online()
+  assert.equal(calls, 1)
+  assert.ok(!b.now().fit && b.now().note)
+  // 분석하는 동안 다시 연결됐는데 그 분석이 실패하면, 연결 알림이 또 오지 않으니 바로 한 번 더 해요
+  calls = 0
+  let fail
+  const c = await openFitOutline({ measures: FIT_CHART, selectedSize: 'M', detect: () => { calls += 1; return calls === 1 ? new Promise((_, no) => { fail = no }) : calls === 2 ? Promise.reject(new TypeError('Failed to fetch')) : good } })
+  await c.online()
+  assert.equal(calls, 1, '분석 중에는 겹쳐 시작하지 않아요')
+  fail(new TypeError('Failed to fetch'))
+  await c.idle()
+  assert.equal(calls, 2, '한 번만 더 해요')
+  assert.match(c.now().note, /인터넷 연결/)
+  await c.online()
+  assert.ok(calls === 3 && c.now().fit)
+  // 화면을 떠나면 듣기를 멈춰요
+  a.close()
+  assert.equal(a.listeners(), 0)
+})
+
+test('사이즈표: 소매밑단·Sleeve opening 같은 소매 끝 열을 옷 밑단이나 소매 길이로 읽지 않는다', () => {
+  const read = (name, head, rows) => sysPage(name, ['사이즈', ...head], rows).sizeChart.measures
+  for (const h of ['소매밑단', '소매 밑단', '소매밑단단면', '소매 밑단둘레', '소매헴', 'Sleeve opening', 'Sleeve Hem', 'Sleeve hem width']) assert.equal(mapHeader(h, 'top')?.key, 'sleeveHem', h)
+  // 옷 밑단이 함께 있어도 섞이지 않아요
+  const both = read('긴팔 셔츠', ['가슴단면', '총장', '소매길이', '밑단단면', '소매밑단'], [['M', 55, 70, 60, 52, 10], ['L', 57, 72, 62, 54, 11]])
+  assert.deepEqual([both.M.hem, both.M.sleeveHem, both.M.arm], [104, 20, 60])
+  const only = read('긴팔 셔츠', ['가슴단면', '총장', '소매길이', '소매밑단'], [['M', 55, 70, 60, 10], ['L', 57, 72, 62, 11]])
+  assert.deepEqual([only.M.hem, only.M.sleeveHem], [undefined, 20])
+  // 소매 길이보다 앞에 있어도 소매 길이를 뺏지 않아요
+  const en = read('반팔 티셔츠', ['Chest', 'Length', 'Sleeve opening', 'Sleeve length'], [['S', 50, 68, 18, 22], ['M', 52, 70, 19, 23]])
+  assert.deepEqual([en.S.sleeveLength, en.S.sleeveHem], [22, 36], '반팔 소매 끝 18cm는 단면이에요')
+  // 긴팔의 18cm와 '둘레'라고 적힌 값은 둘레 그대로예요
+  assert.equal(read('긴팔 셔츠', ['가슴단면', '총장', '소매길이', '소매밑단'], [['M', 55, 70, 60, 22], ['L', 57, 72, 62, 23]]).M.sleeveHem, 22)
+  assert.equal(read('반팔 셔츠', ['가슴단면', '총장', '소매길이', '소매밑단둘레'], [['M', 55, 70, 22, 24], ['L', 57, 72, 23, 25]]).M.sleeveHem, 24)
+  // 길이를 설명하는 이름은 소매 길이, 옷 밑단은 그대로예요
+  for (const h of ['소매길이(소매밑단까지)', 'Sleeve length (to hem)']) assert.equal(mapHeader(h, 'top')?.key, 'arm', h)
+  for (const h of ['밑단', '밑단단면', 'Hem', 'Hem width', '헴라인']) assert.equal(mapHeader(h, 'top')?.key, 'hem', h)
+  for (const h of ['소매통', '암홀', '소매단면']) assert.equal(mapHeader(h, 'top')?.key, 'sleeveWidth', h)
+})
+
 console.log(`\n${passed}개 통과`)

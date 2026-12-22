@@ -4,9 +4,7 @@ import { useEffect, useMemo, useState } from 'react'
 import { overlayShapes, fitOutline, FIT_CATEGORIES } from '../lib/fitGeometry.js'
 import { measureFromPose } from '../lib/photoBody.js'
 import { detectPose, loadImage } from '../lib/poseRuntime.js'
-import { bodyValuesForProfile } from '../lib/fitEngine.js'
-
-const sameSize = (a, b) => String(a ?? '').replace(/\s/g, '').toUpperCase() === String(b ?? '').replace(/\s/g, '').toUpperCase()
+import { bodyValuesForProfile, chartKeyOf } from '../lib/fitEngine.js'
 
 /**
  * 사진 → 관절(기기 안 MediaPipe) → 고른 사이즈의 옷 윤곽. '입어 보기'(AI)를 누르기 전에도 바로 그려요.
@@ -19,14 +17,24 @@ export function useFitOutline({ photo, product, profile, measures, selectedSize,
   const sizes = useMemo(() => Object.keys(measures || {}), [measures])
   const [picked, setPicked] = useState(null)
   useEffect(() => setPicked(null), [selectedSize, measures])
-  const size = (picked && sizes.includes(picked) ? picked : sizes.find((s) => sameSize(s, selectedSize))) || sizes[0] || null
-  const [pose, setPose] = useState({ status: 'idle' })
+  const size = (picked && sizes.includes(picked) ? picked : chartKeyOf(sizes, selectedSize)) || sizes[0] || null
+  const [pose, setPose] = useState({ status: 'idle' }) // retry: 분석을 못 끝냈어요(인터넷 등). 다시 분석할 수 있어요
+  // 못 끝낸 분석은 인터넷이 다시 연결되거나 사이즈를 누르면 다시 해요(모바일 시트와 같아요). 사람이 안 보이는 사진은 다시 해도 같아서 하지 않아요.
+  const [attempt, setAttempt] = useState(0)
+  const again = () => setAttempt((n) => n + 1)
   useEffect(() => {
     if (!photo || !usable || !sizes.length) {
       setPose({ status: 'idle' })
       return undefined
     }
     let alive = true
+    let failed = false
+    let reconnected = false // 분석 중에 다시 연결됐어요. 그 분석이 실패하면 바로 한 번 더 해요
+    const onOnline = () => {
+      if (failed) again()
+      else reconnected = true
+    }
+    window.addEventListener('online', onOnline)
     setPose({ status: 'loading' })
     ;(async () => {
       try {
@@ -38,11 +46,21 @@ export function useFitOutline({ photo, product, profile, measures, selectedSize,
           ? { status: 'ok', for: photo, cmPerPx: r.cmPerPx, joints: r.joints, width: p.width, height: p.height, person: p.mask ? { mask: p.mask, maskW: p.maskW, maskH: p.maskH } : null }
           : { status: 'fail', reason: r.reason })
       } catch {
-        if (alive) setPose({ status: 'fail', reason: '사진에서 어깨·골반 위치를 찾지 못했어요. 인터넷 연결(처음 한 번 분석 모델을 받아요)과 사진을 확인해 주세요.' })
+        if (!alive) return
+        if (reconnected) return again()
+        failed = true
+        setPose({ status: 'fail', retry: true, reason: '사진에서 어깨·골반 위치를 찾지 못했어요. 인터넷 연결(처음 한 번 분석 모델을 받아요)과 사진을 확인해 주세요. 다시 연결되거나 사이즈를 누르면 다시 찾아요.' })
       }
     })()
-    return () => { alive = false }
-  }, [photo, usable, height, sizes.length])
+    return () => {
+      alive = false
+      window.removeEventListener('online', onOnline)
+    }
+  }, [photo, usable, height, sizes.length, attempt])
+  const setSize = (s) => {
+    setPicked(s)
+    if (pose.retry) again()
+  }
   const body = useMemo(() => {
     try {
       // 결과 화면의 부위별 판정과 같은 몸 값(후기로 보정한 값)을 받으면 그걸 우선 써요.
@@ -70,7 +88,7 @@ export function useFitOutline({ photo, product, profile, measures, selectedSize,
   else if (fit && !fit.ok) note = fit.reason
   // pose: 입어 보기 마스크용(사진 픽셀 관절·축척·사람 윤곽). 지금 사진을 분석한 값일 때만 줘요.
   const posed = pose.status === 'ok' && pose.for === photo ? { joints: pose.joints, cmPerPx: pose.cmPerPx, person: pose.person } : null
-  return { sizes, size, setSize: setPicked, fit: fit?.ok ? fit : null, width: pose.width, height: pose.height, pose: posed, measures: size ? measures?.[size] || null : null, body, note, show: FIT_CATEGORIES.includes(category) && sizes.length > 0 }
+  return { sizes, size, setSize, fit: fit?.ok ? fit : null, width: pose.width, height: pose.height, pose: posed, measures: size ? measures?.[size] || null : null, body, note, show: FIT_CATEGORIES.includes(category) && sizes.length > 0 }
 }
 
 const color = (key) => (key ? `var(--v-${key})` : '#fff')

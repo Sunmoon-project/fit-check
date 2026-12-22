@@ -22,10 +22,12 @@ export function mapHeader(header, category) {
   // 더 구체적인 이름(소매통·밑위·밑단 등)을 먼저 보고, 그다음 일반 이름을 봅니다. 단면은 둘레(×2), 길이는 그대로예요.
   if (/소매통|암홀|소매단면|소매폭|armhole/i.test(h)) return { key: 'sleeveWidth', flat, flatBelow: 30 }
   // 소매단(소매 끝 둘레·커프스)은 소매 길이가 아니에요. '소매'로 읽으면 소매단 둘레 40cm를 소매 길이로 써요.
+  // '소매밑단', 'Sleeve opening'도 소매 끝이에요(옷 밑단이 아니에요).
   // '소매길이(어깨~소매끝)'처럼 길이를 설명하는 이름은 소매 길이 그대로 읽어요. '둘레'라고 적었으면 값이 작아도 단면으로 보지 않아요.
-  if (/소매단|소매끝|소매부리|커프스?|cuff/i.test(h) && !/길이|기장|화장|length/i.test(h)) return { key: 'sleeveHem', flat, flatBelow: /둘레/.test(h) ? 0 : 16 }
+  const sleeve = /소매|sleeve/i.test(h)
+  if ((/소매단|소매끝|소매부리|커프스?|cuff/i.test(h) || (sleeve && /밑단|헴|hem|opening/i.test(h))) && !/길이|기장|화장|length/i.test(h)) return { key: 'sleeveHem', flat, flatBelow: /둘레/.test(h) ? 0 : 16 }
   if (/밑위|rise/i.test(h)) return { key: 'rise' }
-  if (/밑단|헴|hem/i.test(h)) return { key: 'hem', flat, flatBelow: 30 }
+  if (/밑단|헴|hem/i.test(h) && !sleeve) return { key: 'hem', flat, flatBelow: 30 }
   if (/무릎|knee/i.test(h)) return { key: 'knee', flat, flatBelow: 30 }
   // 신발 표(무신사 모양): '신발 길이'는 신발 바깥 길이(cm→mm)라 참고용 shoeLength로만 두고 발길이로 쓰지 않아요.
   // '신발 너비'는 cm→mm로 바꿔 발볼(footWidth)로 써요. '발 길이'는 권장 발길이(mm), '굽/솔 높이'는 cm예요.
@@ -73,6 +75,7 @@ const ALPHA_ONLY_RE = new RegExp(`^(?:${ALPHA_SIZES})$`, 'i')
 const PAREN_RE = new RegExp(`^\\d{1,2}\\((?:${ALPHA_SIZES})\\)$`, 'i')
 
 /** 공백을 없애고 대문자로 맞춘 비교용 이름. '1 (M)' → '1(M)' */
+const SHORT_SLEEVE_HEM_FLAT_CM = 26 // 반팔 소매 끝: 이보다 작으면 단면으로 봐요
 export const normLabel = (s) => String(s || '').replace(/\s/g, '').toUpperCase()
 const displayText = (s) => String(s || '').replace(/\s+/g, ' ').trim()
 // '1(M)' 안의 글자 'M', '046(95)' 안의 '95' (없으면 null)
@@ -458,11 +461,18 @@ export function analyzeSizeCharts(rowsListIn, category, optionLabels = []) {
   const bodyChart = cat !== 'dress' && cat !== 'shoes' && ['chest', 'waist', 'hip'].every((k) => mappedKeys.has(k))
   if (bodyChart) mapping = mapping.map((m) => (m?.key === 'arm' ? null : m))
   // 단면/둘레는 값마다가 아니라 열 전체로 정해요(가운데 값 기준). 값마다 보면 큰 사이즈만 둘레로 읽혀 같은 표에서 오락가락해요.
+  const midOf = (i) => {
+    const vals = best.body.map((r) => toNumber(r[i])).filter((v) => v != null).sort((a, b) => a - b)
+    return vals.length ? vals[Math.floor((vals.length - 1) / 2)] : null
+  }
+  // 반팔은 소매 끝이 넓어 단면이 16~24cm쯤이에요(긴팔 소매 끝은 둘레가 그 정도). 소매 길이 열이 반팔이면 기준을 올려요.
+  const shortTable = mapping.some((m, i) => m?.key === 'arm' && !m.fromNeck && !m.width && midOf(i) != null && midOf(i) < m.minValue)
   mapping = mapping.map((m, i) => {
     if (!m?.flatBelow || m.flat) return m
-    const vals = best.body.map((r) => toNumber(r[i])).filter((v) => v != null).sort((a, b) => a - b)
-    if (!vals.length) return m
-    return { ...m, flat: vals[Math.floor((vals.length - 1) / 2)] < m.flatBelow, flatBelow: 0 }
+    const mid = midOf(i)
+    if (mid == null) return m
+    const below = m.key === 'sleeveHem' && shortTable ? SHORT_SLEEVE_HEM_FLAT_CM : m.flatBelow
+    return { ...m, flat: mid < below, flatBelow: 0 }
   })
   const measures = {}
   const widthLevels = {}

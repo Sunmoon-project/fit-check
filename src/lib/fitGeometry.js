@@ -50,6 +50,10 @@ const byX = (a, b) => a.x - b.x
 const fmt = (ease) => `${ease > 0 ? '+' : ease < 0 ? '−' : '±'}${Math.abs(r1(ease))}cm`
 const fail = (reason) => ({ ok: false, reason })
 
+// 선분 ab와 cd가 서로 가로지르는지
+const turn = (a, b, c) => (b.x - a.x) * (c.y - a.y) - (b.y - a.y) * (c.x - a.x)
+const segmentsCross = (a, b, c, d) => turn(a, b, c) * turn(a, b, d) < 0 && turn(c, d, a) * turn(c, d, b) < 0
+
 // 꺾은선(poly)을 따라 dist(px)만큼 간 점과 그 자리의 진행 방향(단위 벡터). 끝을 넘으면 마지막 방향으로 이어서 가요.
 function pointAlong(poly, dist) {
   let left = dist
@@ -163,10 +167,14 @@ export function fitOutline({ measures, body = {}, joints, cmPerPx, category = 't
       }
       const at = pointAlong(arm, px(dropCm + g.arm))
       if (!at) continue
-      let n = { x: -at.dir.y, y: at.dir.x }
-      if (n.x * side < 0) n = { x: -n.x, y: -n.y } // 몸 바깥쪽
+      // 몸 바깥쪽: 팔이 뻗는 방향을 늘 같은 쪽으로 돌려요(내리면 옆, 들면 위). 좌우로만 고르면 든 팔에서 위아래가 바뀌어 윤곽이 꼬여요
+      const n = { x: at.dir.y * side, y: -at.dir.x * side }
       const h = px(endW / 2)
-      sleeves[i] = { end: at.p, outer: { x: at.p.x + n.x * h, y: at.p.y + n.y * h }, inner: { x: at.p.x - n.x * h, y: at.p.y - n.y * h } }
+      const a = { x: at.p.x + n.x * h, y: at.p.y + n.y * h }
+      const b = { x: at.p.x - n.x * h, y: at.p.y - n.y * h }
+      // 팔꿈치를 접어 아래팔이 몸 쪽으로 올라오면 위 방향으로도 꼬여요. 솔기·겨드랑이에서 잇는 선이 엇갈리면 두 모서리를 바꿔요
+      const twisted = segmentsCross(side < 0 ? seamL : seamR, a, b, side < 0 ? armpitL : armpitR)
+      sleeves[i] = { end: at.p, outer: twisted ? b : a, inner: twisted ? a : b }
     }
   }
   const [slL, slR] = sleeves
