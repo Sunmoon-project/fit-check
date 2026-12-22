@@ -8,6 +8,7 @@
 import { garmentMask, garmentLandmarks, singleGarment, shapeReason, runAt, GARMENT } from './garmentLandmarks.js'
 
 export const PASTE = Object.freeze({
+  HEM_ROOM_CM: 1, // 밑단 아래로 사진이 이만큼은 남아야 그려요(흐린 경계와 밑단 그림자 0.8cm가 들어갈 자리)
   STATIONS: 24, // 소매를 나누는 띠 수
   FEATHER_PX: 1, // 경계를 부드럽게 하는 반지름(두 번 흐려요)
   COVER_CM: 3, // 어깨 윗선·소매 바깥선을 몸 윤곽까지 넓히는 상한
@@ -590,6 +591,8 @@ export function pasteGarment({ photo, garment, fit, joints, cmPerPx, person = nu
   if (!fit?.ok) return fail(fit?.reason || '옷 윤곽을 그리지 못했어요.')
   if (!(cmPerPx > 0)) return fail('사진 축척을 몰라 옷을 붙이지 못했어요.')
   if (fit.missing?.includes('length')) return fail('사이즈표에 총장이 없어 옷을 붙이지 못했어요.')
+  // 밑단이 사진 밖이면 사이즈가 달라도 길이가 같아 보여요 → 틀린 길이를 보여주지 않고 멈춰요
+  if (fit.parts.hemY + PASTE.HEM_ROOM_CM / cmPerPx > photo.height) return fail('이 사이즈는 밑단이 사진 밖으로 나가서 길이를 보여줄 수 없어요. 허벅지 아래까지 나온, 전신에 가까운 사진이 필요해요.')
   const ends = fit.paths.filter((p) => p.part === 'sleeve')
   if (ends.length !== 2) return fail(fit.missing?.includes('arm') ? '사이즈표에 소매 길이가 없어 옷을 붙이지 못했어요.' : '팔이 사진에 다 보이지 않아 소매를 붙이지 못했어요.')
   const F = features || garmentFeatures(garment, { category })
