@@ -7622,4 +7622,136 @@ test('모바일 앱: 체형 시트는 키보드가 올라온 만큼 저장 버�
   assert.ok(build.includes('visualViewport') && build.includes("setProperty('--kb'"))
 })
 
+// ---- develop에 있던 문제 5건 (붙이기 실험 코드 리뷰에서 나온 것) ----
+// '베스트'가 조끼(vest)인 이름과 홍보 문구(best)인 이름
+const VEST_NAMES = ['니트 베스트', '니트베스트', '패딩 베스트', '남성 눕시 온볼 베스트', '미니멀 브이넥 니트 베스트 블랙', '코튼 케이블 브이 넥 니트 베스트 [블랙]', '인기 니트 베스트', '[베스트] 울 니트 베스트', '경량 패딩 베스트 점퍼', '니트 베스트 (셔츠 별도)', 'down vest', '퀼팅 조끼', '패딩 베스트 후드', '경량 다운 베스트 후드 탈부착', '퀼팅 베스트 유틸리티']
+const PROMO_NAMES = ['인기 베스트 셔츠', '[베스트] 옥스포드 셔츠', '[인기 베스트] 옥스포드 셔츠', '베스트셀러 맨투맨', '니트 베스트셀러', '주간 베스트 후드티', '베스트 오버핏 맨투맨', 'MD추천 베스트 니트', '무신사 베스트 옥스포드 셔츠', '옥스포드 셔츠 (베스트)', 'harvest 셔츠', 'Harvest Moon Knit', '겨울 베스트 자켓', '니트 베스트 셔츠 세트']
+
+await atest('베스트 구분: 조끼만 민소매로 보고, 인기 베스트·[베스트]·베스트셀러·harvest는 긴팔 그대로 본다', async () => {
+  const { garmentKind: g, noLongSleeve } = await import('../src/lib/garmentKind.js')
+  const wrong = [
+    ...VEST_NAMES.filter((n) => !noLongSleeve(n, 'top')).map((n) => `판정: 조끼인데 긴팔 ${n}`),
+    ...VEST_NAMES.filter((n) => !g(n, 'top').sleeveless).map((n) => `그림: 조끼인데 긴팔 ${n}`),
+    ...PROMO_NAMES.filter((n) => noLongSleeve(n, 'top')).map((n) => `판정: 긴팔인데 조끼 ${n}`),
+    ...PROMO_NAMES.filter((n) => g(n, 'top').sleeveless).map((n) => `그림: 긴팔인데 조끼 ${n}`),
+  ]
+  assert.deepEqual(wrong, [])
+})
+
+test('옷 윤곽(fitGeometry): 이름에 홍보 문구 베스트나 harvest가 있는 긴팔도 소매를 그리고 팔길이를 비교한다', () => {
+  for (const name of ['[베스트] 옥스포드 긴팔 셔츠', 'harvest 셔츠', '인기 베스트 셔츠']) {
+    const f = fitOf(FIT_CHART.M, { name, body: bodyValuesForProfile({ gender: 'male', height: 175, weight: 70 }, { name, category: 'top' }).values })
+    assert.ok(f.paths.some((p) => p.part === 'sleeve'), `${name}: 소매를 그려요`)
+    assert.equal(typeof f.deltas.arm?.ease, 'number', `${name}: 팔길이를 비교해요`)
+  }
+  assert.ok(!fitOf(FIT_CHART.M, { name: '울 니트 베스트' }).paths.some((p) => p.part === 'sleeve'), '조끼는 소매가 없어요')
+})
+
+test('반팔 소매 길이(40cm 미만): 페이지에서 읽어 옷 윤곽에 그리되, 팔길이로 비교하지 않는다', () => {
+  const page = (name, head, rows) => parsePage(fakeDocument(`<html><head><meta property="og:title" content="${name}"></head><body><table><tr>${head.map((h) => `<th>${h}</th>`).join('')}</tr>${rows.map((r) => `<tr>${r.map((c) => `<td>${c}</td>`).join('')}</tr>`).join('')}</table></body></html>`), '').sizeChart.measures
+  const head = ['사이즈', '어깨너비', '가슴단면', '총장', '소매길이']
+  const m = page('오버핏 반팔 티셔츠', head, [['M', 50, 55, 70, 22], ['L', 52, 57, 72, 23.5]])
+  const f = fitOf(m.M, { name: '오버핏 반팔 티셔츠' })
+  assert.ok(f.labels.some((t) => t.text === '소매 22cm (반팔)'), f.labels.map((t) => t.text).join())
+  assert.ok(f.paths.some((p) => p.part === 'sleeve') && !f.missing.includes('arm'))
+  assert.equal(m.M.arm, undefined, '팔길이(arm) 칸에는 넣지 않아요')
+  assert.equal(m.L.sleeveLength, 23.5)
+  // 이름에 반팔이 없어도 '소매가 매우 짧음'으로 판정하지 않아요
+  assert.ok(!partVerdicts(bodyValuesForProfile({ gender: 'male', height: 175, weight: 70 }, { name: '오버핏 티셔츠', category: 'top' }).values, m.M, 'top').some((v) => /arm|sleeve/.test(v.part)))
+  const cmp = compareSizes({ chart: { measures: m }, bodyValues: FIT_BODY, category: 'top' }).sizes[0].rows.find((r) => r.part === 'sleeveLength')
+  assert.deepEqual([cmp.label, cmp.garment, cmp.verdict, cmp.note], ['소매길이', 22, null, MEASURE_ONLY_LABEL])
+  // 화장(목 뒤~소매 끝)으로 적힌 짧은 값은 어깨 절반을 빼요
+  assert.equal(page('크롭 반팔 티셔츠', ['사이즈', '어깨너비', '가슴단면', '총장', '화장'], [['S', 38, 45, 50, 36], ['M', 40, 47, 52, 38]]).S.sleeveLength, 17)
+  // 소매 폭·둘레 열은 소매 길이가 아니에요
+  assert.equal(page('반팔 티셔츠', [...head, '소매너비'], [['M', 50, 55, 70, 22, 19], ['L', 52, 57, 72, 23, 20]]).M.sleeveLength, 22)
+  for (const h of ['팔통', '소매둘레', '소매너비']) assert.equal(page('반팔 티셔츠', [...head.slice(0, 4), h], [['M', 50, 55, 70, 19], ['L', 52, 57, 72, 20]]).M.sleeveLength, undefined, h)
+  // 긴팔 값은 그대로 팔길이예요
+  const long = page('긴팔 셔츠', head, [['M', 46, 55, 70, 60], ['L', 48, 57, 72, 62]])
+  assert.deepEqual([long.M.arm, long.M.sleeveLength], [60, undefined])
+  // 앱이 쇼핑몰 값을 거를 때도 남아야 앱의 윤곽에 그려져요
+  assert.match(readFileSync(new URL('../mobile/App.js', import.meta.url), 'utf8'), /FIT_MEASURE_KEYS = \[[^\]]*'sleeveLength'/)
+})
+
+await atest('입어 보기 탭: 몸 치수를 고치면 넘겨받은 옷의 몸 값과 부위별 판정도 새 치수로 다시 계산한다', async () => {
+  const { refreshTryOn } = await import('../src/lib/tryOnCurrent.js').catch(() => ({ refreshTryOn: (c) => c }))
+  const product = { name: '긴팔 티셔츠', category: 'top', reviews: [], optionLabels: ['M', 'L'], sizeChart: { rows: [['M'], ['L']], measures: { M: FIT_CHART.M, L: FIT_CHART.L } } }
+  const before = buildProfile({ gender: 'male', height: '175', weight: '70', preferredFit: 'regular', measurements: {} }).profile
+  const after = { ...before, weight: 95, measurements: { chest: 115, shoulder: 50 } }
+  const old = generateFitComment(before, product)
+  const current = { product, size: 'M', verdicts: old.perSize.find((p) => p.size === 'M').verdicts, measures: FIT_CHART.M, bodyValues: old.bodyValues }
+  const now = refreshTryOn(current, { profile: after, calibration: {}, learningModel: null })
+  assert.equal(now.bodyValues.chest, 115)
+  assert.equal(now.bodyValues.shoulder, 50)
+  assert.equal(now.verdicts.find((v) => v.part === 'chest').body, 115, '옆의 부위별 칩도 같은 몸 값')
+  assert.deepEqual([now.size, now.measures, now.product], ['M', FIT_CHART.M, product], '고른 사이즈와 옷은 그대로')
+  // 치수를 안 고쳤으면 결과 화면과 같은 값
+  assert.deepEqual(refreshTryOn(current, { profile: before, calibration: {}, learningModel: null }).bodyValues, old.bodyValues)
+  assert.equal(refreshTryOn(null, { profile: after }), null)
+  const app = readFileSync(new URL('../src/App.jsx', import.meta.url), 'utf8')
+  assert.ok(app.includes('refreshTryOn(tryOnCurrent, { profile, calibration, learningModel })') && app.includes('current={tryOnNow}'), '탭은 다시 계산한 값을 받아요')
+})
+
+// mobile/tryon.js를 가짜 화면에서 그대로 실행해요. 사진 분석(poseRuntime)만 바꿔 끼우고, 외부로는 아무것도 보내지 않아요.
+async function openTryOnSheet(detect) {
+  const { build } = await import('esbuild')
+  const out = await build({
+    entryPoints: [resolvePath(import.meta.dirname, '../mobile/tryon.js')], bundle: true, write: false, format: 'iife', logLevel: 'silent',
+    plugins: [{ name: 'fake-pose', setup(b) {
+      b.onLoad({ filter: /poseRuntime\.js$/ }, () => ({ contents: 'export const loadImage = async (s) => s; export const detectPose = (i) => globalThis.__detect(i)' }))
+    } }],
+  })
+  const el = () => {
+    const on = {}
+    return { on, attrs: {}, children: [], textContent: '', classList: { toggle() {} }, setAttribute(k, v) { this.attrs[k] = v }, append(c) { this.children.push(c) }, replaceChildren() { this.children = [] }, addEventListener(t, f) { on[t] = f }, click() { return on.click?.() }, scrollIntoView() {} }
+  }
+  const nodes = new Map()
+  const $ = (s) => nodes.get(s) || nodes.set(s, el()).get(s)
+  const winOn = {}
+  const saved = { fitcheckPhoto: 'data:image/jpeg;base64,AA', fitcheckProfile: buildProfile({ gender: 'male', height: '175', weight: '70', preferredFit: 'regular', measurements: {} }).profile }
+  const ctx = {
+    console, URL, setTimeout, __detect: detect,
+    document: { querySelector: $, createElement: el, createElementNS: el },
+    fetch: () => { throw new Error('외부로 보내면 안 돼요') },
+    addEventListener: (t, f) => { winOn[t] = f },
+    chrome: { storage: { local: { get: (_, cb) => cb(saved), set() {} } } },
+    __fcTryOn: { category: 'top', name: '긴팔 티셔츠', size: 'M', sizes: FIT_CHART, garment: 'https://img.example/a.jpg' },
+  }
+  ctx.window = ctx
+  ctx.globalThis = ctx
+  vm.runInNewContext(out.outputFiles[0].text, ctx)
+  const settle = () => new Promise((r) => setTimeout(r, 20))
+  await settle()
+  return { msg: () => $('.fitmsg').textContent, drawn: () => $('.fitfig svg').children.length > 0, tapSize: async (i) => { $('.sizes').children[i].click(); await settle() }, online: async () => { winOn.online?.(); await settle() } }
+}
+
+await atest('모바일 입어 보기: 인터넷 문제로 사진 분석이 실패하면 저장해 두지 않고, 다시 연결되거나 사이즈를 누르면 다시 분석한다', async () => {
+  let offline = true
+  let calls = 0
+  const good = fakePose({ armGap: 260 })
+  const detect = async () => {
+    calls += 1
+    if (offline) throw new TypeError('Failed to fetch dynamically imported module')
+    return good
+  }
+  const a = await openTryOnSheet(detect)
+  assert.equal(calls, 1)
+  assert.match(a.msg(), /인터넷 연결/)
+  await a.tapSize(0)
+  assert.equal(calls, 2, '사이즈를 누르면 다시 분석해요')
+  offline = false
+  await a.online()
+  assert.equal(calls, 3, '다시 연결되면 스스로 다시 분석해요')
+  assert.ok(a.drawn() && /어림 윤곽이에요/.test(a.msg()), a.msg())
+  await a.tapSize(2)
+  await a.online()
+  assert.equal(calls, 3, '성공한 분석은 다시 하지 않아요')
+  // 사람이 안 보이는 사진은 다시 해도 같으니 한 번만 분석해요
+  calls = 0
+  const b = await openTryOnSheet(async () => { calls += 1; return { ...good, landmarks: null } })
+  await b.tapSize(0)
+  await b.online()
+  assert.equal(calls, 1)
+  assert.ok(!b.drawn())
+})
+
 console.log(`\n${passed}개 통과`)
