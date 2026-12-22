@@ -6,7 +6,7 @@ import { readGarment, drawSizeCompare, fitForCompare, COMPARE_NOTE } from '../li
 
 const SLEEVELESS_NOTE = '민소매·조끼는 아직 크기 비교용 그림을 그리지 못해요.'
 
-export default function SizeCompare({ photo, garmentImage, category, name = '', outline }) {
+export default function SizeCompare({ photo, garmentImage, category, name = '', chart = null, outline }) {
   const { fit, pose, size, sizes, setSize, note } = outline
   const joints = pose?.joints || null
   const sleeveless = !!fit?.kind?.sleeveless
@@ -31,14 +31,14 @@ export default function SizeCompare({ photo, garmentImage, category, name = '', 
         })
         if (read.retry && garmentRef.current === mine) garmentRef.current = null
         if (!alive) return
-        done(read.ok ? await drawSizeCompare({ photo, read, fit: fitForCompare({ fit, measures: outline.measures, body: outline.body, pose, category, name }), pose }) : read)
+        done(read.ok ? await drawSizeCompare({ photo, read, fit: fitForCompare({ fit, measures: outline.measures, body: outline.body, pose, category, name }), pose, chart, category }) : read)
       } catch {
         done({ reason: '크기 비교용 그림을 만들지 못했어요. 사진을 바꾸거나 잠시 뒤 다시 해 주세요.' })
       }
     })()
     return () => { alive = false }
     // pose는 렌더마다 새 객체라 관절(joints)로 바뀐 것을 알아봐요
-  }, [photo, garmentImage, category, fit, joints, sleeveless])
+  }, [photo, garmentImage, category, chart, fit, joints, sleeveless])
 
   // 앞 사이즈·앞 사진으로 만든 그림은 새 사이즈 이름 아래에 보여주지 않아요
   const now = made && made.fit === fit && made.joints === joints && made.garmentImage === garmentImage ? made : null

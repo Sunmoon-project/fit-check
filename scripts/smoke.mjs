@@ -7275,6 +7275,421 @@ test('옷 붙이기(garmentPaste): 바탕과 색이 비슷한 옷도 찾고, 여
   assert.match(GP.garmentFeatures(two).reason, /여러 벌/)
 })
 
+// 무늬 크기 지키기(fabricSheet, 기본 꺼짐)
+const FS = await import('../src/lib/fabricSheet.js').catch(() => ({}))
+const GP_STRIPE_PX = 16
+// 몸판·소매에 가로 줄무늬(반복 16px). 밑단 띠·뒷목·소매 끝 초록은 그대로예요
+const stripedGarment = () => {
+  const g = flatGarment()
+  for (let i = 0; i < GP_W * GP_H; i++) if (g.data[i * 4] === 200 && Math.floor(i / GP_W) % GP_STRIPE_PX < 6) g.data.set([240, 230, 210], i * 4)
+  return g
+}
+const fabricOf = (garment, lengthCm = 69) => GP.garmentFabric({ garment, features: GP.garmentFeatures(garment), lengthCm })
+// 몸판 가운데 세로줄에서 줄무늬가 시작하는 자리들의 평균 간격(cm)
+const stripeCm = (r, x = 250) => {
+  const starts = []
+  const pale = (y) => r.data[(y * 500 + x) * 4 + 1] > 135
+  for (let y = 330; y < 520; y++) if (pale(y) && !pale(y - 1)) starts.push(y)
+  return ((starts.at(-1) - starts[0]) / (starts.length - 1)) * FIT_CM_PER_PX
+}
+
+test('무늬 크기 지키기(fabricSheet): 켜면 S와 XXL의 줄 간격(cm)이 원래 옷 그림과 같고, 끄면 사이즈만큼 늘어난다', () => {
+  const garment = stripedGarment()
+  const fabric = fabricOf(garment)
+  const lm = GP.garmentFeatures(garment).lm
+  const want = (GP_STRIPE_PX * 69) / (lm.hemY - lm.top + 1)
+  const [on, off] = [fabric, null].map((f) => [FIT_CHART.S, GP_XXL].map((m) => stripeCm(pasteOf(m, { paste: { garment, fabric: f } }))))
+  for (const cm of on) assert.ok(Math.abs(cm / want - 1) < 0.02, `켬 ${on} 원래 ${want}`)
+  assert.ok(off[1] / off[0] > 1.1, `끔 ${off}`)
+})
+
+test('무늬 크기 지키기(fabricSheet): 켜도 옷 모양(알파)은 꺼짐과 완전히 같고, 밑단 띠·소매 끝은 옷 끝에 그대로 붙어 있다', () => {
+  const garment = stripedGarment()
+  const fabric = fabricOf(garment)
+  assert.ok(Math.abs(fabric.trimCm.hem - 20 * fabric.srcCm) < 0.6, `밑단 띠 ${fabric.trimCm.hem}`)
+  for (const [k, m, name] of GP_SHAPES) {
+    const opt = (f) => ({ ...(name ? { name } : {}), paste: { garment, fabric: f, person: gpRoundPerson() } })
+    const [on, off] = [pasteOf(m, opt(fabric)), pasteOf(m, opt(null))]
+    assert.ok(on.ok && off.ok, on.reason || off.reason)
+    assert.deepEqual(on.alpha, off.alpha, `${k} 옷 모양`)
+    const fit = fitOf(m, name ? { name } : {})
+    assert.ok(gpNear(on, 250, fit.parts.hemY - 5, [30, 50, 200]), `${k} 밑단 띠`)
+    // 원단에 바탕(흰색)이나 빈 색(검정)이 섞이지 않아요: 몸판 안쪽은 두 줄 색 사이에만 있어요
+    for (let y = 330; y < 480; y++) for (let x = 215; x < 285; x++) {
+      const i = (y * 500 + x) * 4
+      if (on.alpha[y * 500 + x] === 1) assert.ok(on.data[i] >= 195 && on.data[i] <= 245 && on.data[i + 2] >= 45 && on.data[i + 2] <= 215, `${k} ${x},${y} ${on.data.slice(i, i + 3)}`)
+    }
+  }
+})
+
+test('무늬 크기 지키기(fabricSheet): 기준 총장은 사이즈표 총장의 가운데 값이고, 없으면 원단을 만들지 않아 기존 방식과 픽셀까지 같다', () => {
+  assert.equal(FS.referenceLengthCm(FIT_CHART), 69)
+  assert.equal(FS.referenceLengthCm({ S: { topLength: 64 }, XXL: { topLength: 76 } }), 70, '짝수면 가운데 둘의 평균')
+  assert.equal(FS.referenceLengthCm({ S: { outerLength: 70, topLength: 60 } }, 'outer'), 70)
+  assert.equal(FS.referenceLengthCm({ S: { topLength: 66 }, M: { topLength: 690 }, L: { topLength: 72 } }), 69, '단위가 틀린 값은 빼요')
+  for (const c of [null, {}, { M: { shoulder: 46 } }, { M: { topLength: 0 } }, { M: null }]) assert.equal(FS.referenceLengthCm(c), null)
+  const garment = stripedGarment()
+  const features = GP.garmentFeatures(garment)
+  for (const lengthCm of [null, undefined, NaN, 0, 700]) assert.equal(GP.garmentFabric({ garment, features, lengthCm }), null)
+  assert.equal(GP.garmentFabric({ garment, features: { ok: false }, lengthCm: 69 }), null)
+  const read = { garment, features }
+  assert.equal(FM.KEEP_FABRIC_SCALE, false, '기본 꺼짐')
+  assert.equal(SCI.fabricFor(read, FIT_CHART, 'top'), null, '꺼져 있으면 만들지 않아요')
+  assert.equal(SCI.fabricFor(read, { M: { shoulder: 46 } }, 'top', true), null, '총장이 없으면 만들지 않아요')
+  const made = SCI.fabricFor(read, FIT_CHART, 'top', true)
+  assert.ok(made)
+  assert.equal(SCI.fabricFor(read, FIT_CHART, 'top', true), made, '사이즈를 바꿔도 다시 만들지 않아요')
+  assert.deepEqual(pasteOf(GP_XXL, { paste: { garment, fabric: null } }).data, pasteOf(GP_XXL, { paste: { garment } }).data)
+})
+
+test('무늬 크기 지키기(fabricSheet): 반복이 없는 그림도 크기를 지키고, 고른 색 밑단은 옷 끝에 붙여 두며, 원단 계산은 붙이기 한 장보다 크게 오래 걸리지 않는다', () => {
+  // 민무늬 옷 가슴에 초록 네모(60×60px)
+  const garment = flatGarment()
+  for (let y = 200; y < 260; y++) for (let x = 170; x < 230; x++) garment.data.set([20, 160, 60], (y * GP_W + x) * 4)
+  const fabric = fabricOf(garment)
+  assert.deepEqual(fabric.sheets.body.period, [])
+  const height = (r) => {
+    let n = 0
+    for (let y = 260; y < 560; y++) if (gpNear(r, 250, y, [20, 160, 60])) n++
+    return n * FIT_CM_PER_PX
+  }
+  const [s, xxl] = [FIT_CHART.S, GP_XXL].map((m) => height(pasteOf(m, { paste: { garment, fabric } })))
+  assert.ok(Math.abs(s - 60 * fabric.srcCm) < 0.6 && Math.abs(s - xxl) < 0.4, `${s} ${xxl} 원래 ${60 * fabric.srcCm}`)
+  // 6차 실험 코드는 원단 계산이 붙이기의 7배를 넘었어요. 컴퓨터 빠르기에 덜 흔들리게 같은 자리에서 잰 붙이기 시간과 견줘요
+  const time = (f) => Math.min(...[0, 1, 2].map(() => {
+    const t = performance.now()
+    f()
+    return performance.now() - t
+  }))
+  const striped = stripedGarment()
+  const paste = time(() => pasteOf(GP_XXL, { paste: { garment: striped } }))
+  const make = time(() => fabricOf(striped))
+  assert.ok(make < paste * 3, `원단 ${make.toFixed(0)}ms 붙이기 ${paste.toFixed(0)}ms`)
+})
+
+test('무늬 크기 지키기(fabricSheet): 줄무늬와 같은 색인 밑단 띠는 큰 사이즈에서도 띠 폭 그대로이고, 가는 줄은 이어 채운 곳까지 간격이 같다', () => {
+  const lines = (period, wide, hem = null) => {
+    const g = flatGarment()
+    for (let i = 0; i < GP_W * GP_H; i++) {
+      const y = Math.floor(i / GP_W)
+      const band = y >= 410 && g.data[i * 4] === 30
+      if (band && hem) g.data.set(hem, i * 4)
+      else if ((band || g.data[i * 4] === 200) && y % period < wide) g.data.set([240, 230, 210], i * 4)
+      else if (band) g.data.set([200, 40, 50], i * 4)
+    }
+    return g
+  }
+  const long = { ...GP_XXL, topLength: 80 }
+  const hemY = Math.floor(fitOf(long).parts.hemY)
+  const pale = (r, y) => r.data[(y * 500 + 250) * 4 + 1] > 135
+  const same = lines(16, 6, [240, 230, 210])
+  const r = pasteOf(long, { paste: { garment: same, fabric: fabricOf(same) } })
+  let n = 0
+  while (pale(r, hemY - 3 - n)) n++
+  assert.ok(n * FIT_CM_PER_PX < 6, `띠 ${(n * FIT_CM_PER_PX).toFixed(1)}cm`)
+  const thin = lines(8, 4)
+  const t = pasteOf(long, { paste: { garment: thin, fabric: fabricOf(thin) } })
+  const starts = []
+  for (let y = 330; y < hemY - 3; y++) if (pale(t, y) && !pale(t, y - 1)) starts.push(y)
+  const gaps = starts.slice(1).map((y, i) => y - starts[i])
+  assert.ok(gaps.length > 30 && Math.max(...gaps) - Math.min(...gaps) <= 2, gaps.join())
+})
+
+test('무늬 크기 지키기(fabricSheet): 팔이 몸 앞을 지나거나 많이 굽어도 소매 원단이 섞이거나 뒤집히지 않고, 몸판이 민무늬여도 소매 무늬를 찾는다', () => {
+  // 왼 소매만 초록: 몸 가운데를 넘어가도 초록이어야 해요
+  const green = flatGarment()
+  for (let i = 0; i < GP_W * GP_H; i++) if (i % GP_W < 112 && green.data[i * 4] === 200) green.data.set([20, 160, 60], i * 4)
+  const joints = { ...fitJoints(), elbowL: { x: 170, y: 390 }, wristL: { x: 330, y: 400 } }
+  const fit = fitOf(FIT_CHART.M, { joints })
+  const [on, off] = [fabricOf(green), null].map((fabric) => pasteOf(FIT_CHART.M, { paste: { garment: green, fabric, fit, joints, person: null } }))
+  assert.ok(on.ok, on.reason)
+  let [crossed, kept] = [0, 0]
+  for (let y = 330; y < 460; y++) for (let x = 256; x < 340; x++) if (gpNear(off, x, y, [20, 160, 60])) {
+    crossed++
+    if (gpNear(on, x, y, [20, 160, 60])) kept++
+  }
+  assert.ok(crossed > 200, `가운데를 넘은 소매 ${crossed}`)
+  assert.ok(kept > crossed * 0.97, `${kept}/${crossed}`)
+  // 아래팔을 위로 접은 팔: 진행 방향의 같은 쪽은 팔 끝까지 같은 부호예요
+  const at = FS.armAxis([{ x: 100, y: 0 }, { x: 100, y: 300 }, { x: 160, y: 20 }], { x: 40, y: 8 }, (cm) => cm / FIT_CM_PER_PX)
+  assert.equal(at(90, 120, [])[4], at(146, 140, [])[4], '바깥쪽 부호')
+  // 민무늬 몸판 + 줄무늬 소매
+  const mixed = flatGarment()
+  for (let i = 0; i < GP_W * GP_H; i++) if ((i % GP_W < 112 || i % GP_W > 288) && mixed.data[i * 4] === 200 && Math.floor(i / GP_W) % 12 < 5) mixed.data.set([240, 230, 210], i * 4)
+  const f = fabricOf(mixed)
+  assert.deepEqual(f.sheets.body.period, [])
+  for (const s of f.sheets.sleeves) assert.ok(s.period.length > 0, '소매 반복')
+})
+
+test('무늬 크기 지키기(fabricSheet): 굽은 팔에서도 소매 무늬가 제자리에 있고, 아주 짧은 소매가 검어지지 않으며, 지퍼·큰 그림을 반복 무늬로 보지 않는다', () => {
+  // 소매의 몸 쪽 절반만 초록: 팔을 접거나(소매 띠는 곧음) 옆으로 뻗어도(소매 띠는 굽음) 기존 붙이기와 같은 쪽에 있어요
+  const half = flatGarment()
+  for (let i = 0; i < GP_W * GP_H; i++) {
+    const [x, y] = [i % GP_W, Math.floor(i / GP_W)]
+    const mid = 136 - ((y - 80) * 86) / 267
+    if (half.data[i * 4] === 200 && x < 112 && x > mid) half.data.set([20, 160, 60], i * 4)
+  }
+  for (const [name, wristL, arm] of [['접음', { x: 275, y: 390 }, 60], ['옆으로', { x: 20, y: 400 }, 36]]) {
+    const joints = { ...fitJoints(), wristL }
+    const m = { ...FIT_CHART.M, arm }
+    const fit = fitOf(m, { joints })
+    const [on, off] = [fabricOf(half), null].map((fabric) => pasteOf(m, { paste: { garment: half, fabric, fit, joints, person: null } }))
+    assert.ok(on.ok, on.reason)
+    let [n, moved] = [0, 0]
+    for (let y = 230; y < 480; y++) for (let x = 60; x < 340; x++) if (gpNear(off, x, y, [20, 160, 60])) {
+      n++
+      if (!gpNear(on, x, y, [20, 160, 60])) moved++
+    }
+    assert.ok(n > 1000 && moved < n * 0.3, `${name} ${moved}/${n}`)
+  }
+  // 캡 소매: 원단으로 쓸 자리가 하나도 없으면 기존 색 그대로예요
+  const cap = { width: GP_W, height: GP_H, data: new Uint8ClampedArray(GP_W * GP_H * 4).fill(255) }
+  const shape = FM.fillPolygon(new Uint8Array(GP_W * GP_H), GP_W, GP_H, [[160, 60], [110, 80], [86, 150], [108, 160], [112, 140], [112, 430], [288, 430], [288, 140], [292, 160], [314, 150], [290, 80], [240, 60]].map(([x, y]) => ({ x, y })))
+  for (let i = 0; i < shape.length; i++) if (shape[i]) cap.data.set([200, 40, 50, 255], i * 4)
+  assert.ok(GP.garmentFeatures(cap).ok, GP.garmentFeatures(cap).reason)
+  const tee = { shoulder: 46, chest: 106, topLength: 69, arm: 20 }
+  const r = pasteOf(tee, { name: '반팔 티셔츠', paste: { garment: cap, fabric: fabricOf(cap), person: null } })
+  assert.ok(r.ok, r.reason)
+  let dark = 0
+  for (let p = 0; p < r.alpha.length; p++) if (r.alpha[p] === 1 && r.data[p * 4] < 150) dark++
+  assert.equal(dark, 0, '검은 픽셀')
+  // 가운데 지퍼: 큰 사이즈에서도 밑단까지 이어져요. 큰 동그라미 그림은 반복이 아니에요
+  const zip = flatGarment()
+  const disc = flatGarment()
+  for (let i = 0; i < GP_W * GP_H; i++) {
+    const [x, y] = [i % GP_W, Math.floor(i / GP_W)]
+    for (const g of [zip, disc]) if (y >= 410 && g.data[i * 4] === 30) g.data.set([200, 40, 50], i * 4)
+    if (y > 80 && zip.data[i * 4] === 200 && Math.abs(x - 200) <= 2) zip.data.set([240, 230, 210], i * 4)
+    if (Math.hypot(x - 200, y - 220) < 70) disc.data.set([240, 230, 210], i * 4)
+  }
+  const long = { ...GP_XXL, topLength: 80 }
+  const z = pasteOf(long, { paste: { garment: zip, fabric: fabricOf(zip) } })
+  for (let y = 300; y < Math.floor(fitOf(long).parts.hemY) - 3; y++) assert.ok([248, 249, 250, 251, 252].some((x) => z.data[(y * 500 + x) * 4 + 1] > 120), `지퍼가 끊김 ${y}`)
+  const d = fabricOf(disc)
+  assert.deepEqual(d.sheets.body.period, [])
+  assert.equal(d.trimCm.hem, FS.FABRIC.SEAM_CM)
+})
+
+test('무늬 크기 지키기(fabricSheet): 밑단 가까운 로고는 큰 사이즈에서도 한 번만 나오고, 세로 줄무늬의 반복 간격은 정확하다', () => {
+  // 밑단 띠 없는 옷 + 초록 로고(y0~y1). striped면 가로 줄무늬 위에
+  const logo = (y0, y1, striped) => {
+    const g = flatGarment()
+    for (let i = 0; i < GP_W * GP_H; i++) {
+      const [x, y] = [i % GP_W, Math.floor(i / GP_W)]
+      if (y >= 410 && g.data[i * 4] === 30) g.data.set([200, 40, 50], i * 4)
+      if (striped && g.data[i * 4] === 200 && y % 16 < 6) g.data.set([240, 230, 210], i * 4)
+      if (x >= 185 && x < 215 && y >= y0 && y < y1) g.data.set([20, 160, 60], i * 4)
+    }
+    return g
+  }
+  for (const [name, y0, y1, striped, topLength] of [['밑단에 걸친 로고', 408, 422, false, 76], ['밑단 위 로고', 370, 403, false, 85], ['줄무늬 위 로고', 380, 406, true, 80]]) {
+    const garment = logo(y0, y1, striped)
+    const fabric = fabricOf(garment)
+    const r = pasteOf({ ...GP_XXL, topLength }, { paste: { garment, fabric } })
+    assert.ok(r.ok, r.reason)
+    let [runs, n] = [0, 0]
+    for (let y = 300; y < 760; y++) if (gpNear(r, 250, y, [20, 160, 60])) {
+      n++
+      if (!gpNear(r, 250, y - 1, [20, 160, 60])) runs++
+    }
+    assert.equal(runs, 1, `${name} ${runs}번`)
+    assert.ok(Math.abs(n * FIT_CM_PER_PX - (y1 - y0) * fabric.srcCm) < 0.6, `${name} ${n}px`)
+  }
+  for (const period of [8, 16, 20]) {
+    const g = flatGarment()
+    for (let i = 0; i < GP_W * GP_H; i++) if (g.data[i * 4] === 200 && (i % GP_W) % period < period / 2) g.data.set([240, 230, 210], i * 4)
+    const found = fabricOf(g).sheets.body.period.filter((v) => !v.along)
+    assert.ok(found.length > 0, `${period}px 세로 줄`)
+    for (const v of found) assert.ok(Math.abs(v.x / period - Math.round(v.x / period)) < 0.005, `${period}px ${v.x}`)
+  }
+})
+
+test('무늬 크기 지키기(fabricSheet): 주름 그늘·지퍼·어깨 배색은 로고로 보지 않고, 지퍼가 있는 옷의 로고도 한 번만 나온다', () => {
+  const draw = (paint) => {
+    const g = flatGarment()
+    for (let i = 0; i < GP_W * GP_H; i++) {
+      const [x, y] = [i % GP_W, Math.floor(i / GP_W)]
+      if (y >= 410 && g.data[i * 4] === 30) g.data.set([200, 40, 50], i * 4)
+      const c = g.data[i * 4] === 200 && paint(x, y)
+      if (c) g.data.set(c, i * 4)
+    }
+    return g
+  }
+  // 회색 옷 밑단의 진한 주름 그늘(색조는 같고 어둡기만 함): 재봉선은 그대로 밑단에 붙어 있어요
+  const shade = fabricOf(draw((x, y) => (y > 380 && [560, 603, 690].some((s) => Math.abs(x + y - s) < 5) ? [118, 119, 121] : [178, 180, 183])))
+  assert.equal(shade.trimCm.hem, FS.FABRIC.SEAM_CM)
+  // 지퍼 + 옆 로고
+  const zip = draw((x, y) => (y > 80 && Math.abs(x - 200) <= 2 ? [240, 230, 210] : x >= 258 && x < 280 && y >= 250 && y < 280 ? [20, 160, 60] : null))
+  const wide = { shoulder: 54, chest: 150, topLength: 76, arm: 25 }
+  const r = pasteOf(wide, { name: '반팔 티셔츠', paste: { garment: zip, fabric: fabricOf(zip), person: null } })
+  assert.ok(r.ok, r.reason)
+  let most = 0
+  for (let y = 380; y < 620; y++) {
+    let runs = 0
+    for (let x = 252; x < 420; x++) if (gpNear(r, x, y, [20, 160, 60]) && !gpNear(r, x - 1, y, [20, 160, 60])) runs++
+    most = Math.max(most, runs)
+  }
+  assert.equal(most, 1, `로고 ${most}개`)
+  // 어깨·소매 윗부분이 남색인 배색: 몸판과 소매 사이에 바탕색 틈이 생기지 않아요
+  const navy = draw((x, y) => (y < 130 ? [30, 50, 200] : null))
+  const yoke = { shoulder: 54, chest: 130, topLength: 76, arm: 64 }
+  const [on, off] = [fabricOf(navy), null].map((fabric) => pasteOf(yoke, { paste: { garment: navy, fabric, person: null } }))
+  let [n, red] = [0, 0]
+  for (let y = 225; y < 275; y++) for (let x = 130; x < 370; x++) if (off.alpha[y * 500 + x] === 1 && gpNear(off, x, y, [30, 50, 200])) {
+    n++
+    if (gpNear(on, x, y, [200, 40, 50])) red++
+  }
+  assert.ok(n > 1000 && red < n * 0.03, `틈 ${red}/${n}`)
+})
+
+test('무늬 크기 지키기(fabricSheet): 밑단 라벨·줄, 가슴 띠, 소매 띠, 줄무늬 옷의 지퍼가 큰 사이즈에서 늘거나 끊기지 않는다', () => {
+  const RED = [200, 40, 50]
+  const CREAM = [240, 230, 210]
+  const draw = (paint) => {
+    const g = flatGarment()
+    for (let i = 0; i < GP_W * GP_H; i++) {
+      const [x, y] = [i % GP_W, Math.floor(i / GP_W)]
+      if (y >= 410 && g.data[i * 4] === 30) g.data.set(RED, i * 4)
+      const c = (g.data[i * 4] === 200 || g.data[i * 4] === 20) && paint(x, y)
+      if (g.data[i * 4] === 20) g.data.set(RED, i * 4)
+      if (c) g.data.set(c, i * 4)
+    }
+    return g
+  }
+  const big = { shoulder: 54, chest: 130, topLength: 78, arm: 66 }
+  const make = (garment, m = big, extra = {}) => pasteOf(m, { paste: { garment, fabric: fabricOf(garment), person: null, ...extra } })
+  const column = (r, x, y0, y1) => {
+    const runs = []
+    for (let y = y0; y < y1; y++) {
+      const on = r.data[(y * 500 + x) * 4 + 1] > 135
+      if (on && !(y > y0 && r.data[((y - 1) * 500 + x) * 4 + 1] > 135)) runs.push({ y, n: 0 })
+      if (on) runs.at(-1).n++
+    }
+    return runs
+  }
+  const hem = Math.floor(fitOf(big).parts.hemY) - 3
+  // 밑단에 붙은 라벨(약 5cm): 밑단에 붙어 있고 하나예요
+  const patch = column(make(draw((x, y) => (y >= 402 && Math.abs(x - 200) < 16 ? CREAM : null))), 250, 300, hem)
+  assert.ok(patch.length === 1 && patch[0].y + patch[0].n === hem && patch[0].n * FIT_CM_PER_PX < 8, JSON.stringify(patch))
+  // 밑단 위 장식 줄 두 개
+  const two = draw((x, y) => ((y >= 400 && y < 405) || (y >= 413 && y < 418) ? CREAM : null))
+  assert.equal(column(make(two), 250, 300, hem).length, 2)
+  assert.equal(column(make(two, FIT_CHART.S), 250, 300, Math.floor(fitOf(FIT_CHART.S).parts.hemY) - 3).length, 2)
+  // 가슴 띠: 몸판 가운데와 옆에서 높이가 같아요
+  const band = make(draw((x, y) => (y >= 240 && y < 270 && x > 108 && x < 292 ? CREAM : null)))
+  const [mid, side] = [250, 178].map((x) => column(band, x, 330, 520)[0].y)
+  assert.ok(Math.abs(mid - side) <= 2, `띠 높이 ${mid} ${side}`)
+  // 소매 띠: 소매마다 하나
+  const cuff = draw((x, y) => (y >= 250 && y < 264 && (x < 100 || x > 300) ? CREAM : null))
+  const r = make(cuff)
+  const area = (q) => {
+    let n = 0
+    for (let y = 380; y < 620; y++) for (let x = 60; x < 185; x++) if (gpNear(q, x, y, CREAM)) n++
+    return n
+  }
+  assert.ok(area(r) < area(make(cuff, big, { fabric: null })) * 1.3, `소매 띠 넓이 ${area(r)}`)
+  // 줄무늬 옷의 검은 지퍼는 밑단까지 이어져요
+  const zip = make(draw((x, y) => (y > 85 && Math.abs(x - 200) <= 3 ? [20, 20, 24] : y % 16 < 6 ? CREAM : null)))
+  for (let y = 300; y < hem; y++) assert.ok([248, 249, 250, 251, 252].some((x) => zip.data[(y * 500 + x) * 4] < 90), `지퍼가 끊김 ${y}`)
+})
+
+test('무늬 크기 지키기(fabricSheet): 결이 있는 민무늬는 이어 채운 곳에 줄 자국이 없고, 드문드문한 무늬와 소매 줄무늬도 이어진다', () => {
+  let seed = 7
+  const rand = () => (seed = (Math.imul(seed, 1664525) + 1013904223) >>> 0) / 2 ** 32
+  const draw = (paint) => {
+    const g = flatGarment()
+    for (let i = 0; i < GP_W * GP_H; i++) {
+      if (g.data[i * 4] === 30 || g.data[i * 4] === 20) g.data.set([200, 40, 50], i * 4)
+      if (g.data[i * 4] === 200) g.data.set(paint(i % GP_W, Math.floor(i / GP_W)), i * 4)
+    }
+    return g
+  }
+  const big = { shoulder: 54, chest: 124, topLength: 80, arm: 64 }
+  const make = (garment) => pasteOf(big, { paste: { garment, fabric: fabricOf(garment), person: null } })
+  // 결(±15 잡티): 밑단 위 이어 채운 곳에서 위아래 이웃이 같은 색인 픽셀이 드물어요
+  const r = make(draw(() => [90, 110, 160].map((v) => v + Math.round(rand() * 30 - 15))))
+  const same = (y0, y1) => {
+    let [n, k] = [0, 0]
+    for (let y = y0; y < y1; y++) for (let x = 200; x < 300; x++) {
+      n++
+      if (Math.abs(r.data[(y * 500 + x) * 4] - r.data[((y + 2) * 500 + x) * 4]) < 1) k++
+    }
+    return k / n
+  }
+  const hem = Math.floor(fitOf(big).parts.hemY)
+  assert.ok(same(hem - 60, hem - 30) < 0.4, `줄 자국 ${same(hem - 60, hem - 30)}`)
+  // 불규칙한 점무늬: 이어 채운 곳에도 점이 있어요
+  const dots = Array.from({ length: 170 }, () => [rand() * GP_W, 60 + rand() * 380])
+  const d = make(draw((x, y) => (dots.some(([a, b]) => Math.hypot(x - a, y - b) < 6) ? [20, 60, 160] : [230, 200, 60])))
+  let blue = 0
+  for (let y = hem - 60; y < hem - 5; y++) for (let x = 190; x < 310; x++) if (gpNear(d, x, y, [20, 60, 160])) blue++
+  assert.ok(blue > 150, `점 ${blue}`)
+  // 반복 간격이 하나만 잡힌 줄무늬: 결 방향으로 이어요
+  const wavy = fabricOf(draw((x, y) => ((y + 3 * Math.sin(x / 23)) % 24 < 10 ? [240, 230, 210] : [200, 40, 50])))
+  for (const s of [wavy.sheets.body, ...wavy.sheets.sleeves]) if (s.period.length === 1) assert.ok(s.shifts.some(([dx, dy]) => Math.abs(dx * s.period[0].y - dy * s.period[0].x) > 1), '결 방향 이동')
+})
+
+test('무늬 크기 지키기(fabricSheet): 반팔처럼 작은 조각도 민무늬로 알아보고, 가슴 띠 하나뿐인 옷의 소매 주름을 반복 무늬로 보지 않는다', () => {
+  const RED = [200, 40, 50]
+  const tee = (paint) => {
+    const g = { width: GP_W, height: GP_H, data: new Uint8ClampedArray(GP_W * GP_H * 4).fill(255) }
+    const m = FM.fillPolygon(new Uint8Array(GP_W * GP_H), GP_W, GP_H, [[160, 60], [110, 80], [62, 170], [106, 194], [112, 180], [112, 430], [288, 430], [288, 180], [294, 194], [338, 170], [290, 80], [240, 60]].map(([x, y]) => ({ x, y })))
+    for (let i = 0; i < m.length; i++) if (m[i]) g.data.set([...(paint(i % GP_W, Math.floor(i / GP_W)) || RED), 255], i * 4)
+    return g
+  }
+  const logo = tee((x, y) => (Math.hypot(x - 92, y - 150) < 8 ? [240, 230, 210] : null))
+  for (const g of [tee(() => null), logo]) assert.deepEqual(fabricOf(g).sheets.sleeves.map((s) => [s.extend, s.period.length]), [[true, 0], [true, 0]])
+  // 몸판은 세로로 이어지는 결(along)만 있고, 소매는 주름 그늘뿐이에요
+  const g = flatGarment()
+  for (let i = 0; i < GP_W * GP_H; i++) {
+    const [x, y] = [i % GP_W, Math.floor(i / GP_W)]
+    if (g.data[i * 4] === 30 || g.data[i * 4] === 20) g.data.set(RED, i * 4)
+    if (g.data[i * 4] !== 200) continue
+    if (x > 112 && x < 288) { if ([125, 158, 171, 214, 226, 263].some((v) => Math.abs(x - v) < 4)) g.data.set([240, 230, 210], i * 4) } else if (y % 30 < 9) g.data.set([150, 30, 38], i * 4)
+  }
+  const f = fabricOf(g)
+  assert.ok(f.sheets.body.period.length && f.sheets.body.period.every((v) => v.along), JSON.stringify(f.sheets.body.period))
+  for (const s of f.sheets.sleeves) assert.ok(s.period.every((v) => v.along), JSON.stringify(s.period))
+})
+
+test('무늬 크기 지키기(fabricSheet): 옆선 라벨·배색 줄은 큰 사이즈에서도 폭 그대로이고, 한 방향으로만 반복되는 점무늬도 끝까지 이어진다', () => {
+  const GREEN = [20, 160, 60]
+  const draw = (paint) => {
+    const g = flatGarment()
+    for (let i = 0; i < GP_W * GP_H; i++) {
+      if (g.data[i * 4] === 30 || g.data[i * 4] === 20) g.data.set([200, 40, 50], i * 4)
+      const [x, y] = [i % GP_W, Math.floor(i / GP_W)]
+      if (g.data[i * 4] === 200 && x >= 112 && x <= 288 && paint(x, y)) g.data.set(GREEN, i * 4)
+    }
+    return g
+  }
+  const big = { shoulder: 54, chest: 134, topLength: 80, arm: 64 }
+  const make = (g) => pasteOf(big, { paste: { garment: g, fabric: fabricOf(g), person: null } })
+  const row = (r, y) => {
+    let n = 0
+    for (let x = 0; x < 500; x++) if (gpNear(r, x, y, GREEN)) n++
+    return n * FIT_CM_PER_PX
+  }
+  const cm = 69 / 370 // 옷 그림 1px
+  const widest = (r) => Math.max(...[-250, -150, -90, -30].map((k) => row(r, Math.floor(fitOf(big).parts.hemY) + k)))
+  const [label, both] = [make(draw((x) => x >= 270)), make(draw((x) => x < 124 || x > 276))]
+  assert.ok(widest(label) > 1 && widest(label) < 19 * cm * 1.15, `라벨 폭 ${widest(label)}`)
+  assert.ok(widest(both) > 1 && widest(both) < 25 * cm * 1.15, `옆줄 폭 ${widest(both)}`)
+  // 옷을 가로지르는 띠는 옆으로 그대로 이어요
+  const band = make(draw((x, y) => y >= 240 && y < 270))
+  assert.ok(Math.max(...Array.from({ length: 200 }, (_, i) => row(band, 330 + i))) > 29, '가슴 띠')
+  // 가로로만 반복되는 점(줄 간격은 불규칙)
+  const rows = [90, 118, 171, 196, 243, 262, 311, 338, 389]
+  const dots = draw((x, y) => rows.some((v) => Math.hypot((((x - 120) % 40) + 40) % 40 - 20, y - v) < 7))
+  const f = fabricOf(dots).sheets.body
+  assert.equal(f.period.length, 1, JSON.stringify(f.period))
+  const d = make(dots)
+  let n = 0
+  const hem = Math.floor(fitOf(big).parts.hemY)
+  for (let y = hem - 50; y < hem - 4; y++) n += row(d, y)
+  assert.ok(n / 46 > 2, `이어 채운 곳의 점 ${n / 46}`)
+})
+
 test('크기 비교용 그림: 얼굴과 팔이 함께 보일 때만 모델 착용 사진으로 본다 (펼친 옷도 얼굴·어깨가 잡힐 때가 있다)', () => {
   const lm = (v) => Array.from({ length: 33 }, (_, i) => ({ visibility: v[i] ?? 0 }))
   assert.equal(SCI.wornByPerson(null), false)
@@ -7311,7 +7726,7 @@ await atest('크기 비교용 그림 스위치: 기본은 꺼져 있어 웹 입�
     return [].concat(r)[0].output[0].code.replace(/^\s*\/\/.*$/gm, '')
   }
   const [off, on] = await Promise.all([bundle(false), bundle(true)])
-  for (const t of ['크기 비교용', '실제로 입은 모습과 다를 수 있어요', 'AI 합성 아님', 'garmentFeatures', 'pasteGarment']) {
+  for (const t of ['크기 비교용', '실제로 입은 모습과 다를 수 있어요', 'AI 합성 아님', 'garmentFeatures', 'pasteGarment', 'buildFabric']) {
     assert.ok(!off.includes(t), `꺼짐: ${t} 없음`)
     assert.ok(on.includes(t), `켜짐: ${t}`)
   }
@@ -7322,7 +7737,7 @@ await atest('크기 비교용 그림 스위치: 기본은 꺼져 있어 웹 입�
   // 옷장에 담는 사진은 AI 결과뿐이에요(비교 그림을 입은 모습으로 저장하지 않음)
   assert.ok(readFileSync('src/components/TryOnPanel.jsx', 'utf8').includes("captureRef.current = async () => (ai.image ? { image: ai.image, kind: 'ai' } : { image: null, kind: null })"))
   // 모바일은 아직 쓰지 않아요
-  for (const f of ['mobile/tryon.js', 'scripts/buildMobile.mjs']) assert.ok(!/garmentPaste|sizeCompareImage|SHOW_SIZE_COMPARE/.test(readFileSync(f, 'utf8')), f)
+  for (const f of ['mobile/tryon.js', 'scripts/buildMobile.mjs']) assert.ok(!/garmentPaste|sizeCompareImage|SHOW_SIZE_COMPARE|fabricSheet|KEEP_FABRIC_SCALE/.test(readFileSync(f, 'utf8')), f)
 })
 
 test('크기 비교용 그림(SizeCompare): 그리는 동안은 로딩, 못 그리면 이유, 민소매는 미리 이유를 보여주고 늘 AI 합성이 아니라고 적는다', () => {
