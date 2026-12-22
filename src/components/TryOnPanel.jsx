@@ -6,7 +6,8 @@ import { NO_SERVER, apiUrl } from '../lib/runtime.js'
 import { shoeWardrobeFields, SHOE_UNSUPPORTED_NOTE } from '../lib/shoeFit.js'
 import FitOverlay, { FitSizeChips, useFitOutline } from './FitOverlay.jsx'
 import { overlayShapes } from '../lib/fitGeometry.js'
-import { fitMaskPixels, fitMaskDataUrl, fitMaskNote, tryOnMask, NO_FIT_NOTE } from '../lib/fitMask.js'
+import { fitMaskPixels, fitMaskDataUrl, fitMaskNote, tryOnMask, NO_FIT_NOTE, SHOW_SIZE_COMPARE } from '../lib/fitMask.js'
+import SizeCompare from './SizeCompare.jsx'
 
 // 공개 IDM-VTON 모델은 상반신만 인식해서 상의·아우터만 입혀요 (server/hfTryOn.js의 TRYON_CATEGORIES와 같아요).
 const TRYON_CATEGORIES = ['top', 'outer']
@@ -255,6 +256,11 @@ export default function TryOnPanel({ product, profile, verdicts, selectedSize, c
             ? `${outline.size} 사이즈표 치수로 그린 어림 윤곽이에요. AI 없이 계산했고 아직 실측으로 검증하지 않았어요.${missingText ? ` ${missingText}.` : ''}`
             : outline.note}
         </p>
+      )}
+
+      {/* 크기 비교용 그림(AI 아님): 기본 꺼짐(fitMask.SHOW_SIZE_COMPARE, 시험용). AI 결과와 섞이지 않게 칸을 나누고 옷장에도 저장하지 않아요. */}
+      {SHOW_SIZE_COMPARE && photo && garmentImage && outline.show && (
+        <SizeCompare photo={photo} garmentImage={garmentImage} category={product.category} name={product.name || ''} outline={outline} />
       )}
 
       {!supported ? (

@@ -70,7 +70,7 @@ export function useFitOutline({ photo, product, profile, measures, selectedSize,
   else if (fit && !fit.ok) note = fit.reason
   // pose: 입어 보기 마스크용(사진 픽셀 관절·축척·사람 윤곽). 지금 사진을 분석한 값일 때만 줘요.
   const posed = pose.status === 'ok' && pose.for === photo ? { joints: pose.joints, cmPerPx: pose.cmPerPx, person: pose.person } : null
-  return { sizes, size, setSize: setPicked, fit: fit?.ok ? fit : null, width: pose.width, height: pose.height, pose: posed, measures: size ? measures?.[size] || null : null, note, show: FIT_CATEGORIES.includes(category) && sizes.length > 0 }
+  return { sizes, size, setSize: setPicked, fit: fit?.ok ? fit : null, width: pose.width, height: pose.height, pose: posed, measures: size ? measures?.[size] || null : null, body, note, show: FIT_CATEGORIES.includes(category) && sizes.length > 0 }
 }
 
 const color = (key) => (key ? `var(--v-${key})` : '#fff')

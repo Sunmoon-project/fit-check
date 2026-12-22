@@ -206,6 +206,11 @@ export const NO_FIT_NOTE = '치수 반영 없이 합성했어요'
 // 꺼져 있으면 요청·화면이 마스크 도입 전과 같아요(maskImage 없음, 결과 아래 치수 문구 없음).
 export const SEND_FIT_MASK = false
 
+// 웹 입어 보기에 「크기 비교용 그림」(SizeCompare: 옷 사진을 사이즈표 치수대로 내 사진에 붙인 그림, AI 없음)을 보여줄지 정하는 시험용 스위치.
+// 실제로 입은 모습처럼 보이지 않아(2026-12-22 붙이기 실험) 기본은 꺼 둬요. 시험할 때만 true로 바꿔 빌드해요.
+// 꺼져 있으면 화면·요청이 도입 전과 같고, 붙이기 코드도 웹 묶음에 들어가지 않아요. 모바일은 아직 쓰지 않아요.
+export const SHOW_SIZE_COMPARE = false
+
 /** 스위치가 켜져 있을 때만 make()로 마스크를 만들어요. 꺼져 있으면 계산도 하지 않아요. */
 export function tryOnMask(make, enabled = SEND_FIT_MASK) {
   return enabled ? make() : { maskImage: null, size: null, note: '' }
