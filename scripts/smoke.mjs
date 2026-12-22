@@ -8147,4 +8147,24 @@ await atest('핏 윤곽(웹): 인터넷 문제로 사진 분석이 실패하면 
   assert.equal(a.listeners(), 0)
 })
 
+test('사이즈표: 소매밑단·Sleeve opening 같은 소매 끝 열을 옷 밑단이나 소매 길이로 읽지 않는다', () => {
+  const read = (name, head, rows) => sysPage(name, ['사이즈', ...head], rows).sizeChart.measures
+  for (const h of ['소매밑단', '소매 밑단', '소매밑단단면', '소매 밑단둘레', '소매헴', 'Sleeve opening', 'Sleeve Hem', 'Sleeve hem width']) assert.equal(mapHeader(h, 'top')?.key, 'sleeveHem', h)
+  // 옷 밑단이 함께 있어도 섞이지 않아요
+  const both = read('긴팔 셔츠', ['가슴단면', '총장', '소매길이', '밑단단면', '소매밑단'], [['M', 55, 70, 60, 52, 10], ['L', 57, 72, 62, 54, 11]])
+  assert.deepEqual([both.M.hem, both.M.sleeveHem, both.M.arm], [104, 20, 60])
+  const only = read('긴팔 셔츠', ['가슴단면', '총장', '소매길이', '소매밑단'], [['M', 55, 70, 60, 10], ['L', 57, 72, 62, 11]])
+  assert.deepEqual([only.M.hem, only.M.sleeveHem], [undefined, 20])
+  // 소매 길이보다 앞에 있어도 소매 길이를 뺏지 않아요
+  const en = read('반팔 티셔츠', ['Chest', 'Length', 'Sleeve opening', 'Sleeve length'], [['S', 50, 68, 18, 22], ['M', 52, 70, 19, 23]])
+  assert.deepEqual([en.S.sleeveLength, en.S.sleeveHem], [22, 36], '반팔 소매 끝 18cm는 단면이에요')
+  // 긴팔의 18cm와 '둘레'라고 적힌 값은 둘레 그대로예요
+  assert.equal(read('긴팔 셔츠', ['가슴단면', '총장', '소매길이', '소매밑단'], [['M', 55, 70, 60, 22], ['L', 57, 72, 62, 23]]).M.sleeveHem, 22)
+  assert.equal(read('반팔 셔츠', ['가슴단면', '총장', '소매길이', '소매밑단둘레'], [['M', 55, 70, 22, 24], ['L', 57, 72, 23, 25]]).M.sleeveHem, 24)
+  // 길이를 설명하는 이름은 소매 길이, 옷 밑단은 그대로예요
+  for (const h of ['소매길이(소매밑단까지)', 'Sleeve length (to hem)']) assert.equal(mapHeader(h, 'top')?.key, 'arm', h)
+  for (const h of ['밑단', '밑단단면', 'Hem', 'Hem width', '헴라인']) assert.equal(mapHeader(h, 'top')?.key, 'hem', h)
+  for (const h of ['소매통', '암홀', '소매단면']) assert.equal(mapHeader(h, 'top')?.key, 'sleeveWidth', h)
+})
+
 console.log(`\n${passed}개 통과`)
