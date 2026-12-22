@@ -8002,4 +8002,100 @@ test('옷 윤곽(fitGeometry): 팔을 수평이나 그보다 높이 들어도 �
   }
 })
 
+// 웹의 useFitOutline(FitOverlay.jsx)을 화면 없이 그대로 실행해요. react와 사진 분석(poseRuntime)만 작은 가짜로 바꿔 끼워요.
+async function openFitOutline({ measures, selectedSize = null, detect = async () => fakePose({ armGap: 260 }) }) {
+  const { build } = await import('esbuild')
+  const fakes = {
+    react: 'export const { useState, useEffect, useMemo, useRef, useCallback } = globalThis.__hooks',
+    'react/jsx-runtime': 'export const jsx = () => null; export const jsxs = jsx; export const Fragment = null',
+  }
+  const out = await build({
+    entryPoints: [resolvePath(import.meta.dirname, '../src/components/FitOverlay.jsx')], bundle: true, write: false, format: 'iife', globalName: 'mod', jsx: 'automatic', logLevel: 'silent',
+    plugins: [{ name: 'fakes', setup(b) {
+      b.onResolve({ filter: /^react(\/jsx-runtime)?$/ }, (a) => ({ path: a.path, namespace: 'fake' }))
+      b.onLoad({ filter: /.*/, namespace: 'fake' }, (a) => ({ contents: fakes[a.path] }))
+      b.onLoad({ filter: /poseRuntime\.js$/ }, () => ({ contents: 'export const loadImage = async (s) => s; export const detectPose = (i) => globalThis.__detect(i)' }))
+    } }],
+  })
+  const cells = []
+  let at = 0
+  let dirty = false
+  let effects = []
+  const changed = (a, b) => !a || !b || a.length !== b.length || a.some((v, i) => !Object.is(v, b[i]))
+  const cell = (make) => (cells[at] ??= make(), cells[at++])
+  const useMemo = (fn, deps) => {
+    const c = cell(() => ({}))
+    if (changed(c.deps, deps)) Object.assign(c, { value: fn(), deps })
+    return c.value
+  }
+  const hooks = {
+    useMemo,
+    useCallback: (fn, deps) => useMemo(() => fn, deps),
+    useRef: (v) => cell(() => ({ current: v })),
+    useState: (init) => {
+      const c = cell(() => {
+        const s = { value: typeof init === 'function' ? init() : init }
+        s.set = (v) => {
+          const next = typeof v === 'function' ? v(s.value) : v
+          if (!Object.is(next, s.value)) dirty = true
+          s.value = next
+        }
+        return s
+      })
+      return [c.value, c.set]
+    },
+    useEffect: (fn, deps) => {
+      const c = cell(() => ({ effect: true }))
+      if (changed(c.deps, deps)) effects.push(() => { c.off?.(); c.off = fn() })
+      c.deps = deps
+    },
+  }
+  const on = new Set()
+  const ctx = { console, setTimeout, __hooks: hooks, __detect: detect, addEventListener: (t, f) => t === 'online' && on.add(f), removeEventListener: (t, f) => on.delete(f) }
+  ctx.window = ctx
+  ctx.globalThis = ctx
+  vm.runInNewContext(`${out.outputFiles[0].text};globalThis.mod = mod`, ctx)
+  const props = { photo: 'data:image/jpeg;base64,AA', product: { name: '긴팔 티셔츠', category: 'top' }, profile: { gender: 'male', height: 175, weight: 70 }, measures, selectedSize }
+  let value
+  const settle = async () => {
+    for (let i = 0; i < 10; i++) {
+      do {
+        dirty = false
+        at = 0
+        value = ctx.mod.useFitOutline(props)
+        const run = effects
+        effects = []
+        for (const f of run) f()
+      } while (dirty)
+      await new Promise((r) => setTimeout(r, 1))
+    }
+  }
+  await settle()
+  return {
+    now: () => value,
+    idle: settle,
+    tapSize: async (s) => { value.setSize(s); await settle() },
+    online: async () => { for (const f of [...on]) f(); await settle() },
+    close: () => { for (const c of cells) if (c.effect) c.off?.() },
+    listeners: () => on.size,
+  }
+}
+
+await atest('핏 윤곽: 저장한 사이즈 이름이 1 (M) 꼴이어도 그 사이즈로 연다', async () => {
+  const measures = { S: FIT_CHART.S, M: FIT_CHART.M, L: FIT_CHART.L }
+  const sizeFor = async (selectedSize, m = measures) => (await openFitOutline({ measures: m, selectedSize })).now().size
+  assert.equal(await sizeFor('1 (M)'), 'M')
+  assert.equal(await sizeFor('M'), 'M')
+  assert.equal(await sizeFor(' l '), 'L')
+  assert.equal(await sizeFor('046 (95)', { 90: FIT_CHART.S, 95: FIT_CHART.M }), '95')
+  // 거꾸로 표가 '1(M)'이고 저장한 이름이 'M'이어도 이어요
+  const paren = { '0(S)': FIT_CHART.S, '1(M)': FIT_CHART.M }
+  assert.equal(await sizeFor('M', paren), '1(M)')
+  assert.equal(await sizeFor('1 (M)', paren), '1(M)')
+  // 이름이 똑같은 사이즈가 먼저예요
+  assert.equal(await sizeFor('95 (100)', { 100: FIT_CHART.S, '95(100)': FIT_CHART.M }), '95(100)')
+  // 고른 사이즈가 없으면 첫 사이즈
+  assert.equal(await sizeFor(null), 'S')
+})
+
 console.log(`\n${passed}개 통과`)

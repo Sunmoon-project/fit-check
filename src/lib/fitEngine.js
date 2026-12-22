@@ -304,6 +304,18 @@ function canonicalSize(size, keys) {
   return hit || size
 }
 
+/**
+ * 화면에 보인 사이즈 이름('1 (M)')이나 줄 이름('M')을 사이즈표의 키로 바꿔요. 똑같은 이름이 먼저고, 없으면 괄호 안 글자끼리 비교해요.
+ * 옷장에 담은 옷은 화면 이름만 있고 사이즈표의 display가 없을 수 있어요. 못 찾으면 null.
+ */
+export function chartKeyOf(keys, size) {
+  const k = normKey(size)
+  if (!k) return null
+  const t = tokenOf(k)
+  const find = (f) => keys.find((c) => f(normKey(c)))
+  return find((c) => c === k) ?? find((c) => c === t || tokenOf(c) === k) ?? null
+}
+
 // 화면에 보여줄 이름: 사이즈표의 display → 구매 옵션 원문 → 키 그대로 ('1(M)' → '1 (M)')
 function makeDisplay(product) {
   const map = product.sizeChart?.display || {}

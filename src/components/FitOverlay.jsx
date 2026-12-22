@@ -4,9 +4,7 @@ import { useEffect, useMemo, useState } from 'react'
 import { overlayShapes, fitOutline, FIT_CATEGORIES } from '../lib/fitGeometry.js'
 import { measureFromPose } from '../lib/photoBody.js'
 import { detectPose, loadImage } from '../lib/poseRuntime.js'
-import { bodyValuesForProfile } from '../lib/fitEngine.js'
-
-const sameSize = (a, b) => String(a ?? '').replace(/\s/g, '').toUpperCase() === String(b ?? '').replace(/\s/g, '').toUpperCase()
+import { bodyValuesForProfile, chartKeyOf } from '../lib/fitEngine.js'
 
 /**
  * 사진 → 관절(기기 안 MediaPipe) → 고른 사이즈의 옷 윤곽. '입어 보기'(AI)를 누르기 전에도 바로 그려요.
@@ -19,7 +17,7 @@ export function useFitOutline({ photo, product, profile, measures, selectedSize,
   const sizes = useMemo(() => Object.keys(measures || {}), [measures])
   const [picked, setPicked] = useState(null)
   useEffect(() => setPicked(null), [selectedSize, measures])
-  const size = (picked && sizes.includes(picked) ? picked : sizes.find((s) => sameSize(s, selectedSize))) || sizes[0] || null
+  const size = (picked && sizes.includes(picked) ? picked : chartKeyOf(sizes, selectedSize)) || sizes[0] || null
   const [pose, setPose] = useState({ status: 'idle' })
   useEffect(() => {
     if (!photo || !usable || !sizes.length) {
