@@ -93,8 +93,11 @@ export function fabricFor(read, chart, category, enabled = KEEP_FABRIC_SCALE) {
 
 /** 내 사진 위에 고른 사이즈의 옷을 붙인 그림. fit·pose: useFitOutline 결과, chart: 모든 사이즈의 실측(sizeChart.measures) */
 export async function drawSizeCompare({ photo, read, fit, pose, chart = null, category = 'top' }) {
+  // 옷 찾기·원단 계산·붙이기 사이마다 화면이 한 번 움직일 틈을 줘요(이어서 하면 첫 장에서 2초 넘게 멈춰요)
+  const rest = () => new Promise((r) => setTimeout(r))
+  if (KEEP_FABRIC_SCALE && !read.fabric) await rest()
   const fabric = fabricFor(read, chart, category)
-  if (fabric) await new Promise((r) => setTimeout(r)) // 원단 계산과 붙이기 사이에 화면이 한 번 움직일 틈을 줘요
+  if (fabric) await rest()
   const r = pasteGarment({ photo: pixels(await loadImage(photo), { backdrop: '#fff' }), garment: read.garment, features: read.features, fit, joints: pose.joints, cmPerPx: pose.cmPerPx, person: pose.person, fabric })
   if (!r.ok) return r
   const c = document.createElement('canvas')

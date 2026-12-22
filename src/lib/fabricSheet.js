@@ -2,9 +2,10 @@
 // garmentPaste가 써요. AI·외부 호출이 없는 순수 함수이고, 옷 모양(윤곽·치수)은 건드리지 않아요.
 // - 원단 시트: 옷 그림의 몸판·왼 소매·오른 소매. 그림에 없는 자리는 무늬 반복 간격만큼 옮겨서 채워요. 반복이 없으면 거울처럼 접어서 채우되, 민무늬 옷의 로고·띠는 복사하지 않아요.
 //   큰 시트를 미리 다 채우면 옷마다 7~17초가 걸려서, 채우기는 실제로 읽는 픽셀만 그때 하고 반복 간격은 줄인 그림에서 먼저 찾아요.
-// - 몸판은 목 높이와 몸 가운데에 맞춰 그대로 깔고, 소매는 팔 중심선을 따라 깔아요.
+// - 몸판은 목 높이와 몸 가운데에 맞춰 깔고, 소매는 팔 중심선을 따라 깔아요.
+// - 거의 민무늬인 몸판은 로고·덧댄 천·밑단 배색의 cm 크기와 옷 끝까지의 거리를 지키고, 늘거나 준 길이·폭은 그림이 없는 줄에만 나눠요(flex).
 // - 목 시보리·밑단 띠·소맷단은 원단이 아니라 옷 끝에 붙어 있는 것이라 기존 변형 그대로 둬요.
-// 한계: 기준 사이즈보다 많이 크면 접어 채운 자국(주름까지 복사)이 보여요. 상수는 휴리스틱이에요.
+// 한계: 반복 없는 무늬가 전체에 퍼진 옷과 소매는 기준보다 많이 크면 거울처럼 접은 자국이 보여요. 상수는 휴리스틱이에요.
 export const FABRIC = Object.freeze({
   LENGTH_CM: [30, 160], // 기준 총장으로 믿는 범위. 벗어나면(단위 착오 등) 무늬 크기를 지키지 않아요
   MARGIN_CM: 22, // 그림 밖으로 원단을 이만큼까지 이어요
@@ -21,10 +22,18 @@ export const FABRIC = Object.freeze({
   COLLAR_MAX_CM: 3, // 목 시보리로 보기엔 넓은 폭
   SIDE_CM: 10, // 옆선에 붙은 라벨·배색 줄로 볼 가장 넓은 폭
   SEAM_CM: 4, // 거의 민무늬인 옷은 이만큼(라벨·장식 줄이 걸리면 TRIM_MAX_CM까지 더) 옷 끝에 붙여 둬요(긴 사이즈에서 밑단이 두 겹으로 보이지 않게)
+  VOTE_COLOR: 24, // 같은 무늬 자리의 칸끼리 이 안이면 같은 색이에요(바탕과 비슷한 색의 로고도 가르게)
+  VOTE_COLUMN: 0.7, // 같은 세로줄의 칸이 이만큼은 같은 색이어야 지퍼·단추 선으로 믿어요(큰 그림은 세로줄의 절반을 넘기도 해요)
+  VOTES: 48, // 견줄 칸 수(가까운 곳에 몰리지 않게 띄엄띄엄 골라요)
+  FLEX_COLOR: 24, // 민무늬 몸판에서 바탕과 이만큼 다르면 그림으로 봐요. 가장자리가 흐리면 주름 그늘이에요
+  FLEX_EDGE: [16, 45], // 그림의 가장자리로 볼, 0.4cm 사이의 색 차이. 빈 줄이 모자라면 두 번째 값으로 다시 봐요
+  FLEX_GAP_CM: 1.5, // 그림 사이의 이보다 좁은 틈은 같은 그림이에요
+  FLEX_MIN_CM: [10, 2], // 늘고 줄 빈 곳이 이보다 적으면 나누지 않아요(세로, 몸판 한쪽의 가로)
+  FLEX_RATIO: [0.3, 3], // 빈 곳을 줄이고 늘리는 한도
   AXIS_SMOOTH_CM: 6, // 팔 중심선을 부드럽게 하는 폭
 })
 const clamp = (v, lo, hi) => Math.max(lo, Math.min(hi, v))
-const median = (a) => (a.length ? a.sort((p, q) => p - q)[a.length >> 1] : 0)
+const median = (a) => (a.length ? Float64Array.from(a).sort()[a.length >> 1] : 0) // 비교 함수 없는 정렬이 몇 배 빨라요
 const midP = (a, b) => ({ x: (a.x + b.x) / 2, y: (a.y + b.y) / 2 })
 
 /**
@@ -53,6 +62,13 @@ const baseColor = (colors) => [0, 1, 2].map((k) => median(colors.map((v) => v[k]
 function mostlyPlain(colors) {
   const c = baseColor(colors)
   return colors.filter((v) => isPrint(c, v[0], v[1], v[2])).length <= colors.length * 0.3
+}
+
+// 원단 조각의 바탕색과, 거의 민무늬인지(로고·띠만 있는지)
+function plainSheet(s, pxCm) {
+  const on = []
+  for (let q = 0; q < s.known.length; q += 3) if (s.known[q]) on.push(s.rgb.subarray(q * 3, q * 3 + 3))
+  return { base: baseColor(on), plain: mostlyPlain(on) && !isSpread(s, pxCm, true) }
 }
 
 // 가장 가까운 '아는' 픽셀의 자리(어림: 8방향을 위아래로 한 번씩 훑어요)
@@ -279,6 +295,140 @@ function findPeriods(sheet, pxCm, min = FABRIC.NCC_MIN) {
   return out
 }
 
+// 이어진 덩어리 중 가장자리가 또렷한 것만 남겨요(흐리면 주름 그늘). diff(p, q): 두 칸의 색 차이
+function sharpOnly(on, w, h, diff, least) {
+  const seen = new Uint8Array(w * h)
+  for (let s = 0; s < w * h; s++) {
+    if (!on[s] || seen[s]) continue
+    const all = [s]
+    seen[s] = 1
+    let [edge, sharp] = [0, 0]
+    for (let i = 0; i < all.length; i++) {
+      const p = all[i]
+      const x = p % w
+      for (const [q, back, ok] of [[p - 1, p + 1, x > 0 && x < w - 1], [p + 1, p - 1, x > 0 && x < w - 1], [p - w, p + w, p >= w && p < w * (h - 1)], [p + w, p - w, p >= w && p < w * (h - 1)]]) {
+        if (!ok) continue
+        if (!on[q]) {
+          const d = Math.max(diff(q, p), diff(q, back)) // 한 칸짜리 가는 선은 건너편도 바탕이에요
+          if (d < 0) continue // 옷 끝은 그림의 가장자리가 아니에요
+          edge++
+          if (d > least) sharp++
+        } else if (!seen[q]) {
+          seen[q] = 1
+          all.push(q)
+        }
+      }
+    }
+    if (sharp * 2 < edge) for (const p of all) on[p] = 0
+  }
+}
+
+/**
+ * 거의 민무늬인 몸판에서 늘고 줄어도 되는 빈 줄. 그림이 걸친 줄·칸은 cm 크기를 지키고 나머지가 사이즈 차이를 나눠 가져요.
+ * rows[y]: 겨드랑이 아래로 시트 y줄 위에 있는 빈 줄 수, edge[0·1][y]: 가운데에서 왼·오른쪽 옷 끝까지의 거리,
+ * cols[0·1][d]: 가운데에서 d px 안에 있는, 늘어나도 되는 칸 수. 옷 끝까지의 거리는 줄마다 달라서, 가슴 로고가 휘지 않게 맨 바깥 그림과
+ * 옷 끝(또는 옷 끝에 붙은 덧댄 천)의 사이만 늘어나요. 세로로 빈 줄이 모자라면 null
+ */
+function findFlex(s, pxCm, base, seams, pit, bottom, cx) {
+  const f = Math.max(1, Math.round(pxCm / FABRIC.SEARCH_PX_CM))
+  const g = f > 1 ? shrink(s, f) : s
+  const { w, h, known, rgb } = g
+  const cm = f / pxCm // 한 칸의 cm
+  const diff = (p, q) => (known[p] === 1 && known[q] === 1 ? Math.hypot(rgb[p * 3] - rgb[q * 3], rgb[p * 3 + 1] - rgb[q * 3 + 1], rgb[p * 3 + 2] - rgb[q * 3 + 2]) : -1)
+  const [y0, y1] = [Math.ceil(pit / f), Math.min(h, Math.ceil(bottom / f))]
+  const mid = Math.round(cx / f)
+  // 그림이 있는 줄 표시 → 좁은 틈 메우기 → 원래 크기에서 빈 줄 수를 차례로 더한 표
+  const sums = (busy, from, to, size, at) => {
+    const gap = FABRIC.FLEX_GAP_CM / cm
+    for (let i = from, last = -Infinity; i < to; i++) if (busy[i]) {
+      if (i - last <= gap) busy.fill(1, last + 1, i)
+      last = i
+    }
+    for (let i = to - 1; i >= from; i--) if (busy[i] && i + 1 < to) busy[i + 1] = 1 // 흐린 가장자리 한 칸 더
+    for (let i = from; i < to; i++) if (busy[i] && i > from) busy[i - 1] = 1
+    const out = new Float64Array(size + 1)
+    for (let i = 0; i < size; i++) {
+      const k = Math.floor(at(i) / f)
+      out[i + 1] = out[i] + (k >= from && k < to && !busy[k] ? 1 : 0)
+    }
+    return out
+  }
+  // 옷 끝까지의 거리. 어깨 경사(솔기 위)는 솔기의 거리로, 둥글거나 깎인 밑단은 옆선이 이어진다고 봐요(그 줄의 끝을 쓰면 그림이 기울거나 밀려요)
+  const edge = [new Float64Array(s.h), new Float64Array(s.h)]
+  for (let y = 0; y < s.h; y++) {
+    let [a, b] = [0, s.w - 1]
+    while (a < s.w && !s.known[y * s.w + a]) a++
+    while (b > a && !s.known[y * s.w + b]) b--
+    if (a < b) [edge[0][y], edge[1][y]] = [cx - a, b + 1 - cx]
+    if (y > pit) for (const e of edge) e[y] = Math.max(e[y], e[y - 1] - 0.3)
+  }
+  // 평평한 어깨는 솔기 줄 바로 아래까지 깎여 있어서, 솔기 아래 1.5cm 안에서 가장 넓은 줄의 거리를 써요
+  edge.forEach((e, i) => {
+    const y = Math.round(seams[i])
+    const near = e.slice(y, y + Math.round(1.5 * pxCm) + 1)
+    const widest = near.indexOf(Math.max(...near))
+    e.fill(near[widest], 0, y + widest)
+  })
+
+  // 그림: 바탕과 뚜렷이 다른 색이거나, 비슷한 색이면 가장자리가 또렷한 것(흐리면 주름 그늘).
+  // 진한 주름이 많은 실제 사진은 주름도 또렷해서 빈 줄이 모자라요 → 아주 또렷한 가장자리만 그림으로 보고 한 번 더 봐요
+  for (const sharp of FABRIC.FLEX_EDGE) {
+    const on = new Uint8Array(w * h)
+    const color = (p) => rgb.subarray(p * 3, p * 3 + 3)
+    for (let p = 0; p < w * h; p++) if (known[p] === 1) on[p] = Math.hypot(rgb[p * 3] - base[0], rgb[p * 3 + 1] - base[1], rgb[p * 3 + 2] - base[2]) > FABRIC.FLEX_COLOR
+    sharpOnly(on, w, h, diff, sharp)
+    for (let p = 0; p < w * h; p++) if (known[p] === 1 && !on[p] && isPrint(base, ...color(p))) on[p] = 1
+    // 위에서 아래까지 이어진 줄(지퍼·앞단·옆줄)은 세로로, 옆으로 가로지르는 띠는 가로로 늘어나도 그대로예요
+    // (앞단 위의 단추처럼 그 줄의 색과 다른 것은 그림이에요). least: 줄로 볼 가장 짧은 길이. 짧은 줄에 걸친 라벨은 줄이 아니에요
+    const lineOf = (from, to, step, least) => {
+      const ps = []
+      let all = 0
+      for (let p = from; p < to; p += step) if (known[p] === 1) {
+        all++
+        if (on[p]) ps.push(color(p))
+      }
+      return all >= least && ps.length >= all * 0.95 ? baseColor(ps) : null
+    }
+    const inLine = (c, p) => c && Math.hypot(rgb[p * 3] - c[0], rgb[p * 3 + 1] - c[1], rgb[p * 3 + 2] - c[2]) <= FABRIC.FLEX_COLOR
+    const column = Array.from({ length: w }, (_, x) => lineOf(y0 * w + x, y1 * w, w, (y1 - y0) * 0.6))
+    const wide = (edge[0][Math.round(pit)] + edge[1][Math.round(pit)]) / f
+    const busyRow = new Uint8Array(h)
+    const busyCol = new Uint8Array(w)
+    const rimCol = new Uint8Array(w) // 옆선·진동선에 닿은 그림
+    const near = FABRIC.FLEX_GAP_CM / 2 / cm
+    for (let y = 0; y < h; y++) {
+      const across = lineOf(y * w, y * w + w, 1, wide * 0.6)
+      const [a, b] = [(cx - edge[0][y * f]) / f, (cx + edge[1][y * f]) / f - 1]
+      for (let x = 0; x < w; x++) if (on[y * w + x]) {
+        if (!inLine(column[x], y * w + x)) busyRow[y] = 1
+        if (inLine(across, y * w + x)) continue
+        busyCol[x] = 1
+        if (x - a <= near || b - x <= near) rimCol[x] = 1
+      }
+    }
+    const rows = sums(busyRow, y0, y1, s.h, (i) => i)
+    if (rows[Math.round(bottom)] / pxCm < FABRIC.FLEX_MIN_CM[0]) continue // flexTable이 세는 것과 같은 줄까지만
+    const cols = [-1, 1].map((dir) => {
+      const busy = dir < 0 ? busyCol.slice(0, mid + 1).reverse() : busyCol.slice(mid)
+      const rim = dir < 0 ? rimCol.slice(0, mid + 1).reverse() : rimCol.slice(mid)
+      const v = sums(busy, 0, busy.length, s.w, (i) => i)
+      // 바깥에서부터: 옷 끝에 닿은 그림(rim)이 있으면 그 안쪽 빈 곳만, 없으면 맨 바깥 그림부터 끝까지
+      let end = busy.length
+      const out = rim.lastIndexOf(1)
+      if (out >= 0) {
+        end = out
+        while (end > 0 && busy[end - 1]) end--
+        if ((out - end) * cm > FABRIC.SIDE_CM) end = busy.length // 옷 끝까지 이어진 큰 그림은 그대로 둬요
+      }
+      let start = end
+      while (start > 0 && !busy[start - 1]) start--
+      return v.map((_, d) => clamp(d - start * f, 0, (end - start) * f))
+    })
+    return { rows, cols, edge, bottom, pit }
+  }
+  return null
+}
+
 /**
  * 옷 그림 → 원단. 옷과 기준 총장이 같으면 사이즈가 바뀌어도 그대로 다시 쓰면 돼요.
  * F: garmentFeatures 결과, lengthCm: 그림 속 옷의 총장, bled: 바탕색을 뺀 옷 색(RGBA)
@@ -366,6 +516,7 @@ export function buildFabric(img, F, lengthCm, bled) {
       known[q] = 1
       for (let c = 0; c < 3; c++) s.rgb[q * 3 + c] = bled[p * 4 + c]
     }
+    s.raw = known
     for (let k = 0; k < Math.max(2, Math.round(0.25 / srcCm)); k++) { // 솔기·바탕이 섞인 가장자리 빼기
       const e = Uint8Array.from(known)
       for (let q = s.w; q < n - s.w; q++) if (known[q] && !(known[q - 1] && known[q + 1] && known[q - s.w] && known[q + s.w])) e[q] = 0
@@ -390,7 +541,9 @@ export function buildFabric(img, F, lengthCm, bled) {
     const grain = A && { x: -A.y * across, y: A.x * across }
     const flows = A && !s.period[1] && correlator(s, 3000)(Math.round(grain.x), Math.round(grain.y), 0.2, 60) >= FABRIC.ALONG[0]
     const B = s.period[1] || (flows ? grain : { x: 0, y: 0 })
-    const times = (v) => (v.x || v.y ? Math.ceil(margin / Math.hypot(v.x, v.y)) + 1 : 0)
+    // 몸판은 이어 붙일 폭의 두 배까지: 밑단 가까운 큰 그림을 넘어 그 위 무늬까지 닿아야 그림을 걸러요
+    s.wide = !bodyPeriod
+    const times = (v) => (v.x || v.y ? Math.ceil((s.wide ? 2 : 1) * margin / Math.hypot(v.x, v.y)) + 1 : 0)
     s.shifts = []
     if (A) for (let i = -times(A); i <= times(A); i++) for (let j = -times(B); j <= times(B); j++) if (i || j) s.shifts.push([Math.round(i * A.x + j * B.x), Math.round(i * A.y + j * B.y)])
     s.shifts.sort((a, b) => a[0] ** 2 + a[1] ** 2 - b[0] ** 2 - b[1] ** 2)
@@ -399,8 +552,14 @@ export function buildFabric(img, F, lengthCm, bled) {
   }
   const B = sheetOf(body)
   // 반복 무늬가 없는 옷(민무늬·큰 그림·지퍼)만 재봉선을 옷 끝에 붙여 둬요. 반복 무늬는 끝에서 무늬가 어긋나는 게 더 눈에 띄어요
+  // 빈 줄이 늘고 줄 수 있는 몸판은 밑단 둘레가 이미 옷 끝에 붙어 있어서 재봉선을 따로 떼지 않아요
   if (B.period.every((v) => v.along)) {
-    hem ||= seam(body, hemDepth)
+    const { base, plain } = plainSheet(B, 1 / srcCm)
+    if (plain) {
+      B.flex = findFlex(B, 1 / srcCm, base, [lm.seamL.y - B.y0, lm.seamR.y - B.y0], Math.max(lm.armpitL.y, lm.armpitR.y) - B.y0, lm.hemY + 1 - hem / srcCm - B.y0, lm.cx + 0.5 - B.x0)
+    }
+    if (B.flex) [B.extend, B.base] = [plain, base]
+    else hem ||= seam(body, hemDepth)
     cuffs = cuffs.map((cm, i) => cm || seam(sleeves[i], cuffDepth[i]))
     cut(body, hemDepth, hem)
     sleeves.forEach((ps, i) => cut(ps, cuffDepth[i], cuffs[i]))
@@ -412,10 +571,9 @@ export function buildFabric(img, F, lengthCm, bled) {
   for (const s of [B, ...sheets.sleeves]) if (s.period.every((v) => v.along)) {
     s.shifts = []
     s.columns = []
-    const on = []
-    for (let q = 0; q < s.known.length; q += 3) if (s.known[q]) on.push(s.rgb.subarray(q * 3, q * 3 + 3))
-    s.extend = mostlyPlain(on) && !isSpread(s, 1 / srcCm, true)
-    s.base = baseColor(on)
+    if (s.flex) continue // 위에서 이미 봤어요
+    const { base, plain } = plainSheet(s, 1 / srcCm)
+    ;[s.extend, s.base] = [plain, base]
   }
 
   B.pit = Math.max(lm.armpitL.y, lm.armpitR.y) - B.y0
@@ -455,23 +613,62 @@ function sideFabric(s, b) {
 // 그림에 없는 원단 한 픽셀: 반복 간격만큼 옮긴 곳, 없으면 가장 가까운 원단에서 거울처럼 접은 곳, 그것도 없으면 가장 가까운 원단
 function fillPixel(s, x, y) {
   const q = y * s.w + x
+  // 옷 끝이 사진의 옷 끝과 맞는 몸판은 깎아 낸 가장자리(시보리 바로 위 등)도 제자리의 진짜 옷이에요.
+  // 겨드랑이 위는 목 띠 색이 섞인 칸일 수 있어서 빼요
+  if (s.flex && y >= s.flex.pit && s.raw[q]) {
+    s.known[q] = 2
+    return
+  }
   const at = (X, Y) => (X >= 0 && Y >= 0 && X < s.w && Y < s.h && s.known[Y * s.w + X] === 1 ? Y * s.w + X : -1)
-  // 같은 무늬 자리 여러 칸 중, 절반 넘게 서로 같은 색인 가장 가까운 칸(로고가 있는 칸은 거르게).
+  // 같은 무늬 자리 여러 칸 중 다수와 같은 색인 가장 가까운 칸(로고가 있는 칸은 거르게). 색은 좁게 견줘 보고, 다수가 없으면(그늘·잡티) 넓게 봐요.
   // 지퍼·단추 선은 그 세로줄에만 있으므로 같은 세로줄의 칸부터 봐요
-  const near = (a, b) => Math.hypot(s.rgb[a * 3] - s.rgb[b * 3], s.rgb[a * 3 + 1] - s.rgb[b * 3 + 1], s.rgb[a * 3 + 2] - s.rgb[b * 3 + 2]) < FABRIC.PRINT_COLOR
-  let from = -1
-  let first = -1
-  for (const list of [s.columns, s.shifts]) {
+  const { rgb } = s
+  const near = (a, b, tol) => { // 픽셀마다 수백 번 불러서 Math.hypot(느려요)을 쓰지 않아요
+    const [r, g, c] = [rgb[a * 3] - rgb[b * 3], rgb[a * 3 + 1] - rgb[b * 3 + 1], rgb[a * 3 + 2] - rgb[b * 3 + 2]]
+    return r * r + g * g + c * c < tol * tol
+  }
+  const lists = [s.columns, s.shifts].map((list) => {
+    // 몸판은 가까운 칸만 보면 큰 그림이 다수가 되므로 닿는 데까지 고르게 골라요. 소매는 작아서 가까운 칸을 봐요
     const same = []
-    for (let i = 0; i < list.length && same.length < 24; i++) {
+    const step = s.wide ? Math.ceil(list.length / FABRIC.VOTES) : 1
+    const enough = s.wide ? FABRIC.VOTES : 24
+    // 멀리 옮긴 자리는 옷 밖일 때가 많아서, 모자라면 시작 자리를 바꿔 가며 다시 골라요
+    for (let k = 0; k < step && same.length < enough; k++) for (let i = k; i < list.length && same.length < enough; i += step) {
       const p = at(x + list[i][0], y + list[i][1])
       if (p >= 0) same.push(p)
     }
-    if (first < 0 && same.length) first = same[0]
-    from = same.find((a) => same.filter((b) => near(a, b)).length * 2 > same.length) ?? -1
-    if (from >= 0) break
+    return { list, same }
+  })
+  const vote = ({ list, same }, tol) => {
+    const most = same.length * (s.wide && list === s.columns ? FABRIC.VOTE_COLUMN : 0.5)
+    // 모두를 서로 견주면 잡티 있는 무늬에서 한 장에 30초 넘게 걸려요. 다수라면 띄엄띄엄 고른 8칸 안에 거의 늘 있어요
+    const skip = s.wide ? Math.max(1, Math.floor(same.length / 8)) : 1
+    let a = -1
+    for (let i = 0; i < same.length && a < 0; i += skip) {
+      let n = 0
+      for (const q of same) if (near(same[i], q, tol)) n++
+      if (n > most) a = same[i]
+    }
+    if (a < 0 || !s.wide) return a
+    for (const [dx, dy] of list) {
+      const p = at(x + dx, y + dy)
+      if (p >= 0 && near(p, a, tol)) return p
+    }
+    return a
   }
-  if (from < 0) from = first
+  const [column, all] = lists
+  const pick = (a, b) => (a >= 0 ? a : b())
+  let from
+  if (s.wide) {
+    from = pick(vote(column, FABRIC.VOTE_COLOR), () => {
+      // 세로줄이 느슨하게만 한 색이고 둘레 무늬와 뚜렷이 다르면 결이 있는 지퍼예요. 비슷하면 바탕과 색이 가까운 로고예요
+      const line = vote(column, FABRIC.PRINT_COLOR)
+      const cloth = pick(vote(all, FABRIC.VOTE_COLOR), () => vote(all, FABRIC.PRINT_COLOR))
+      return line >= 0 && (cloth < 0 || !near(line, cloth, FABRIC.PRINT_COLOR)) ? line : cloth
+    })
+  } else from = pick(vote(column, FABRIC.PRINT_COLOR), () => vote(all, FABRIC.PRINT_COLOR))
+  // 다수가 없으면 가장 가까운 칸
+  for (const { list } of lists) for (let i = 0; i < list.length && from < 0; i++) from = at(x + list[i][0], y + list[i][1])
   if (from < 0) {
     s.nearest ||= nearestKnown(s.known, s.w, s.h)
     const b = s.nearest[q]
@@ -501,6 +698,28 @@ function readSheet(s, x, y, out) {
   const i = q * 3
   const r = s.w * 3
   for (let c = 0; c < 3; c++) out[c] += (s.rgb[i + c] * (1 - a) + s.rgb[i + 3 + c] * a) * (1 - b) + (s.rgb[i + r + c] * (1 - a) + s.rgb[i + r + 3 + c] * a) * b
+}
+
+/**
+ * 빈 줄·칸이 사이즈 차이를 나눠 갖게 하는 표. sums: 옷 쪽 0~n px 사이의 빈 칸 수(차례로 더한 값), from: 옷 끝까지의 px, to: 사진에서 옷 끝까지의 px(옷 그림 크기로 환산).
+ * out[t] = 끝에서 끝까지 t px 옮겨 갔을 때의 옷 쪽 px. 빈 칸이 모자라면(min보다 적으면) 그대로예요
+ * whole: 한도에 걸려 못 나눈 나머지를 그림에도 나눠서 옷 끝을 꼭 맞춰요(밑단이 잘리지 않게)
+ */
+export function flexTable(sums, from, to, min, out, whole = false) {
+  const free = sums[clamp(Math.round(from), 0, sums.length - 1)]
+  const ratio = free >= min ? clamp((free + to - from) / free, ...FABRIC.FLEX_RATIO) : 1
+  const rigid = whole && from > free ? Math.max(0.1, (to - free * ratio) / (from - free)) : 1
+  let [i, pos] = [0, 0]
+  for (let t = 0; t < out.length; t++) {
+    while (i < sums.length - 1) {
+      const step = sums[i + 1] > sums[i] ? ratio : rigid
+      if (pos + step > t) break
+      pos += step
+      i++
+    }
+    out[t] = i + (t - pos) / (i < sums.length - 1 && sums[i + 1] > sums[i] ? ratio : rigid)
+  }
+  return out
 }
 
 /**

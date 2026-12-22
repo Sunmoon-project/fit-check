@@ -7,7 +7,7 @@
 // 한계: 지금 입은 옷이 새 옷보다 크면 밖으로 보여요(지우려면 뒤를 새로 그려야 해요). 상수는 휴리스틱이에요.
 import { garmentMask, garmentLandmarks, singleGarment, shapeReason, runAt, GARMENT } from './garmentLandmarks.js'
 import { fillPolygon } from './fitMask.js'
-import { buildFabric, layFabric, armAxis, FABRIC } from './fabricSheet.js'
+import { buildFabric, layFabric, armAxis, flexTable, FABRIC } from './fabricSheet.js'
 
 export const PASTE = Object.freeze({
   HEM_ROOM_CM: 1, // 밑단 아래로 사진이 이만큼은 남아야 그려요(흐린 경계와 밑단 그림자 0.8cm가 들어갈 자리)
@@ -775,6 +775,42 @@ export function garmentFabric({ garment, features, lengthCm } = {}) {
 // 원단을 깔 때 좌표와 함께 적는 조각 번호. 두 소매는 한 층에 그리고 팔이 몸 앞을 지나면 가운데를 넘어가서, 픽셀마다 어느 소매인지 적어요
 const PART = Object.freeze({ body: -1, sleeves: [-2, -3] })
 
+// 거의 민무늬인 몸판: 목·가운데에서 잰 원단 자리 m을, 그림의 크기와 옷 끝까지의 거리를 지키도록 옮겨요. 나눌 빈 줄이 없으면 null
+function flexBody(fabric, F, fit, k) {
+  const { flex, x0, y0 } = fabric.sheets.body
+  if (!flex) return null
+  const P = fit.parts
+  const S = F.lm
+  const [neckY, pit, cx] = [(P.neckL.y + P.neckR.y) / 2, (P.armpitL.y + P.armpitR.y) / 2, S.cx + 0.5]
+  // 밑단 띠는 기존 변형으로 그리므로(drawBody의 겨드랑이~밑단 배율), 원단은 그 띠가 시작하는 곳에서 끝나요
+  const top = S.top - y0
+  const tall = (P.hemY - neckY) * k
+  const band = (S.hemY + 1 - y0 - flex.bottom) * (((P.hemY - pit) * k) / (S.hemY + 1 - F.pitY))
+  const rows = flexTable(flex.rows.subarray(top).map((v) => v - flex.rows[top]), flex.bottom - top, tall - band, FABRIC.FLEX_MIN_CM[0] / fabric.srcCm, new Float64Array(Math.ceil(tall) + 2), true)
+  const at = (table, v) => {
+    const i = clamp(Math.floor(v), 0, table.length - 2)
+    return table[i] + (table[i + 1] - table[i]) * (v - i)
+  }
+  const cols = [0, 1].map(() => new Float64Array(Math.ceil(Math.max(P.hemR.x - P.hemL.x, P.armpitR.x - P.armpitL.x, P.seamR.x - P.seamL.x) * k) + 2))
+  let row = NaN
+  return (y, m) => {
+    const v = m[1] - S.top
+    if (v > 0) m[1] = S.top + at(rows, v)
+    if (y !== row) {
+      row = y
+      const sy = clamp(Math.floor(m[1] - y0), 0, flex.edge[0].length - 1)
+      const mid = piecewise(y, [neckY, P.hemY], [(P.neckL.x + P.neckR.x) / 2, (P.hemL.x + P.hemR.x) / 2])
+      ;[[P.seamL, P.armpitL, P.hemL], [P.seamR, P.armpitR, P.hemR]].forEach(([seam, armpit, hem], i) => {
+        const x = y < pit ? piecewise(Math.max(y, seam.y), [seam.y, pit], [seam.x, armpit.x]) : piecewise(y, [pit, P.hemY], [armpit.x, hem.x])
+        const from = flex.edge[i][sy]
+        flexTable(flex.cols[i], from, from ? Math.abs(x - mid) * k : 0, from ? FABRIC.FLEX_MIN_CM[1] / fabric.srcCm : Infinity, cols[i])
+      })
+    }
+    const d = m[0] - cx
+    m[0] = cx + Math.sign(d) * at(cols[d < 0 ? 0 : 1], Math.abs(d))
+  }
+}
+
 // 기존 변형 좌표가 적힌 몸판·소매에 원단을 깔아요. 원단 1cm는 어느 사이즈에서나 사진의 1cm예요. ends: 소매 윤곽, arms: 어깨·팔꿈치 관절(왼쪽부터)
 function dressInFabric({ fabric, F, fit, body, sleeves, ends, arms, w, h, cmPerPx, colors }) {
   const k = cmPerPx / fabric.srcCm // 사진 1px이 옷 그림 몇 px인지
@@ -783,6 +819,7 @@ function dressInFabric({ fabric, F, fit, body, sleeves, ends, arms, w, h, cmPerP
   const neckX = (P.neckL.x + P.neckR.x) / 2
   const hemX = (P.hemL.x + P.hemR.x) / 2
   const lean = (hemX - neckX) / (P.hemY - neckY)
+  const flex = flexBody(fabric, F, fit, k)
   layFabric(body, w, h, fabric, fabric.sheets.body, (x, y, m) => {
     const inside = y > neckY && y < P.hemY
     m[0] = F.lm.cx + 0.5 + (x - neckX - lean * (clamp(y, neckY, P.hemY) - neckY)) * k
@@ -791,6 +828,7 @@ function dressInFabric({ fabric, F, fit, body, sleeves, ends, arms, w, h, cmPerP
     m[3] = 0
     m[4] = inside ? -lean * k : 0
     m[5] = k
+    if (flex) flex(y, m)
   }, colors, PART.body)
   for (const i of [0, 1]) {
     const [seam, outer, inner] = ends[i].points
