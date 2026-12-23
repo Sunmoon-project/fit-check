@@ -317,6 +317,10 @@ function ldProducts(root) {
 const httpsOnly = (u) => (/^https:\/\//i.test(String(u || '')) && String(u).length < 600 ? String(u) : null)
 const BODY_SELECTORS = ['[class*="description" i]', '[class*="desc" i]', '[class*="content" i]', '[class*="detail" i]', '[class*="info" i]', 'article', 'main']
 
+// 후루츠패밀리 상품 페이지의 판매글 칸(제목·설명·실측, 2026-12-23 실제 페이지에서 확인한 class 이름).
+// main에는 '비슷한 상품'·'다른 상품' 목록도 있어서, 이 칸이 있으면 다른 판매글의 사이즈('… L사이즈 새상품')를 읽지 않게 이 칸만 봐요.
+const LISTING_SELECTOR = '.Product-col--description'
+
 /** 문서에서 signal(실측·사이즈 단서) 개수를 센다 */
 function signalOf(text) {
   const p = parseListingText(text)
@@ -377,7 +381,7 @@ export function readListing(root) {
   // 본문 영역: 실측·사이즈 단서가 많은 요소를 고르고, 같으면 짧은 요소를 골라요.
   let bodyText = ''
   let best = null
-  for (const sel of BODY_SELECTORS) {
+  for (const sel of root.querySelector?.(LISTING_SELECTOR) ? [LISTING_SELECTOR] : BODY_SELECTORS) {
     let els = []
     try {
       els = [...(root.querySelectorAll?.(sel) || [])].slice(0, 40)

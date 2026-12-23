@@ -5881,6 +5881,38 @@ test('중고 판매글 읽기: 번개장터·후르츠패밀리 주소를 알아
   assert.equal(isUsedListingPage(fakeDocument('<html><body>x</body></html>'), 'https://m.bunjang.co.kr/'), false, '제목이 없으면 판매글로 보지 않아요')
 })
 
+// 후루츠패밀리 상품 페이지의 구조만 흉내 냈어요(2026-12-23에 본 class 이름, 글은 지어낸 것): 판매글 옆 '비슷한 상품', 아래 '다른 상품' 목록이 모두 main 안에 있어요.
+const fruitsPage = ({ desc = '총장: 65cm<br>어깨: 44cm<br>가슴: 52cm<br>색이 예쁜 옷이에요', other }) => `<html><head><meta property="og:title" content="빈티지 셔츠 자켓"><meta property="product:price:amount" content="30000"></head><body><div><main class="App-content"><section class="Product container">
+<div class="Product-row"><div class="Product-col"><div class="SimilarProductList-container"><span class="SimilarProductList-title">비슷한 상품</span><a class="SimilarProductList-item">${other}</a></div></div>
+<div class="Product-col Product-col--description"><h1>빈티지 셔츠 자켓</h1><div class="Product-details"><p class="Product-description">${desc}</p>
+<section class="Product-measurement"><h4>실측</h4><div>총장(상의)</div><div>65 cm</div><div>어깨 너비</div><div>44 cm</div><div>가슴 단면</div><div>52 cm</div></section></div></div></div>
+<section class="Product-other-products"><h5>판매자의 다른 상품</h5><ul class="HorizontalProductsList"><li class="HorizontalProductsList-item"><div class="ProductsListItem"><p class="ProductsListItem-title">${other}</p><div class="ProductsListItem-info">${other}</div></div></li></ul></section>
+</section></main></div></body></html>`
+
+test('중고 판매글: 후루츠패밀리의 다른 상품 목록에 적힌 사이즈·실측을 이 판매글 것으로 읽지 않는다', () => {
+  const url = 'https://fruitsfamily.com/product/1'
+  const run = (o) => {
+    const doc = fakeDocument(fruitsPage(o))
+    return { sizes: parseListingText(listingText(readListing(doc)), { title: readListing(doc).title }).sizes.map((s) => s.label), out: analyzePage(doc, url, usedProfile) }
+  }
+  const heads = ['바라쿠다 L사이즈 새상품', '패딩 2xl 사이즈', '새상품'].map((other) => {
+    const { sizes, out } = run({ other })
+    assert.deepEqual(sizes, [], other)
+    assert.equal(out.basis, 'listing')
+    assert.equal(out.counts.measureCount, 3)
+    assert.equal(out.confidence, 'medium', "실측 칸의 '가슴 단면'까지 읽어요")
+    return out.headline
+  })
+  assert.equal(new Set(heads).size, 1, `추천 목록이 바뀌어도 결과 문장은 같아야 해요: ${heads}`)
+  // 판매글에 적힌 사이즈는 그대로 읽어요
+  assert.deepEqual(run({ other: '바라쿠다 L사이즈', desc: 'M 사이즈예요<br>총장: 65cm<br>어깨: 44cm<br>가슴: 52cm' }).sizes, ['M'])
+  // 이 판매글에 실측이 없으면 다른 상품의 실측으로 판정하지 않아요
+  assert.equal(readListing(fakeDocument(fruitsPage({ other: 'L 사이즈 가슴단면 60', desc: '색이 예쁜 옷이에요' }).replace(/<section class="Product-measurement">[\s\S]*?<\/section>/, ''))).bodyText, '')
+  // 판매글에 실측이 더 적은데 다른 상품 글에 실측이 많아도 그쪽을 고르지 않아요
+  const more = run({ other: 'XL 사이즈 가슴단면 60 총장 80 어깨 55 소매 65' })
+  assert.deepEqual([more.sizes, more.out.counts.measureCount], [[], 3])
+})
+
 test('중고 판매글: analyzePage가 중고 사이트 주소면 판매글 결과 카드를 만들고, 진단에는 건수만 담는다', () => {
   const out = analyzePage(fakeDocument(BUNJANG_HTML), 'https://m.bunjang.co.kr/products/1', usedProfile, '0.1.0')
   assert.equal(out.status, 'used')
