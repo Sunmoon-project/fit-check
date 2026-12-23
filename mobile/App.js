@@ -443,7 +443,6 @@ export default function App() {
               mediaPlaybackRequiresUserAction={false}
               mediaCapturePermissionGrantType="grantIfSameHostElseDeny"
               onMessage={store.onMessage}
-              keyboardDisplayRequiresUserAction={false}
             />
           </View>
         </Modal>

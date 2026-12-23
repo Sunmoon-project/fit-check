@@ -9239,4 +9239,13 @@ test('사이즈표: 소매밑단·Sleeve opening 같은 소매 끝 열을 옷 �
   for (const h of ['소매통', '암홀', '소매단면']) assert.equal(mapHeader(h, 'top')?.key, 'sleeveWidth', h)
 })
 
+test('모바일 앱 소스: 어떤 시트도 앱 전체의 WebView 키보드 동작을 바꾸지 않는다', () => {
+  // keyboardDisplayRequiresUserAction={false}는 그 WebView만이 아니라 앱의 모든 WebView에 남아요
+  // (react-native-webview가 WKContentView의 메서드를 바꾸고 되돌리지 않아요). 체형 시트를 연 뒤 입어 보기에도 적용됐어요.
+  const app = readFileSync(new URL('../mobile/App.js', import.meta.url), 'utf8')
+  assert.ok(!/keyboardDisplayRequiresUserAction=/.test(app))
+  // 이 설정이 필요한 곳(스크립트로 입력칸에 포커스)이 앱 화면에 없어요
+  for (const f of ['../extension/popup.js', '../extension/popup.html', '../mobile/scan.js', '../mobile/tryon.js']) assert.ok(!/\.focus\(|autofocus/i.test(readFileSync(new URL(f, import.meta.url), 'utf8')), f)
+})
+
 console.log(`\n${passed}개 통과`)
