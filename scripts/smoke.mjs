@@ -9239,6 +9239,125 @@ test('사이즈표: 소매밑단·Sleeve opening 같은 소매 끝 열을 옷 �
   for (const h of ['소매통', '암홀', '소매단면']) assert.equal(mapHeader(h, 'top')?.key, 'sleeveWidth', h)
 })
 
+// mobile/App.js의 App을 화면 없이 그대로 실행해요. react·react-native·WebView만 작은 가짜로 바꿔 끼워요.
+async function openMobileApp() {
+  const { build } = await import('esbuild')
+  const names = (list) => list.map((n) => `export const ${n} = '${n}'`).join(';')
+  const fakes = {
+    react: 'export const { useState, useEffect, useRef } = globalThis.__hooks; export const createElement = (type, props) => ({ type, props })',
+    'react/jsx-runtime': 'export const jsx = (type, props) => ({ type, props }); export const jsxs = jsx; export const Fragment = "Fragment"',
+    'react-native': `${names(['Modal', 'Pressable', 'ScrollView', 'Text', 'TextInput', 'View'])}; export const AccessibilityInfo = {}; export const BackHandler = { addEventListener: () => ({ remove() {} }) }; export const Keyboard = { dismiss() {} }; export const StyleSheet = { create: (x) => x }`,
+    'expo-status-bar': names(['StatusBar']), 'expo-symbols': names(['SymbolView']),
+    'react-native-safe-area-context': names(['SafeAreaProvider', 'SafeAreaView']), 'react-native-webview': names(['WebView']),
+    '@react-native-async-storage/async-storage': 'export default { getItem: async () => null, setItem: async () => {} }',
+    './injected': names(['CONTENT_JS', 'PROFILE_HTML', 'TRYON_HTML']),
+  }
+  const out = await build({
+    entryPoints: [resolvePath(import.meta.dirname, '../mobile/App.js')], bundle: true, write: false, format: 'iife', globalName: 'mod', jsx: 'automatic', loader: { '.js': 'jsx' }, logLevel: 'silent',
+    plugins: [{ name: 'fakes', setup(b) {
+      b.onResolve({ filter: /.*/ }, (a) => (Object.hasOwn(fakes, a.path) ? { path: a.path, namespace: 'fake' } : undefined))
+      b.onLoad({ filter: /.*/, namespace: 'fake' }, (a) => ({ contents: fakes[a.path] }))
+    } }],
+  })
+  const cells = []
+  let at = 0
+  const cell = (make) => (cells[at] ??= make(), cells[at++])
+  const hooks = {
+    useRef: (v) => cell(() => ({ current: v })),
+    useEffect: () => {},
+    useState: (init) => {
+      const c = cell(() => ({ value: init }))
+      return [c.value, (v) => { c.value = typeof v === 'function' ? v(c.value) : v }]
+    },
+  }
+  const ctx = { console, URL, setTimeout, __hooks: hooks }
+  ctx.globalThis = ctx
+  vm.runInNewContext(`${out.outputFiles[0].text};globalThis.mod = mod`, ctx)
+  // 지금 그려진 요소를 모두 펼쳐요 (App 바로 아래까지만, 안쪽 컴포넌트는 실행하지 않아요)
+  const nodes = () => {
+    at = 0
+    const all = []
+    const walk = (n) => {
+      if (Array.isArray(n)) return n.forEach(walk)
+      if (!n || typeof n !== 'object') return
+      all.push(n)
+      walk(n.props?.children)
+    }
+    walk(ctx.mod.default())
+    return all
+  }
+  return { find: (f) => nodes().find((n) => f(n.props || {}, n.type)) }
+}
+
+await atest('모바일 다시 시도: 첫 페이지가 안 열렸으면 빈 WebView에 스크립트를 넣지 않고 주소를 새로 요청한다', async () => {
+  const URL1 = 'https://www.musinsa.com/products/1'
+  const openPage = async () => {
+    const app = await openMobileApp()
+    app.find((p) => p.onOpen).props.onOpen(URL1)
+    const calls = []
+    const web = () => app.find((p, t) => t === 'WebView')
+    web().props.ref.current = { reload: () => calls.push('reload'), injectJavaScript: (js) => calls.push(js) }
+    const go = (url) => { web().props.onLoadStart({ nativeEvent: { url } }); web().props.onNavigationStateChange({ url, canGoBack: false }) }
+    return {
+      calls, go,
+      source: () => web().props.source.uri,
+      // 화면은 떴지만 느린 스크립트·사진 때문에 로딩이 끝나지 않은 페이지(injectedJavaScript·onLoad 없음): 문서 시작 스크립트만 실행돼요
+      show: (url) => vm.runInNewContext(web().props.injectedJavaScriptBeforeContentLoaded, { window: { ReactNativeWebView: { postMessage: (data) => web().props.onMessage({ nativeEvent: { data, url } }) } } }),
+      fail: () => web().props.onError({ preventDefault() {}, nativeEvent: {} }),
+      crash: () => web().props.onContentProcessDidTerminate(),
+      trouble: () => app.find((p) => p.onRetry),
+      retry: () => app.find((p) => p.onRetry).props.onRetry(),
+      home: () => app.find((p) => p.label === '홈').props.onPress(),
+      open: (u) => app.find((p) => p.onOpen).props.onOpen(u),
+    }
+  }
+  // 열린 페이지가 없으면 WebView의 reload()가 처음 주소를 새로 요청해요(react-native-webview RNCWebViewImpl.m의 reload)
+  const a = await openPage()
+  a.go(URL1)
+  a.show('about:blank')
+  a.fail()
+  assert.ok(a.trouble())
+  a.retry()
+  assert.deepEqual(a.calls, ['reload'])
+  assert.ok(!a.trouble(), '누르면 안내가 사라져요')
+  // 다시 실패해도 또 누를 수 있어요
+  a.go(URL1)
+  a.fail()
+  a.retry()
+  assert.deepEqual(a.calls, ['reload', 'reload'])
+  // 넘어간 주소에서 실패했으면 그 주소를 새로 요청해요
+  const b = await openPage()
+  b.go('https://m.musinsa.com/products/1')
+  b.fail()
+  b.retry()
+  assert.deepEqual([b.calls, b.source()], [[], 'https://m.musinsa.com/products/1'])
+  // 열린 페이지에서 누른 링크가 실패했으면 지금처럼 페이지 안에서 그 주소로 옮겨 가요 (reload는 앞 페이지를 불러와요)
+  const c = await openPage()
+  c.go(URL1)
+  c.show(URL1)
+  c.go('https://www.musinsa.com/products/2')
+  c.fail()
+  c.retry()
+  c.fail()
+  c.retry()
+  assert.deepEqual(c.calls, Array(2).fill('location.href="https://www.musinsa.com/products/2";true;'), '두 번째도 앞 페이지가 아니라 누른 링크를 열어요')
+  // 열린 페이지가 멈춘 뒤(자동으로 다시 열기) 실패해도 새로 요청해요
+  const d = await openPage()
+  d.go(URL1)
+  d.show(URL1)
+  d.crash()
+  d.fail()
+  d.retry()
+  assert.deepEqual(d.calls, ['reload', 'reload'])
+  // 홈에 갔다가 새로 연 페이지는 다시 '열린 페이지 없음'이에요
+  c.home()
+  c.open(URL1)
+  c.go(URL1)
+  c.fail()
+  c.retry()
+  assert.equal(c.calls.at(-1), 'reload')
+})
+
 test('모바일 앱 소스: 어떤 시트도 앱 전체의 WebView 키보드 동작을 바꾸지 않는다', () => {
   // keyboardDisplayRequiresUserAction={false}는 그 WebView만이 아니라 앱의 모든 WebView에 남아요
   // (react-native-webview가 WKContentView의 메서드를 바꾸고 되돌리지 않아요). 체형 시트를 연 뒤 입어 보기에도 적용됐어요.

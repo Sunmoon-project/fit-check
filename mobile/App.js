@@ -35,6 +35,8 @@ const MALLS = [
   ['번개장터', 'bunjang.co.kr', 'https://m.bunjang.co.kr'],
   ['후루츠패밀리', 'fruitsfamily.com', 'https://fruitsfamily.com'],
 ]
+// 페이지가 열렸다는 신호. onLoad는 느린 사진까지 다 받아야 와서, 문서가 시작될 때 실행되는 스크립트로 알려요(저장소는 이 메시지를 무시해요).
+const OPENED_JS = `window.ReactNativeWebView.postMessage('opened');`
 const HIDDEN_MALLS_KEY = 'fitcheck.malls.hidden.v1' // 홈에서 숨긴 쇼핑몰 이름 (앱만 읽어요, 쇼핑몰 페이지와 나누지 않아요)
 
 // 홈에 보일 쇼핑몰: 사용자가 '편집'에서 끈 것만 숨겨요. 하나도 안 남기지는 못하게 해요.
@@ -329,6 +331,7 @@ export default function App() {
   const [canGoBack, setCanGoBack] = useState(false)
   const [trouble, setTrouble] = useState(null) // 페이지를 못 열었으면 'load' 또는 'crash'
   const web = useRef(null)
+  const opened = useRef(false) // 지금 WebView에서 페이지가 한 번이라도 열렸는지
   const canReload = useCrashLimit()
 
   // 주소를 찾아 열었으면 true
@@ -337,6 +340,7 @@ export default function App() {
     if (!u) return false
     Keyboard.dismiss()
     setTrouble(null)
+    opened.current = false
     setAddress(u)
     setUrl(u)
     return true
@@ -349,9 +353,10 @@ export default function App() {
   }
 
   // 못 연 페이지면 WebView 안에서 그 주소로 옮겨 가요. reload()는 마지막으로 열렸던 페이지를 불러오고, 이미 그 주소면 source를 바꿔도 무시돼요.
+  // 한 번도 열린 페이지가 없으면 스크립트를 실행할 페이지가 없으니 recover()로 주소를 새로 요청해요(이때 reload()는 처음 주소를 다시 불러와요).
   function retry() {
     setTrouble(null)
-    if (trouble === 'load') web.current?.injectJavaScript(`location.href=${JSON.stringify(address)};true;`)
+    if (trouble === 'load' && opened.current) web.current?.injectJavaScript(`location.href=${JSON.stringify(address)};true;`)
     else recover()
   }
 
@@ -395,8 +400,12 @@ export default function App() {
                 ref={web}
                 style={s.flex}
                 source={{ uri: url }}
+                injectedJavaScriptBeforeContentLoaded={OPENED_JS}
                 injectedJavaScript={CONTENT_JS}
-                onMessage={(e) => store.onMessage(web.current, e)}
+                onMessage={(e) => {
+                  if (/^https?:/i.test(e.nativeEvent.url)) opened.current = true // 빈 페이지(about:blank)는 열린 게 아니에요
+                  store.onMessage(web.current, e)
+                }}
                 onNavigationStateChange={(nav) => {
                   setCanGoBack(nav.canGoBack)
                   if (nav.url) setAddress(nav.url)
@@ -406,7 +415,11 @@ export default function App() {
                   e.preventDefault() // 라이브러리의 영어 오류 화면 대신 아래 안내를 보여 줘요
                   setTrouble('load')
                 }}
-                onContentProcessDidTerminate={() => (canReload() ? recover() : setTrouble('crash'))}
+                onContentProcessDidTerminate={() => {
+                  opened.current = false // 멈춘 뒤에는 스크립트를 실행할 페이지가 없어요
+                  if (canReload()) recover()
+                  else setTrouble('crash')
+                }}
                 allowsBackForwardNavigationGestures
                 setSupportMultipleWindows={false}
               />
