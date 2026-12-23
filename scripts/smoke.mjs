@@ -7467,7 +7467,7 @@ test('무늬 크기 지키기(fabricSheet): 굽은 팔에서도 소매 무늬가
   for (let y = 300; y < Math.floor(fitOf(long).parts.hemY) - 3; y++) assert.ok([248, 249, 250, 251, 252].some((x) => z.data[(y * 500 + x) * 4 + 1] > 120), `지퍼가 끊김 ${y}`)
   const d = fabricOf(disc)
   assert.deepEqual(d.sheets.body.period, [])
-  assert.equal(d.trimCm.hem, FS.FABRIC.SEAM_CM)
+  assert.ok(d.sheets.body.flex, '빈 줄에서 늘어나요')
 })
 
 test('무늬 크기 지키기(fabricSheet): 밑단 가까운 로고는 큰 사이즈에서도 한 번만 나오고, 세로 줄무늬의 반복 간격은 정확하다', () => {
@@ -7515,9 +7515,9 @@ test('무늬 크기 지키기(fabricSheet): 주름 그늘·지퍼·어깨 배색
     }
     return g
   }
-  // 회색 옷 밑단의 진한 주름 그늘(색조는 같고 어둡기만 함): 재봉선은 그대로 밑단에 붙어 있어요
+  // 회색 옷 밑단의 진한 주름 그늘(색조는 같고 어둡기만 함): 밑단 둘레는 그대로 옷 끝에 붙어 있어요
   const shade = fabricOf(draw((x, y) => (y > 380 && [560, 603, 690].some((s) => Math.abs(x + y - s) < 5) ? [118, 119, 121] : [178, 180, 183])))
-  assert.equal(shade.trimCm.hem, FS.FABRIC.SEAM_CM)
+  assert.ok(shade.sheets.body.flex, '빈 줄에서 늘어나요')
   // 지퍼 + 옆 로고
   const zip = draw((x, y) => (y > 80 && Math.abs(x - 200) <= 2 ? [240, 230, 210] : x >= 258 && x < 280 && y >= 250 && y < 280 ? [20, 160, 60] : null))
   const wide = { shoulder: 54, chest: 150, topLength: 76, arm: 25 }
@@ -7663,8 +7663,8 @@ test('무늬 크기 지키기(fabricSheet): 옆선 라벨·배색 줄은 큰 사
     }
     return g
   }
-  const big = { shoulder: 54, chest: 134, topLength: 80, arm: 64 }
-  const make = (g) => pasteOf(big, { paste: { garment: g, fabric: fabricOf(g), person: null } })
+  const big = { shoulder: 54, chest: 134, topLength: 80, arm: 24 } // 긴 소매는 옆선을 가려요
+  const make = (g) => pasteOf(big, { name: '반팔 티셔츠', paste: { garment: g, fabric: fabricOf(g), person: null } })
   const row = (r, y) => {
     let n = 0
     for (let x = 0; x < 500; x++) if (gpNear(r, x, y, GREEN)) n++
@@ -7675,6 +7675,9 @@ test('무늬 크기 지키기(fabricSheet): 옆선 라벨·배색 줄은 큰 사
   const [label, both] = [make(draw((x) => x >= 270)), make(draw((x) => x < 124 || x > 276))]
   assert.ok(widest(label) > 1 && widest(label) < 19 * cm * 1.15, `라벨 폭 ${widest(label)}`)
   assert.ok(widest(both) > 1 && widest(both) < 25 * cm * 1.15, `옆줄 폭 ${widest(both)}`)
+  // 옆선에 붙어 있어요
+  const { hemY, hemR } = fitOf(big).parts
+  assert.ok(gpNear(label, hemR.x - 6, hemY - 60, GREEN), '옆선에서 떨어진 라벨')
   // 옷을 가로지르는 띠는 옆으로 그대로 이어요
   const band = make(draw((x, y) => y >= 240 && y < 270))
   assert.ok(Math.max(...Array.from({ length: 200 }, (_, i) => row(band, 330 + i))) > 29, '가슴 띠')
@@ -7688,6 +7691,450 @@ test('무늬 크기 지키기(fabricSheet): 옆선 라벨·배색 줄은 큰 사
   const hem = Math.floor(fitOf(big).parts.hemY)
   for (let y = hem - 50; y < hem - 4; y++) n += row(d, y)
   assert.ok(n / 46 > 2, `이어 채운 곳의 점 ${n / 46}`)
+})
+
+// 밑단 띠·초록 소매 끝을 바탕색으로 지운 옷에 그림을 그려요
+const gpPainted = (base, paint) => {
+  const g = flatGarment()
+  for (let i = 0; i < GP_W * GP_H; i++) {
+    if (g.data[i * 4] === 255 || g.data[i * 4] === 90) continue
+    g.data.set(paint(i % GP_W, Math.floor(i / GP_W)) || base, i * 4)
+  }
+  return g
+}
+const gpExact = (r, x, y, c) => Math.hypot(...c.map((v, k) => r.data[(y * 500 + x) * 4 + k] - v)) < 14
+
+test('무늬 크기 지키기(fabricSheet): 바탕과 색이 비슷하거나 줄무늬·체크 위에 있는 밑단 로고도 큰 사이즈에서 한 번만 나오고, 작은 사이즈에서 잘리지 않는다', () => {
+  const [WHITE, GRAY, NAVY, SKY, CREAM] = [[240, 240, 238], [176, 176, 178], [31, 58, 104], [58, 92, 150], [236, 236, 228]]
+  const box = (x, y, y0, y1, r = 16) => Math.abs(x - 200) < r && y >= y0 && y < y1
+  const long = { ...GP_XXL, topLength: 82 }
+  const wrong = []
+  const check = (name, garment, color, sizes, cm) => {
+    const fabric = fabricOf(garment)
+    for (const m of sizes) {
+      const r = pasteOf(m, { paste: { garment, fabric, person: null } })
+      assert.ok(r.ok, r.reason)
+      const runs = []
+      for (let y = 300; y < Math.floor(fitOf(m).parts.hemY) - 2; y++) {
+        const on = gpExact(r, 250, y, color)
+        if (on && !gpExact(r, 250, y - 1, color)) runs.push(0)
+        if (on) runs[runs.length - 1]++
+      }
+      const got = runs.map((n) => n * FIT_CM_PER_PX)
+      if (got.length !== 1 || Math.abs(got[0] - cm * fabric.srcCm) >= 0.8) wrong.push(`${name} 총장 ${m.topLength}: ${got.length}번 [${got.map((v) => v.toFixed(1))}]cm`)
+    }
+  }
+  check('흰 옷의 회색 로고', gpPainted(WHITE, (x, y) => box(x, y, 372, 404) && GRAY), GRAY, [FIT_CHART.S, long], 32)
+  check('남색 옷의 하늘색 로고', gpPainted(NAVY, (x, y) => box(x, y, 372, 404) && SKY), SKY, [FIT_CHART.S, long], 32)
+  check('줄무늬 위 큰 그림', gpPainted(NAVY, (x, y) => (box(x, y, 330, 412, 40) ? [240, 206, 96] : y % 12 < 4 && CREAM)), [240, 206, 96], [long], 82)
+  check('체크 위 비슷한 색 그림', gpPainted(SKY, (x, y) => (box(x, y, 330, 412, 40) ? [96, 128, 184] : x % 32 < 10 && y % 32 < 10 && NAVY)), [96, 128, 184], [long], 82)
+  assert.deepEqual(wrong, [])
+})
+
+test('무늬 크기 지키기(fabricSheet): 진동선에 닿은 덧댄 천은 어깨가 넓어져도 폭이 그대로다', () => {
+  const [NAVY, ORANGE] = [[31, 58, 104], [222, 84, 56]]
+  const garment = gpPainted(NAVY, (x, y) => y >= 125 && y < 165 && (x < 142 || x > 258) && x >= 105 && x <= 295 && ORANGE)
+  const fabric = fabricOf(garment)
+  const width = (m) => {
+    const r = pasteOf(m, { paste: { garment, fabric, person: null } })
+    assert.ok(r.ok, r.reason)
+    const rows = []
+    for (let y = 230; y < 330; y++) {
+      let n = 0
+      for (let x = 60; x < 250; x++) if (gpNear(r, x, y, ORANGE)) n++
+      if (n > 3) rows.push(n * FIT_CM_PER_PX)
+    }
+    assert.ok(rows.length > 10, '덧댄 천이 보여요')
+    return rows.sort((a, b) => a - b)[rows.length >> 1]
+  }
+  const [s, xxl] = [width(FIT_CHART.S), width({ ...GP_XXL, shoulder: 58 })]
+  assert.ok(xxl / s < 1.25 && xxl / s > 0.8, `덧댄 천 폭 S ${s.toFixed(1)} XXL ${xxl.toFixed(1)}`)
+})
+
+test('무늬 크기 지키기(fabricSheet): 9cm보다 넓은 밑단 배색은 사이즈가 달라도 폭이 그대로다', () => {
+  const [NAVY, ORANGE] = [[31, 58, 104], [222, 84, 56]]
+  const garment = gpPainted(NAVY, (x, y) => y >= 355 && x >= 112 && x <= 288 && ORANGE)
+  const fabric = fabricOf(garment)
+  for (const m of [FIT_CHART.S, GP_XXL]) {
+    const r = pasteOf(m, { paste: { garment, fabric, person: null } })
+    let n = 0
+    for (let y = 300; y < fitOf(m).parts.hemY; y++) if (gpNear(r, 250, y, ORANGE)) n++
+    assert.ok(Math.abs(n * FIT_CM_PER_PX - 75 * fabric.srcCm) < 1, `배색 총장 ${m.topLength}: ${(n * FIT_CM_PER_PX).toFixed(1)}cm, 원래 ${(75 * fabric.srcCm).toFixed(1)}cm`)
+  }
+})
+
+test('무늬 크기 지키기(fabricSheet): 가운데에서 벗어난 로고가 휘지 않고, 가는 테두리 그림·시보리 위 줄도 크기를 지키며, 빈 곳이 모자란 사이즈에서도 밑단 라벨이 잘리지 않는다', () => {
+  const [NAVY, ORANGE] = [[31, 58, 104], [222, 84, 56]]
+  const wrong = []
+  const spans = (garment, m, horizontal, at, from, to, c = ORANGE, fabric = fabricOf(garment)) => {
+    const r = pasteOf(m, { name: '반팔 티셔츠', paste: { garment, fabric, person: null } })
+    assert.ok(r.ok, r.reason)
+    const hit = []
+    for (let i = from; i < to; i++) if (Math.hypot(...c.map((v, k) => r.data[(horizontal ? at * 500 + i : i * 500 + at) * 4 + k] - v)) < 90) hit.push(i)
+    return { a: hit[0], b: hit.at(-1) + 1, n: hit.length, cm: (hit.at(-1) + 1 - hit[0]) * FIT_CM_PER_PX }
+  }
+  const tee = (m) => ({ ...m, arm: 20 })
+  // 가슴에서 겨드랑이 아래까지 이어진 세로 로고: 줄마다 같은 자리
+  const side = gpPainted(NAVY, (x, y) => x >= 240 && x < 262 && y >= 130 && y < 240 && ORANGE)
+  for (const m of [FIT_CHART.S, GP_XXL]) {
+    const xs = [285, 300, 315, 330, 345].map((y) => spans(side, tee(m), true, y, 255, 400)).filter((v) => v.n > 5).map((v) => v.a)
+    if (xs.length < 3 || Math.max(...xs) - Math.min(...xs) > 1) wrong.push(`휜 로고 ${m.topLength}: ${xs}`)
+  }
+  // 1px 테두리 그림
+  const outline = gpPainted(NAVY, (x, y) => x >= 175 && x < 225 && y >= 200 && y < 260 && !(x > 175 && x < 224 && y > 200 && y < 259) && ORANGE)
+  const f = fabricOf(outline)
+  for (const topLength of [66, 84]) {
+    const cm = spans(outline, tee({ ...GP_XXL, topLength }), false, 250, 300, 560, ORANGE, f).cm
+    if (Math.abs(cm - 60 * f.srcCm) > 0.8) wrong.push(`테두리 그림 ${topLength}: ${cm.toFixed(1)}cm, 원래 ${(60 * f.srcCm).toFixed(1)}cm`)
+  }
+  // 시보리 바로 위의 줄
+  const rib = gpPainted(NAVY, (x, y) => (y >= 410 ? [120, 130, 160] : y >= 398 && y < 407 && ORANGE))
+  const g = fabricOf(rib)
+  assert.ok(g.trimCm.hem > 3, `시보리 ${g.trimCm.hem}`)
+  for (const topLength of [66, 84]) {
+    const cm = spans(rib, tee({ ...GP_XXL, topLength }), false, 250, 400, 690, ORANGE, g).n * FIT_CM_PER_PX
+    if (Math.abs(cm - 9 * g.srcCm) > 0.45) wrong.push(`시보리 위 줄 ${topLength}: ${cm.toFixed(1)}cm, 원래 ${(9 * g.srcCm).toFixed(1)}cm`)
+  }
+  // 긴 앞면 그림과 밑단 라벨 사이에 빈 줄이 조금뿐인 옷을 10cm 짧게
+  const full = gpPainted(NAVY, (x, y) => Math.abs(x - 200) < 20 && ((y >= 150 && y < 350) ? [240, 206, 96] : y >= 408 && y < 422 && ORANGE))
+  const label = spans(full, tee({ ...FIT_CHART.S, topLength: 59 }), false, 250, 300, 700)
+  if (!(label.cm > 1.5)) wrong.push(`밑단 라벨 ${label.cm}cm`)
+  assert.deepEqual(wrong, [])
+})
+
+test('무늬 크기 지키기(fabricSheet): 체크 옷의 결이 있는 지퍼는 이어 채운 곳에서도 끊기지 않고, 간격이 좁은 무늬도 반복 그대로 채운다', () => {
+  // 지퍼 이의 밝기가 조금씩 달라요(차이 60)
+  const zip = gpPainted([96, 140, 190], (x, y) => (Math.abs(x - 200) <= 3 ? (y % 5 < 2 ? [30, 30, 34] : [66, 66, 70]) : x % 32 < 10 && y % 32 < 10 && [236, 236, 228]))
+  const long = { ...GP_XXL, topLength: 84 }
+  const hem = Math.floor(fitOf(long).parts.hemY) - 3
+  const r = pasteOf(long, { paste: { garment: zip, fabric: fabricOf(zip), person: null } })
+  let cut = 0
+  for (let y = 300; y < hem; y++) if (![248, 249, 250, 251, 252].some((x) => r.data[(y * 500 + x) * 4] < 85)) cut++
+  assert.equal(cut, 0, `지퍼가 끊긴 줄 ${cut}`)
+  // 1.1cm 간격 점무늬: 이어 채운 밑단에서도 점의 넓이 비율이 위쪽과 같아요
+  const dots = gpPainted([31, 58, 104], (x, y) => x % 6 < 3 && y % 6 < 3 && [236, 236, 228])
+  const d = pasteOf(long, { paste: { garment: dots, fabric: fabricOf(dots), person: null } })
+  const pale = (y0, y1) => {
+    let s = 0
+    for (let y = y0; y < y1; y++) for (let x = 190; x < 310; x++) s += d.data[(y * 500 + x) * 4]
+    return s / (y1 - y0) / 120
+  }
+  assert.ok(Math.abs(pale(hem - 40, hem - 4) - pale(340, 376)) < 6, `${pale(hem - 40, hem - 4)} ${pale(340, 376)}`)
+})
+
+test('무늬 크기 지키기(fabricSheet): 잡티가 있는 무늬도 오래 걸리지 않고, 밑단이 둥근 옷의 라벨이 기울지 않는다', () => {
+  let seed = 7
+  const rand = () => (seed = (Math.imul(seed, 1664525) + 1013904223) >>> 0) / 2 ** 32
+  const noisy = gpPainted([31, 58, 104], (x, y) => (x % 6 < 3 && y % 6 < 3 ? [200, 200, 190] : [90, 110, 150]).map((v) => v + Math.round(rand() * 80 - 40)))
+  // 시간은 컴퓨터가 바쁘면 흔들려서, 빈칸 하나를 채우며 색을 몇 번 읽는지 세요 (칸끼리 모두 견주면 30초 넘게 멈춰요)
+  const noisyFabric = fabricOf(noisy)
+  const sheet = noisyFabric.sheets.body
+  assert.ok(sheet.period.length, '반복 무늬')
+  sheet.known.forEach((k, p) => { if (!k && p % 20) sheet.known[p] = 2 }) // 세는 데 오래 걸리지 않게 빈칸 20개 중 1개만 채우게 해요
+  let reads = 0
+  sheet.rgb = new Proxy(sheet.rgb, { get: (t, k) => { reads++; const v = t[k]; return typeof v === 'function' ? v.bind(t) : v } })
+  const filled = () => sheet.known.reduce((n, k) => n + (k === 2), 0)
+  const before = filled()
+  pasteOf({ ...GP_XXL, topLength: 72 }, { paste: { garment: noisy, fabric: noisyFabric, person: null } })
+  const cells = filled() - before
+  assert.ok(cells > 100, `채운 칸 ${cells}`)
+  assert.ok(reads / cells < 10000, `한 칸에 색 읽기 ${Math.round(reads / cells)}번`)
+  // 옆으로 갈수록 올라가는 밑단 + 오른쪽 끝의 곧은 라벨
+  const g = gpPainted([31, 58, 104], (x, y) => x >= 262 && x < 276 && y >= 370 && y < 402 && [222, 84, 56])
+  for (let y = 380; y < 432; y++) for (let x = 105; x < 296; x++) if (y > 430 - 45 * Math.max(0, (Math.abs(x - 200) - 40) / 48) ** 2) g.data.set([255, 255, 255], (y * GP_W + x) * 4)
+  const curved = fabricOf(g)
+  for (const topLength of [62, 84]) {
+    const m = { ...GP_XXL, topLength, arm: 20 }
+    const r = pasteOf(m, { name: '반팔 티셔츠', paste: { garment: g, fabric: curved, person: null } })
+    const left = []
+    for (let y = 440; y < Math.floor(fitOf(m).parts.hemY) - 3; y++) {
+      let x = 270
+      while (x < 400 && !gpNear(r, x, y, [222, 84, 56])) x++
+      if (x < 400) left.push(x)
+    }
+    const mid = left.slice(3, -3)
+    assert.ok(mid.length > 12 && Math.max(...mid) - Math.min(...mid) <= 6, `기운 라벨 ${topLength}: ${mid}`)
+  }
+})
+
+test('무늬 크기 지키기(fabricSheet): 빈 줄이 거의 없는 비슷한 색 큰 그림과 가장자리가 흐린 그림도 늘어나지 않고, 어깨 경사·둥근 밑단의 작은 그림이 옆으로 밀리지 않는다', () => {
+  const [WHITE, GRAY, NAVY, ORANGE] = [[245, 245, 245], [150, 150, 150], [31, 58, 104], [222, 84, 56]]
+  const wrong = []
+  const draw = (garment, fabric, topLength) => pasteOf({ ...GP_XXL, topLength, arm: 20 }, { name: '반팔 티셔츠', paste: { garment, fabric, person: null } })
+  // [가운데 세로줄에서 그림 길이 cm]
+  const tall = (garment, fabric, L, on) => {
+    const r = draw(garment, fabric, L)
+    let n = 0
+    for (let y = 300; y < Math.floor(fitOf({ ...GP_XXL, topLength: L }).parts.hemY) - 3; y++) if (on(r.data.subarray((y * 500 + 250) * 4, (y * 500 + 250) * 4 + 3))) n++
+    return n * FIT_CM_PER_PX
+  }
+  // 겨드랑이 아래를 거의 다 채운 회색 그림(빈 줄 10cm 미만): 가운데 흰 창(60px)의 길이로 재요
+  const big = gpPainted(WHITE, (x, y) => Math.abs(x - 200) < 60 && y >= 190 && y < 410 && !(Math.abs(x - 200) < 20 && y >= 240 && y < 300) && GRAY)
+  // 위아래 15px에 걸쳐 흐려지는 주황 그림. 진한 곳은 60px
+  const soft = gpPainted(WHITE, (x, y) => {
+    const t = Math.min(1, Math.max(0, 1 - Math.max(Math.abs(x - 200) - 25, Math.abs(y - 270) - 30) / 15))
+    return t > 0 && WHITE.map((v, k) => v + (ORANGE[k] - v) * t)
+  })
+  for (const [name, g, px, on] of [['회색 큰 그림의 창', big, 60, null], ['흐린 그림', soft, 60, (c) => c[2] < 75]]) {
+    const f = fabricOf(g)
+    for (const L of [66, 76]) {
+      let cm
+      if (on) cm = tall(g, f, L, on)
+      else {
+        const r = draw(g, f, L)
+        const runs = []
+        for (let y = 290; y < 540; y++) {
+          const white = r.data[(y * 500 + 250) * 4] > 200
+          if (white && !(r.data[((y - 1) * 500 + 250) * 4] > 200)) runs.push(0)
+          if (white && runs.length) runs[runs.length - 1]++
+        }
+        cm = (runs.find((n) => n > 30) || 0) * FIT_CM_PER_PX
+      }
+      if (Math.abs(cm - px * f.srcCm) > 1) wrong.push(`${name} ${L}: ${cm.toFixed(1)}cm, 원래 ${(px * f.srcCm).toFixed(1)}cm`)
+    }
+  }
+  // 가운데에서 옆으로 cm. 어깨 경사 위의 견장과 둥근 밑단에 닿은 라벨
+  const at = (garment, x0, x1, y0, y1, L, chest) => {
+    const r = pasteOf({ ...GP_XXL, chest, topLength: L, arm: 20 }, { name: '반팔 티셔츠', paste: { garment, fabric: fabricOf(garment), person: null } })
+    let [s, n] = [0, 0]
+    for (let y = y0; y < y1; y++) for (let x = x0; x < x1; x++) if (gpNear(r, x, y, ORANGE)) { s += x; n++ }
+    return n > 20 ? (s / n - 250) * FIT_CM_PER_PX : NaN
+  }
+  const slope = gpPainted(NAVY, (x, y) => x >= 252 && x < 264 && y >= 68 && y < 86 && ORANGE)
+  const round = gpPainted(NAVY, (x, y) => x >= 238 && x < 250 && y >= 395 && ORANGE)
+  for (let y = 380; y < 432; y++) for (let x = 105; x < 296; x++) if (y > 430 - 45 * Math.max(0, (Math.abs(x - 200) - 40) / 48) ** 2) round.data.set([255, 255, 255], (y * GP_W + x) * 4)
+  const cm = fabricOf(slope).srcCm
+  const [a, b] = [at(slope, 255, 400, 180, 300, 70, 124), at(round, 255, 400, 450, 640, 76, 140)]
+  if (!(Math.abs(a - 58 * cm) < 1.5)) wrong.push(`견장 ${a.toFixed(1)}cm, 원래 ${(58 * cm).toFixed(1)}cm`)
+  if (!(Math.abs(b - 44 * cm) < 1.5)) wrong.push(`밑단 라벨 ${b.toFixed(1)}cm, 원래 ${(44 * cm).toFixed(1)}cm`)
+  assert.deepEqual(wrong, [])
+})
+
+test('무늬 크기 지키기(fabricSheet): 어깨가 평평한 옷의 그림이 어깨선에서 어긋나지 않고, 색이 다른 목 띠가 아래로 번지지 않는다', () => {
+  const [WHITE, NAVY, ORANGE] = [[245, 245, 245], [31, 58, 104], [222, 84, 56]]
+  const wrong = []
+  const tee = (garment, fabric, m) => pasteOf({ ...GP_XXL, arm: 20, ...m }, { name: '반팔 티셔츠', paste: { garment, fabric, person: null } })
+  // 어깨가 평평한 옷 + 어깨선을 지나는 세로 그림(옷 끝에는 닿지 않아요)
+  const print = (x, y) => x >= 246 && x < 258 && y >= 66 && y < 130
+  const boxy = gpPainted(NAVY, (x, y) => print(x, y) && ORANGE)
+  for (let y = 63; y < 82; y++) for (let x = 110; x < 291; x++) {
+    const i = (y * GP_W + x) * 4
+    if (boxy.data[i] === 255) boxy.data.set(print(x, y) ? ORANGE : NAVY, i)
+  }
+  const flat = fabricOf(boxy)
+  assert.ok(flat.sheets.body.flex, '빈 줄로 나누는 옷')
+  const r = tee(boxy, flat, {})
+  const { edge } = flat.sheets.body.flex
+  const seam = Math.round(GP.garmentFeatures(boxy).lm.seamR.y - flat.sheets.body.y0)
+  for (const e of edge) if (Math.abs(e[seam] - e[seam + 12]) > 3) wrong.push(`어깨선의 옷 끝 ${e[seam]}px, 조금 아래 ${e[seam + 12]}px`)
+  const left = []
+  for (let y = 185; y < 330; y++) {
+    let x = 255
+    while (x < 400 && !gpExact(r, x, y, ORANGE)) x++
+    if (x < 400) left.push(x)
+  }
+  const mid = left.slice(1, -4)
+  if (!(mid.length > 40 && Math.max(...mid) - Math.min(...mid) <= 3)) wrong.push(`평평한 어깨의 그림 왼쪽 끝: ${mid}`)
+
+  // 남색 목 띠(경계 2px은 섞인 색)
+  const ring = gpPainted(WHITE, () => null)
+  const neck = []
+  for (let i = 0; i < GP_W * GP_H; i++) if (ring.data[i * 4] === 90) neck.push([i % GP_W, Math.floor(i / GP_W)])
+  for (let y = 55; y < 130; y++) for (let x = 130; x < 270; x++) {
+    const i = (y * GP_W + x) * 4
+    if (ring.data[i] !== 245) continue
+    const d = Math.min(...neck.map(([a, b]) => Math.hypot(a - x, b - y)))
+    const t = Math.min(1, Math.max(0, (11 - d) / 2))
+    ring.data.set(WHITE.map((v, k) => Math.round(v + (NAVY[k] - v) * t)), i)
+  }
+  const collar = fabricOf(ring)
+  assert.ok(collar.sheets.body.flex, '빈 줄로 나누는 옷')
+  for (const m of [FIT_CHART.S, { shoulder: 36, chest: 80, topLength: 54 }]) tee(ring, collar, { ...m, arm: 20 })
+  const s = collar.sheets.body
+  let dirty = 0 // 깎을 때 못 뺀 칸이 전부터 45칸 있어요. 깎아 낸 칸까지 쓰면 160칸이 넘어요
+  for (let p = 0; p < s.known.length; p++) if (s.known[p] === 2 && Math.hypot(...WHITE.map((v, k) => s.rgb[p * 3 + k] - v)) > 12) dirty++
+  if (dirty > 60) wrong.push(`목 띠 색이 섞인 원단 ${dirty}칸`)
+  assert.deepEqual(wrong, [])
+})
+
+test('무늬 크기 지키기(fabricSheet): 바탕과 색이 아주 가까운 큰 그림도 cm 크기를 지키며 한 번만 나오고, 앞단추의 간격이 겨드랑이 위아래에서 같고, 가슴의 글자 줄은 벌어지지 않는다', () => {
+  const NAVY = [31, 58, 104]
+  const wrong = []
+  // 색 차이 40의 큰 그림(빈 줄 10cm 미만)과 그 가운데 뚫린 창 60px
+  const tone = gpPainted(NAVY, (x, y) => Math.abs(x - 200) < 60 && y >= 190 && y < 410 && !(Math.abs(x - 200) < 20 && y >= 240 && y < 300) && [45, 80, 135])
+  const toneFabric = fabricOf(tone)
+  // 앞단 색이 따로 없는 단추 7개
+  const dots = gpPainted(NAVY, (x, y) => [100, 150, 200, 250, 300, 350, 400].some((c) => Math.hypot(x - 200, y - c) < 5) && [240, 240, 235])
+  const dotFabric = fabricOf(dots)
+  const panel = gpPainted(NAVY, (x, y) => x >= 140 && x < 260 && y >= 160 && y < 390 && [45, 80, 135])
+  const panelFabric = fabricOf(panel)
+  // 같은 간격의 넓은 글자 줄 5개(간격 30px, 마지막 두 줄은 겨드랑이 아래)
+  const text = gpPainted(NAVY, (x, y) => Math.abs(x - 200) < 40 && [110, 140, 170, 200, 230].some((c) => y >= c && y < c + 15) && [240, 240, 235])
+  const textFabric = fabricOf(text)
+  // 가운데 세로줄에서 조건에 맞는 구간들 [시작, 끝]
+  const runs = (r, hem, ok) => {
+    const out = []
+    for (let y = 245; y < hem - 3; y++) { // 목 아래부터
+      if (!ok(r.data.subarray((y * 500 + 250) * 4, (y * 500 + 250) * 4 + 3))) continue
+      if (out.length && out.at(-1)[1] === y - 1) out.at(-1)[1] = y
+      else out.push([y, y])
+    }
+    return out
+  }
+  for (const topLength of [58, 88]) {
+    const m = { ...GP_XXL, topLength }
+    const { hemY } = fitOf(m).parts
+    const paste = (garment, fabric) => pasteOf(m, { paste: { garment, fabric, person: null } })
+    const print = runs(paste(tone, toneFabric), hemY, (c) => c[2] > 120)
+    const hole = (print[1][0] - print[0][1] - 1) * FIT_CM_PER_PX
+    if (Math.abs(hole - 60 * toneFabric.srcCm) > 1) wrong.push(`창 ${topLength}: ${hole.toFixed(1)}cm, 원래 ${(60 * toneFabric.srcCm).toFixed(1)}cm`)
+    const panels = runs(paste(panel, panelFabric), hemY, (v) => v[2] > 120)
+    if (panels.length !== 1) wrong.push(`비슷한 색 그림 ${topLength}: ${panels.length}번`)
+    const lines = runs(paste(text, textFabric), hemY, (v) => v[0] > 150).map(([a]) => a)
+    const rise = (lines[2] - lines[0]) * FIT_CM_PER_PX
+    if (Math.abs(rise - 60 * textFabric.srcCm) > 0.6) wrong.push(`겨드랑이 위 글자 줄 ${topLength}: ${rise.toFixed(1)}cm, 원래 ${(60 * textFabric.srcCm).toFixed(1)}cm`)
+    const c = runs(paste(dots, dotFabric), hemY, (v) => v[0] > 150).map(([a, b]) => (a + b) / 2)
+    const gaps = c.slice(1).map((v, i) => (v - c[i]) * FIT_CM_PER_PX)
+    if (!(gaps.length >= 4 && Math.max(...gaps) - Math.min(...gaps) < 0.8)) wrong.push(`단추 간격 ${topLength}: ${gaps.map((v) => v.toFixed(1))}`)
+  }
+  assert.deepEqual(wrong, [])
+})
+
+test('무늬 크기 지키기(fabricSheet): 또렷하고 가는 주름은 그림으로 보지 않고, 아래로 갈수록 그늘진 체크는 가까운 원단의 밝기로 채운다', () => {
+  const folds = fabricOf(gpPainted([200, 200, 205], (x, y) => {
+    for (let k = 0; k < 9; k++) {
+      const c = 195 + k * 24 + ((k * 37) % 11) + (x - 200) * (0.15 + 0.05 * (k % 4))
+      if (Math.abs(y - c) < 3 && x > 125 + k * 3 && x < 270 - k * 2) return [180, 180, 185]
+    }
+  }))
+  assert.ok(folds.sheets.body.flex, '주름이 많아도 빈 줄로 나눠요')
+  const check = (x, y) => (x % 20 < 8 || y % 20 < 8 ? [210, 150, 90] : [110, 130, 190]).map((v) => v * (1 - 0.45 * clamp01((y - 150) / 280)))
+  const clamp01 = (v) => Math.max(0, Math.min(1.25, v))
+  const garment = gpPainted([1, 2, 3], check)
+  const fabric = fabricOf(garment)
+  pasteOf({ ...GP_XXL, topLength: 80 }, { paste: { garment, fabric, person: null } })
+  const s = fabric.sheets.body
+  let [n, bad] = [0, 0]
+  for (let p = 0; p < s.known.length; p++) if (s.known[p] === 2) {
+    const [x, y] = [(p % s.w) + s.x0, Math.floor(p / s.w) + s.y0]
+    if (x < 100 || x > 300 || y < 200 || y > 460) continue
+    n++
+    if (Math.hypot(...check(x, y).map((v, k) => v - s.rgb[p * 3 + k])) > 60) bad++
+  }
+  // 무늬 자리마다 옷 전체에서 한 번만 고르면 10%가 넘어요
+  assert.ok(n > 5000 && bad < n * 0.06, `크게 다른 칸 ${bad}/${n}`)
+})
+
+test('무늬 크기 지키기(fabricSheet): 큰 사진에서 칸에 걸친 그림도 지키고, 옆선의 가는 그늘·획이 가는 글자 줄을 잘못 보지 않고, 옆이 좁은 비슷한 색 그림이 옆에 또 나오지 않는다', () => {
+  const NAVY = [31, 58, 104]
+  const TONE = [45, 80, 135]
+  const wrong = []
+  const column = (r, x, y0, y1, ok) => {
+    const out = []
+    for (let y = y0; y < y1; y++) if (ok(r.data.subarray((y * 500 + x) * 4, (y * 500 + x) * 4 + 3))) out.push(y)
+    return out
+  }
+  // 두 배 큰 사진(원단을 줄여서 보는 해상도). 그림의 가장자리를 1px씩 밀어 봐요
+  const double = (shift) => {
+    const g = gpPainted(NAVY, () => null)
+    const [W, H] = [GP_W * 2, GP_H * 2]
+    const data = new Uint8ClampedArray(W * H * 4)
+    for (let y = 0; y < H; y++) for (let x = 0; x < W; x++) {
+      const p = ((y >> 1) * GP_W + (x >> 1)) * 4
+      const [X, Y] = [x - shift, y - shift]
+      const on = g.data[p] === NAVY[0] && Math.abs(X - 400) < 120 && Y >= 380 && Y < 820 && !(Math.abs(X - 400) < 40 && Y >= 480 && Y < 600)
+      data.set(on ? [...TONE, 255] : g.data.subarray(p, p + 4), (y * W + x) * 4)
+    }
+    return { ...g, data, width: W, height: H }
+  }
+  const long = { ...GP_XXL, topLength: 88 }
+  for (const shift of [0, 1]) {
+    const garment = double(shift)
+    const fabric = fabricOf(garment)
+    const r = pasteOf(long, { paste: { garment, fabric, person: null } })
+    const on = column(r, 250, 300, 600, (c) => c[2] > 120)
+    const hole = Math.max(...on.slice(1).map((y, i) => y - on[i] - 1)) * FIT_CM_PER_PX
+    if (Math.abs(hole - 120 * fabric.srcCm) > 1) wrong.push(`큰 사진 ${shift}px: 창 ${hole.toFixed(1)}cm, 원래 ${(120 * fabric.srcCm).toFixed(1)}cm`)
+  }
+  // 기운 옆선을 따라가는 1.2cm 그늘
+  const shade = gpPainted([200, 200, 205], (x, y) => y > 190 && x < 119 + (y - 190) * 0.03 && [180, 180, 185])
+  for (let y = 190; y < 432; y++) for (let x = 105; x < 112 + (y - 190) * 0.03; x++) shade.data.set([255, 255, 255], (y * GP_W + x) * 4)
+  if (!fabricOf(shade).sheets.body.flex) wrong.push('옆선 그늘 때문에 빈 줄로 나누지 못해요')
+  // 획이 가는 글자 5줄: 폭은 80px이고 한 줄에 칠한 칸은 16px뿐
+  const text = gpPainted(NAVY, (x, y) => Math.abs(x - 200) < 40 && (x - 160) % 20 < 4 && [110, 140, 170, 200, 230].some((c) => y >= c && y < c + 15) && [240, 240, 235])
+  const textFabric = fabricOf(text)
+  const t = pasteOf(long, { paste: { garment: text, fabric: textFabric, person: null } })
+  let lines = []
+  for (let x = 240; x < 262; x++) {
+    const on = column(t, x, 245, 600, (c) => c[0] > 150)
+    const top = on.filter((y, i) => y - 1 !== on[i - 1])
+    if (top.length > lines.length) lines = top
+  }
+  const rise = (lines[2] - lines[0]) * FIT_CM_PER_PX
+  if (!(Math.abs(rise - 60 * textFabric.srcCm) < 0.6)) wrong.push(`가는 글자 줄 ${rise.toFixed(1)}cm, 원래 ${(60 * textFabric.srcCm).toFixed(1)}cm`)
+  // 옆선까지 1.5cm만 남은 비슷한 색 그림(아래는 넉넉히 비어 있음)
+  const panel = gpPainted(NAVY, (x, y) => Math.abs(x - 200) < 80 && y >= 200 && y < 270 && TONE)
+  const wide = { shoulder: 60, chest: 150, topLength: 76, arm: 20 }
+  const r = pasteOf(wide, { name: '반팔 티셔츠', paste: { garment: panel, fabric: fabricOf(panel), person: null } })
+  const y = Math.round(fitOf(wide, { name: '반팔 티셔츠' }).parts.armpitR.y) + 22
+  let pieces = 0
+  for (let x = 60, last = false; x < 440; x++) {
+    const now = gpExact(r, x, y, TONE)
+    if (now && !last) pieces++
+    last = now
+  }
+  if (pieces !== 1) wrong.push(`옆이 좁은 그림 ${pieces}조각`)
+  assert.deepEqual(wrong, [])
+})
+
+test('무늬 크기 지키기(fabricSheet): 간격이 넓은 무늬의 밑단 로고가 또 나오지 않고, 대각선 줄이 깨끗하고, 큰 비슷한 색 그림이 있어도 옆선 라벨이 붙어 있고, 넓고 부드러운 주름은 그림으로 보지 않는다', () => {
+  const wrong = []
+  // 채운 원단 칸마다 fn(색, 옷 그림 x, y)
+  const filled = (garment, topLength, fn) => {
+    const fabric = fabricOf(garment)
+    pasteOf({ ...GP_XXL, topLength }, { paste: { garment, fabric, person: null } })
+    const s = fabric.sheets.body
+    for (let p = 0; p < s.known.length; p++) if (s.known[p] === 2) fn(s.rgb.subarray(p * 3, p * 3 + 3), (p % s.w) + s.x0, Math.floor(p / s.w) + s.y0)
+  }
+  const far = (c, d) => Math.hypot(c[0] - d[0], c[1] - d[1], c[2] - d[2])
+  // 11cm 간격 체크와 밑단 로고
+  const LOGO = [240, 200, 30]
+  let copies = 0
+  filled(gpPainted([60, 80, 140], (x, y) => (x >= 160 && x < 240 && y >= 331 && y < 412 ? LOGO : (x % 60 < 24 || y % 60 < 24) && [225, 225, 215])), 82, (c) => { if (far(c, LOGO) < 30) copies++ })
+  if (copies) wrong.push(`로고 색으로 채운 칸 ${copies}`)
+  // 간격이 정수가 아닌 대각선 줄
+  const stripe = (x, y) => ((x + y) % 9.5 < 4.75 ? [225, 225, 215] : [60, 80, 140])
+  let [n, bad] = [0, 0]
+  filled(gpPainted([1, 2, 3], stripe), 76, (c, x, y) => {
+    if (x < 80 || x > 320 || y > 470) return
+    n++
+    if (far(c, stripe(x, y)) > 60) bad++
+  })
+  if (!(n > 5000 && bad < n * 0.01)) wrong.push(`대각선 줄이 어긋난 칸 ${bad}/${n}`)
+  // 세로로 긴 비슷한 색 그림과 옆선 라벨
+  const [NAVY, RED] = [[31, 58, 104], [200, 30, 30]]
+  const label = gpPainted(NAVY, (x, y) => (x >= 112 && x < 124 && y >= 300 && y < 320 ? RED : Math.abs(x - 200) < 50 && y >= 190 && y < 405 && [45, 80, 135]))
+  const r = pasteOf({ ...GP_XXL, arm: 22 }, { name: '반팔 티셔츠', paste: { garment: label, fabric: fabricOf(label), person: null } })
+  const inside = []
+  for (let y = 380; y < 520; y++) {
+    const xs = Array.from({ length: 190 }, (_, i) => i + 60)
+    const at = xs.find((x) => gpExact(r, x, y, RED))
+    const from = xs.find((x) => gpExact(r, x, y, NAVY))
+    if (at) inside.push(Math.max(0, at - from) * FIT_CM_PER_PX)
+  }
+  if (!(inside.length > 10 && inside.sort((p, q) => p - q)[inside.length >> 1] < 1.5)) wrong.push(`옆선 라벨이 안쪽으로 ${inside[inside.length >> 1]?.toFixed(1)}cm`)
+  // 두께 3~5cm, 가장자리가 0.6cm에 걸쳐 바뀌는 주름
+  const folds = gpPainted([200, 200, 205], (x, y) => {
+    if (y < 150) return null
+    let d = 0
+    for (let k = 0; k < 6; k++) {
+      const c = 175 + k * 46 + ((k * 7) % 5) * 3 + (x - 200) * (k - 3) * 0.09
+      d = Math.max(d, (30 + ((k * 7) % 25)) * Math.max(0, Math.min(1, (8 + (k % 3) * 2.5 - Math.abs(y - c)) / 3 + 0.5)))
+    }
+    return d > 0 && [200 - d, 200 - d, 205 - d]
+  })
+  if (!fabricOf(folds).sheets.body.flex) wrong.push('부드러운 주름 때문에 빈 줄로 나누지 못해요')
+  assert.deepEqual(wrong, [])
 })
 
 test('크기 비교용 그림: 얼굴과 팔이 함께 보일 때만 모델 착용 사진으로 본다 (펼친 옷도 얼굴·어깨가 잡힐 때가 있다)', () => {
