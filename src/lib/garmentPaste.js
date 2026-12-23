@@ -775,9 +775,9 @@ export function garmentFabric({ garment, features, lengthCm } = {}) {
 // 원단을 깔 때 좌표와 함께 적는 조각 번호. 두 소매는 한 층에 그리고 팔이 몸 앞을 지나면 가운데를 넘어가서, 픽셀마다 어느 소매인지 적어요
 const PART = Object.freeze({ body: -1, sleeves: [-2, -3] })
 
-// 거의 민무늬인 몸판: 목·가운데에서 잰 원단 자리 m을, 그림의 크기와 옷 끝까지의 거리를 지키도록 옮겨요. 나눌 빈 줄이 없으면 null
+// 거의 민무늬인 몸판: 목·가운데에서 잰 원단 자리 m을, 그림의 크기와 옷 끝까지의 거리를 지키도록 옮겨요. 나눌 빈 줄이 없으면 null, 옆으로만 있으면(sides) 세로는 그대로예요
 function flexBody(fabric, F, fit, k) {
-  const { flex, x0, y0 } = fabric.sheets.body
+  const { sides, flex = sides, x0, y0 } = fabric.sheets.body
   if (!flex) return null
   const P = fit.parts
   const S = F.lm
@@ -786,7 +786,7 @@ function flexBody(fabric, F, fit, k) {
   const top = S.top - y0
   const tall = (P.hemY - neckY) * k
   const band = (S.hemY + 1 - y0 - flex.bottom) * (((P.hemY - pit) * k) / (S.hemY + 1 - F.pitY))
-  const rows = flexTable(flex.rows.subarray(top).map((v) => v - flex.rows[top]), flex.bottom - top, tall - band, FABRIC.FLEX_MIN_CM[0] / fabric.srcCm, new Float64Array(Math.ceil(tall) + 2), true)
+  const rows = flex.rows && flexTable(flex.rows.subarray(top).map((v) => v - flex.rows[top]), flex.bottom - top, tall - band, FABRIC.FLEX_MIN_CM[0] / fabric.srcCm, new Float64Array(Math.ceil(tall) + 2), true)
   const at = (table, v) => {
     const i = clamp(Math.floor(v), 0, table.length - 2)
     return table[i] + (table[i + 1] - table[i]) * (v - i)
@@ -795,7 +795,7 @@ function flexBody(fabric, F, fit, k) {
   let row = NaN
   return (y, m) => {
     const v = m[1] - S.top
-    if (v > 0) m[1] = S.top + at(rows, v)
+    if (rows && v > 0) m[1] = S.top + at(rows, v)
     if (y !== row) {
       row = y
       const sy = clamp(Math.floor(m[1] - y0), 0, flex.edge[0].length - 1)
