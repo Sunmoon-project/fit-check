@@ -191,11 +191,25 @@ function Trouble({ kind, onRetry, style }) {
   )
 }
 
+// 사진 메뉴가 열리면 iOS가 페이지에서 포커스를 거두고, react-native-webview의 WebView가 그 포커스를 대신 받아 글자 키보드를 띄워요
+// (라이브러리가 canBecomeFirstResponder를 늘 YES로 답해요. 순수 WKWebView에서는 안 떠요).
+// 그래서 파일 입력을 누른 바로 뒤의 blur에만 키보드를 띄우지 않는 숨은 칸으로 포커스를 옮겨요. 라이브러리가 고쳐지면 지워도 돼요.
+const FILE_BLUR = 'fc-file-blur'
+const FILE_BLUR_JS = `(() => {
+  let file = false
+  document.addEventListener('click', (e) => { file = e.target.type === 'file' }, true)
+  addEventListener('blur', () => {
+    if (file) ReactNativeWebView.postMessage('${FILE_BLUR}')
+    file = false
+  })
+})();true;`
+
 // 시트(내 체형·입어 보기)의 WebView. 프로세스가 죽으면 입력하던 내용도 이미 사라진 뒤라 그대로 두면 빈 화면만 남아요.
 // 그래서 새로 열고(저장한 값은 다시 채워져요), 저장하지 않은 내용은 사라졌다고 알려요.
 // reload()는 baseUrl(가상의 주소)로 접속하려 해서 쓰지 않고, key를 바꿔 처음부터 다시 만들어요.
 function SheetWeb({ onMessage, ...props }) {
   const ref = useRef(null)
+  const sink = useRef(null) // 포커스만 받는 숨은 칸 (FILE_BLUR_JS)
   const [round, setRound] = useState(0)
   const [stopped, setStopped] = useState(false)
   const canReopen = useCrashLimit()
@@ -207,13 +221,15 @@ function SheetWeb({ onMessage, ...props }) {
   return (
     <>
       {round > 0 && <Text lineBreakStrategyIOS="hangul-word" style={s.sheetNote}>화면이 멈춰서 다시 열었어요. 저장하지 않은 내용은 다시 넣어 주세요.</Text>}
+      <TextInput ref={sink} style={s.sink} showSoftInputOnFocus={false} caretHidden accessible={false} accessibilityElementsHidden />
       <WebView
         {...props}
         key={round}
         ref={ref}
         style={s.flex}
         originWhitelist={['*']}
-        onMessage={(e) => onMessage(ref.current, e, true)}
+        injectedJavaScript={FILE_BLUR_JS}
+        onMessage={(e) => (e.nativeEvent.data === FILE_BLUR ? sink.current?.focus() : onMessage(ref.current, e, true))}
         onContentProcessDidTerminate={() => (canReopen() ? reopen() : setStopped(true))}
       />
     </>
@@ -529,6 +545,7 @@ const s = StyleSheet.create({
   tools: { flexDirection: 'row', height: 50, borderTopWidth: StyleSheet.hairlineWidth, borderTopColor: C.line, backgroundColor: C.card },
   tool: { flex: 1, alignItems: 'center', justifyContent: 'center' },
   sheet: { flex: 1, backgroundColor: C.card },
+  sink: { position: 'absolute', width: 1, height: 1, opacity: 0 },
   sheetHead: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', paddingHorizontal: 24, paddingTop: 24, paddingBottom: 4 },
   sheetTitle: { fontSize: 26, fontWeight: '700', color: C.ink, letterSpacing: -0.6 },
   sheetNote: { fontSize: 14, lineHeight: 20, color: C.sub, paddingHorizontal: 24, paddingVertical: 8 },

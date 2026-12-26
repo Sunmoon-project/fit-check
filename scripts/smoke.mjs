@@ -9358,4 +9358,38 @@ await atest('모바일 다시 시도: 첫 페이지가 안 열렸으면 빈 WebV
   assert.equal(c.calls.at(-1), 'reload')
 })
 
+await atest('모바일 시트: 사진 메뉴가 열려 페이지가 포커스를 잃으면 키보드를 띄우지 않는 칸이 포커스를 받는다', async () => {
+  const app = await openMobileApp()
+  const sheet = app.find((p) => p.source?.html === 'PROFILE_HTML')
+  const kids = [sheet.type(sheet.props).props.children].flat(Infinity).filter(Boolean)
+  const web = kids.find((k) => k.type === 'WebView')
+  const sink = kids.find((k) => k.type === 'TextInput')
+  assert.ok(sink, '포커스를 받을 숨은 칸이 있어요')
+  assert.equal(sink.props.showSoftInputOnFocus, false)
+  let focused = 0
+  sink.props.ref.current = { focus: () => focused++ }
+  web.props.ref.current = { injectJavaScript() {} }
+  // 시트에 넣는 스크립트를 가짜 페이지에서 그대로 실행해요
+  const on = {}
+  const add = (type, fn) => { on[type] = fn }
+  const post = (data) => web.props.onMessage({ nativeEvent: { data, url: 'https://fitcheck.local/' } })
+  vm.runInNewContext(web.props.injectedJavaScript, { document: { addEventListener: add }, addEventListener: add, ReactNativeWebView: { postMessage: post } })
+  const click = (type) => on.click({ target: { type } })
+  // 버튼이 숨은 파일 입력을 대신 눌러요
+  click('button')
+  click('file')
+  on.blur()
+  assert.equal(focused, 1)
+  // 메뉴가 닫힌 뒤의 blur와 숫자 칸을 누른 뒤의 blur는 건드리지 않아요
+  on.blur()
+  click('file')
+  click('number')
+  on.blur()
+  assert.equal(focused, 1)
+  // 두 번째 사진 고르기도 같아요
+  click('file')
+  on.blur()
+  assert.equal(focused, 2)
+})
+
 console.log(`\n${passed}개 통과`)
