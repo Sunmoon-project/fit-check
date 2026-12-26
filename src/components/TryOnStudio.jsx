@@ -4,7 +4,7 @@ import { useMemo, useRef, useState } from 'react'
 import { CATEGORY_LABEL } from '../data/measurements.js'
 import TryOnPanel from './TryOnPanel.jsx'
 import { EaseGauge, SizeCompareTable, withLevels } from './FitVisuals.jsx'
-import { compareRowsFor } from '../lib/wardrobe.js'
+import { fitAt, tryOnFit } from '../lib/tryOnCurrent.js'
 import { loadPhoto, savePhoto } from '../lib/storage.js'
 
 const UPLOAD_CATS = ['top', 'outer', 'bottom', 'dress']
@@ -20,10 +20,10 @@ export default function TryOnStudio({ wardrobe = [], profile, current = null, on
   // 고를 수 있는 옷: 지금 보던 옷(있으면) → 옷장(신발 제외) → 직접 올리기
   const options = useMemo(() => {
     const list = []
-    if (current) list.push({ key: 'current', product: current.product, size: current.size, verdicts: withLevels(current.verdicts), measures: current.measures || null, sizeChart: current.product?.sizeChart || null, bodyValues: current.bodyValues || null, itemId: null, badge: '보던 옷' })
+    if (current) list.push({ key: 'current', product: current.product, size: current.size, verdicts: current.verdicts, measures: current.measures || null, sizeChart: current.product?.sizeChart || null, result: current.result || null, itemId: null, badge: '보던 옷' })
     for (const w of wardrobe) {
       if (w.product?.category === 'shoes') continue
-      list.push({ key: w.id, product: w.product, size: w.size, verdicts: withLevels(w.verdicts), measures: w.measures || null, sizeChart: w.sizeChart || null, itemId: w.id, image: w.image })
+      list.push({ key: w.id, product: w.product, size: w.size, verdicts: w.verdicts, measures: w.measures || null, sizeChart: w.sizeChart || null, itemId: w.id, image: w.image })
     }
     return list
   }, [wardrobe, current])
@@ -34,23 +34,20 @@ export default function TryOnStudio({ wardrobe = [], profile, current = null, on
   const captureRef = useRef(null)
 
   const chosen = options.find((o) => o.key === pick) || null
-  // 핏 윤곽: 사이즈표 전체가 있으면 사이즈를 바꿔 볼 수 있고, 담은 사이즈 실측만 있으면 그 사이즈만 그려요.
-  const fitChart = useMemo(
-    () => (Object.keys(chosen?.sizeChart?.measures || {}).length ? chosen.sizeChart : chosen?.measures && chosen.size ? { measures: { [chosen.size]: chosen.measures } } : null),
-    [chosen],
-  )
+  // 핏 표·핏 윤곽·부위별 칩이 함께 쓰는 숫자
+  const fit = useMemo(() => (chosen ? tryOnFit(chosen, profile) : null), [chosen, profile])
+  // 윤곽을 볼 사이즈를 바꾸면 핏 표도 그 사이즈로 바꿔요
+  const [viewSize, setViewSize] = useState(null)
+  const { size: shownSize, rows, verdicts: shownVerdicts } = fitAt(fit, viewSize)
+  const shownLabel = shownSize === fit?.size ? chosen?.size : shownSize
   const product = chosen
     ? { ...chosen.product, image: chosen.product.image || null }
     : { name: '직접 올린 옷', category: uploadCat, image: null, mall: '' }
 
-  // 내 반영값(직접 잰 값·사진 추정 포함)과 이 사이즈 실측을 비교한 부위별 결과
-  const compare = useMemo(() => {
-    if (!chosen?.measures || !profile || !chosen.product?.category) return null
-    return compareRowsFor(profile, chosen.product, chosen.measures)
-  }, [chosen, profile])
-
   function choose(key) {
+    if (key === pick) return // 같은 옷을 다시 눌러도 보던 사이즈를 그대로 둬요(윤곽·칩과 어긋나지 않게)
     setPick(key)
+    setViewSize(null)
     setSaved('')
     setHasResult(false)
   }
@@ -98,16 +95,23 @@ export default function TryOnStudio({ wardrobe = [], profile, current = null, on
 
       {photoNote && <p className="muted small">{photoNote}</p>}
 
-      {chosen?.verdicts?.length > 0 && (
+      {(fit?.verdicts.length > 0 || rows.length > 0) && (
         <div className="card studio-fit">
-          <div className="section-head"><h3>{chosen.size} 사이즈 핏</h3></div>
-          {compare ? (
+          <div className="section-head"><h3>{shownLabel} 사이즈 핏</h3></div>
+          {rows.length > 0 ? (
             <>
-              <SizeCompareTable rows={compare.rows} size={chosen.size} source={compare.source} />
-              <p className="muted small">내 치수는 ‘내 정보’의 반영값이에요(사진 추정이 있으면 그 값, 없으면 처음 체형 입력 때 나온 값). 가슴·허리·엉덩이·허벅지는 단면(둘레의 절반)이에요.</p>
+              <SizeCompareTable rows={rows} size={shownLabel} source={fit.source} />
+              <p className="muted small">
+                {fit.fromResult
+                  ? `사이즈 추천 화면과 같은 숫자예요.${Object.values(fit.source).includes('review') ? ' ‘후기’가 붙은 내 치수는 나와 체형이 비슷한 사람의 후기로 어림한 값이에요.' : ''}`
+                  : '담은 옷은 지금 ‘내 정보’의 치수로 계산해요. 체형이 비슷한 사람의 후기도 함께 보는 사이즈 추천 화면의 숫자와 다를 수 있어요.'}
+              </p>
+              <p className="muted small">차이는 옷 실측에서 내 치수를 뺀 값이에요{chosen.product.category === 'outer' ? '(안에 입을 옷의 두께는 빼지 않았어요)' : ''}. 가슴·허리·엉덩이·허벅지는 단면(둘레의 절반)이에요.</p>
             </>
+          ) : shownVerdicts.length > 0 ? (
+            <EaseGauge verdicts={shownVerdicts} />
           ) : (
-            <EaseGauge verdicts={chosen.verdicts} />
+            <p className="muted small">이 사이즈는 내 치수와 비교할 실측이 사이즈표에 없어요.</p>
           )}
         </div>
       )}
@@ -117,9 +121,9 @@ export default function TryOnStudio({ wardrobe = [], profile, current = null, on
         product={product}
         profile={profile}
         selectedSize={chosen?.size || null}
-        verdicts={chosen?.verdicts || []}
-        sizeChart={fitChart}
-        bodyValues={chosen?.bodyValues || null}
+        verdicts={withLevels(fit?.verdicts)}
+        compared={fit}
+        onViewSize={setViewSize}
         captureRef={captureRef}
         onResult={() => setHasResult(true)}
         photo={photo}

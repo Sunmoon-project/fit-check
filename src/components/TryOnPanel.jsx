@@ -8,6 +8,8 @@ import FitOverlay, { FitSizeChips, useFitOutline } from './FitOverlay.jsx'
 import { overlayShapes } from '../lib/fitGeometry.js'
 import { fitMaskPixels, fitMaskDataUrl, fitMaskNote, tryOnMask, NO_FIT_NOTE, SHOW_SIZE_COMPARE } from '../lib/fitMask.js'
 import SizeCompare from './SizeCompare.jsx'
+import { fitAt } from '../lib/tryOnCurrent.js'
+import { withLevels } from './FitVisuals.jsx'
 
 // 공개 IDM-VTON 모델은 상반신만 인식해서 상의·아우터만 입혀요 (server/hfTryOn.js의 TRYON_CATEGORIES와 같아요).
 const TRYON_CATEGORIES = ['top', 'outer']
@@ -29,8 +31,10 @@ function BeforeAfter({ before, after }) {
 
 // 가상 피팅: 내 전신 사진 + 옷 이미지를 Hugging Face IDM-VTON(무료 Space)에 보내 사진 속 사람이 실제로 옷을 입은 모습을 받아요.
 // photo·onPhotoChange를 주면 사진을 바깥(가상 피팅 탭)과 함께 써요. 안 주면 이 카드가 혼자 관리해요.
-// sizeChart를 주면(가상 피팅 탭) 그 사이즈표로, 안 주면 product.sizeChart로 핏 윤곽을 그려요.
-export default function TryOnPanel({ product, profile, verdicts, selectedSize, captureRef, onResult, photo: photoProp, onPhotoChange, sizeChart = null, bodyValues = null }) {
+// compared(tryOnFit 결과)를 주면(가상 피팅 탭) 윤곽과 부위별 칩이 바깥의 핏 표와 같은 판정을 써요. 안 주면 product.sizeChart로 윤곽을 그려요.
+// onViewSize: 윤곽을 볼 사이즈를 바꾸면 알려줘요(바깥의 핏 표도 같은 사이즈를 보여주게).
+export default function TryOnPanel({ product, profile, verdicts, selectedSize, captureRef, onResult, photo: photoProp, onPhotoChange, compared = null, onViewSize, bodyValues = null }) {
+  const chart = compared ? compared.measures : product.sizeChart?.measures || null
   const canProductImage = /^https:\/\//i.test(product.image || '')
   const [ownPhoto, setOwnPhoto] = useState(() => (onPhotoChange ? null : loadPhoto()))
   const photo = onPhotoChange ? photoProp || null : ownPhoto
@@ -49,7 +53,9 @@ export default function TryOnPanel({ product, profile, verdicts, selectedSize, c
   const garmentInput = useRef(null)
   const garmentImage = source === 'upload' ? uploaded : canProductImage ? product.image : null
   // 핏 윤곽 미리보기: 사이즈표 치수 → 사진 위 점선 윤곽 (AI 없이, 입어 보기를 누르기 전에도)
-  const outline = useFitOutline({ photo, product, profile, measures: (sizeChart || product.sizeChart)?.measures || null, selectedSize, bodyValues })
+  const outline = useFitOutline({ photo, product, profile, measures: chart, selectedSize, bodyValues: compared?.body || bodyValues, verdictsBySize: compared?.bySize, pickFirst: !compared })
+  const viewSize = outline.show ? outline.size : null
+  useEffect(() => { if (viewSize) onViewSize?.(viewSize) }, [viewSize])
   const missingText = outline.fit ? overlayShapes(outline.fit, outline.width, outline.height)?.missingText : ''
 
   // 서버에서 가상 피팅을 쓸 수 있는지만 확인해요 (사진은 보내지 않아요)
@@ -176,13 +182,15 @@ export default function TryOnPanel({ product, profile, verdicts, selectedSize, c
     )
   }
 
-  const chips = verdicts.filter((v) => !v.isLength || v.level !== 2)
+  // 칩도 지금 윤곽을 보는 사이즈의 판정이에요
+  const shown = compared ? withLevels(fitAt(compared, viewSize).verdicts) : verdicts
+  const chips = shown.filter((v) => !v.isLength || v.level !== 2)
   const ready = photo && garmentImage && supported && aiAvailable !== false
 
   return (
     <div className="card tryon tone-tryon">
       <div className="section-head">
-        <h3>가상 피팅 <span className="muted small">{CATEGORY_LABEL[product.category]} · {selectedSize || '-'}</span></h3>
+        <h3>가상 피팅 <span className="muted small">{CATEGORY_LABEL[product.category]} · {viewSize && viewSize !== compared?.size ? viewSize : selectedSize || '-'}</span></h3>
       </div>
 
       <div className="tryon-controls">
@@ -260,7 +268,7 @@ export default function TryOnPanel({ product, profile, verdicts, selectedSize, c
 
       {/* 크기 비교용 그림(AI 아님): 기본 꺼짐(fitMask.SHOW_SIZE_COMPARE, 시험용). AI 결과와 섞이지 않게 칸을 나누고 옷장에도 저장하지 않아요. */}
       {SHOW_SIZE_COMPARE && photo && garmentImage && outline.show && (
-        <SizeCompare photo={photo} garmentImage={garmentImage} category={product.category} name={product.name || ''} chart={(sizeChart || product.sizeChart)?.measures || null} outline={outline} />
+        <SizeCompare photo={photo} garmentImage={garmentImage} category={product.category} name={product.name || ''} chart={chart} outline={outline} />
       )}
 
       {!supported ? (
