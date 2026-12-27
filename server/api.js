@@ -1,6 +1,7 @@
 // 개발 서버(vite)에 붙는 작은 API.
 //   POST /api/product  { url }                          → 상품 페이지를 가져와 상품·사이즈표·리뷰 추출
-//   POST /api/tryon    { personImage, garmentImage, category, garmentName? } → Hugging Face IDM-VTON 가상 피팅 (무료)
+//   POST /api/tryon    { personImage, garmentImage, category, garmentName?, maskImage? } → Hugging Face IDM-VTON 가상 피팅 (무료)
+//                      maskImage: 고른 사이즈의 옷 자리 마스크 PNG(data URI). 주면 IDM-VTON의 자동 마스크 대신 써요.
 //   POST /api/image-search { imageUrl }                 → 사진 역검색(외부 서비스, 설정이 있을 때만). 미검증: server/imageSearch.js
 //   POST /api/price-search { q: '브랜드 상품명' }        → 네이버 쇼핑 검색 API로 쇼핑몰별 최저가(키가 있을 때만). server/priceSearch.js
 //   GET  /api/status                                    → 서버 기능 사용 가능 여부와 사용하는 Space, imageSearch 켜짐 여부
@@ -98,7 +99,8 @@ async function handleTryOn(req, res, hf) {
   const { personImage, garmentImage, category, garmentName } = body
   // 'auto'는 우리 서버(TRYON_URL)가 있으면 Leffa(상의·아우터·하의·원피스), 없으면 무료 IDM-VTON(상의·아우터)이에요.
   const model = body.model === 'auto' ? (hf.selfUrl ? 'leffa' : 'idm') : body.model
-  const maskImage = isImageInput(body.maskImage) ? body.maskImage : undefined // IDM 전용: 긴 아우터용 마스크
+  // IDM 전용: 고른 사이즈의 옷 자리 마스크(src/lib/fitMask.js, 흰색 = 다시 그릴 자리). 화면이 만든 PNG만 받아요(주소는 받지 않음).
+  const maskImage = typeof body.maskImage === 'string' && /^data:image\/png;base64,/.test(body.maskImage) ? body.maskImage : undefined
   if (!isImageInput(personImage) || !isImageInput(garmentImage)) {
     return send(res, 400, { error: 'INVALID_IMAGE', message: '사진 형식을 확인해주세요 (PNG, JPG, WEBP).' })
   }

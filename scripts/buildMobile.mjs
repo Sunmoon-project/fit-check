@@ -29,7 +29,7 @@ const contentJs = `(function(){if(window.__fitcheckInjected)return;window.__fitc
 const MOBILE_POPUP_CSS = `:root{--ink:#191f28;--sub:#4e5968;--mute:#8b95a1;--line:#e5e8eb;--soft:#f2f4f6;--accent:#3182f6}
 html{-webkit-text-size-adjust:100%;word-break:keep-all;overflow-wrap:anywhere}
 p,.gt p,.hint{text-wrap:pretty}
-body{width:auto;padding:8px 24px calc(120px + env(safe-area-inset-bottom));font-size:16px;-webkit-tap-highlight-color:transparent}
+body{width:auto;padding:8px 24px calc(120px + max(env(safe-area-inset-bottom), var(--kb, 0px)));font-size:16px;-webkit-tap-highlight-color:transparent}
 #run,h1{display:none}
 .hint{font-size:15px;line-height:1.5;margin:0 0 28px;color:var(--sub)}
 .hint.sub{font-size:14px;margin:4px 0 16px;color:var(--mute)}
@@ -52,10 +52,10 @@ summary{padding:18px 0;font-size:16px}
 .gb .ga{stroke:#e5e8eb}
 .gchips button{padding:6px 11px;font-size:13px}
 .gt b{font-size:15px}.gt p{font-size:14px;line-height:1.5}
-button.secondary{position:fixed;left:24px;right:24px;bottom:calc(16px + env(safe-area-inset-bottom));width:auto;height:56px;margin:0;border:0;border-radius:16px;background:var(--accent);color:#fff;font-size:17px;box-shadow:0 -12px 24px 12px #fff}
+button.secondary{position:fixed;left:24px;right:24px;bottom:calc(16px + max(env(safe-area-inset-bottom), var(--kb, 0px)));width:auto;height:56px;margin:0;border:0;border-radius:16px;background:var(--accent);color:#fff;font-size:17px;box-shadow:0 -12px 24px 12px #fff}
 button.secondary:hover{background:var(--accent)}
 button.secondary:active{transform:scale(.98);background:#1b64da}
-#status{position:fixed;left:24px;right:24px;bottom:calc(84px + env(safe-area-inset-bottom));padding:12px 16px;border-radius:14px;background:#fff;box-shadow:0 4px 16px rgba(0,0,0,.12);text-align:center;font-size:14px;font-weight:600;line-height:1.45;color:var(--accent);margin:0}
+#status{position:fixed;left:24px;right:24px;bottom:calc(84px + max(env(safe-area-inset-bottom), var(--kb, 0px)));padding:12px 16px;border-radius:14px;background:#fff;box-shadow:0 4px 16px rgba(0,0,0,.12);text-align:center;font-size:14px;font-weight:600;line-height:1.45;color:var(--accent);margin:0}
 #status:empty{display:none}
 #status.err{color:#e5484d}
 .scan{margin:0;padding:18px;border-radius:16px;background:var(--soft)}
@@ -87,6 +87,12 @@ button.secondary:active{transform:scale(.98);background:#1b64da}
 .cam-bar{position:relative;display:flex;gap:10px;padding:0 20px calc(20px + env(safe-area-inset-bottom))}
 .cam-bar button{flex:1;margin:0;height:52px;border:0;border-radius:14px;background:rgba(25,31,40,.78);color:#fff;font-size:16px;font-weight:700}`
 
+// 키보드가 올라오면 화면 아래 고정한 '저장하기' 버튼이 키보드 뒤에 가려져요. WebView 크기는 그대로라
+// 보이는 영역(visualViewport)이 줄어든 만큼을 --kb로 넘겨 버튼과 안내를 키보드 위로 올려요.
+const KEYBOARD_JS = `(function(){var v=window.visualViewport;if(!v)return;var r=document.documentElement;
+function f(){var k=Math.max(0,Math.round(innerHeight-v.height-v.offsetTop));r.style.setProperty('--kb',k+'px')}
+v.addEventListener('resize',f);v.addEventListener('scroll',f);f()})()`
+
 // 사진으로 치수 재기(mobile/scan.js), 입어 보기(mobile/tryon.js): 앱에만 넣어요. 확장은 외부 코드를 받지 않지만, 앱은 웹과 같이 MediaPipe·Hugging Face를 써요.
 async function bundle(name) {
 const tmp = mkdtempSync(resolve(tmpdir(), 'fitcheck-scan-'))
@@ -106,7 +112,7 @@ const tryonJs = await bundle('tryon')
 
 // 입어 보기 시트: 옷 사진과 내 사진, 입혀 보기 버튼, 결과. 앱 홈과 같은 색·글씨 크기예요.
 const tryonHtml = `<!doctype html><html lang="ko"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1,maximum-scale=1">
-<style>:root{--ink:#191f28;--sub:#4e5968;--mute:#8b95a1;--soft:#f2f4f6;--accent:#3182f6}
+<style>:root{--ink:#191f28;--sub:#4e5968;--mute:#8b95a1;--soft:#f2f4f6;--accent:#3182f6;--v-tooTight:#d23b3b;--v-tight:#c67a1a;--v-regular:#1a7f46;--v-relaxed:#3a6ea5;--v-oversize:#6a52a3}
 *{box-sizing:border-box}html{-webkit-text-size-adjust:100%;word-break:keep-all;overflow-wrap:anywhere}
 body{margin:0;padding:8px 24px calc(150px + env(safe-area-inset-bottom));font:16px/1.5 -apple-system,system-ui,sans-serif;color:var(--ink);background:#fff;-webkit-tap-highlight-color:transparent}
 .name{margin:0 0 16px;font-size:15px;color:var(--sub);text-wrap:pretty}
@@ -116,19 +122,32 @@ body{margin:0;padding:8px 24px calc(150px + env(safe-area-inset-bottom));font:16
 .pair figcaption{position:absolute;left:10px;top:10px;padding:3px 9px;border-radius:99px;background:rgba(255,255,255,.9);font-size:13px;font-weight:700}
 .empty{padding:0 14px;text-align:center;font-size:14px;color:var(--mute)}
 .pick{display:block;margin:12px auto 0;height:44px;padding:0 6px;border:0;background:none;color:var(--accent);font-size:16px;font-weight:700}
+.photomsg{margin:12px 0 0;font-size:15px;font-weight:600;line-height:1.5;text-align:center;color:var(--sub);text-wrap:pretty}.photomsg:empty{display:none}.photomsg.err{color:#e5484d}
 .msg{margin:12px 0 0;font-size:15px;font-weight:600;text-align:center;color:var(--accent)}.msg:empty{display:none}.msg.err{color:#e5484d}
 .out{margin-top:20px}.out img{width:100%;border-radius:16px;display:block}
 .out p{margin:8px 0 0;font-size:13px;color:var(--mute);text-align:center}
+.out .fitnote{color:var(--sub);font-weight:600}.out .fitnote:empty{display:none}
 .go{position:fixed;left:24px;right:24px;bottom:calc(16px + env(safe-area-inset-bottom));height:56px;border:0;border-radius:16px;background:var(--accent);color:#fff;font-size:17px;font-weight:700;z-index:1}
 .go:disabled{background:#c9d6e8}.go:active{transform:scale(.98)}
+.fit{margin-top:20px}.fit h2{margin:0 0 10px;font-size:17px}
+.sizes{display:flex;flex-wrap:wrap;gap:8px;margin-bottom:12px}
+.sizes button{min-width:48px;height:40px;padding:0 14px;border:1px solid #d1d6db;border-radius:99px;background:#fff;color:var(--ink);font-size:15px;font-weight:700}
+.sizes button[aria-checked=true]{background:var(--ink);border-color:var(--ink);color:#fff}
+.fitfig{position:relative;margin:0;border-radius:16px;overflow:hidden;background:var(--soft)}
+.fitfig img{display:block;width:100%;height:auto}.fitfig svg{position:absolute;inset:0;width:100%;height:100%;overflow:visible}
+.fitmsg{margin:8px 0 0;font-size:13px;line-height:1.5;color:var(--mute)}.fitmsg:empty{display:none}
+.sizenote{margin:12px 0 0;font-size:13px;line-height:1.5;color:var(--mute)}
 .note{position:fixed;left:0;right:0;bottom:0;margin:0;padding:10px 24px calc(84px + env(safe-area-inset-bottom));font-size:12px;color:var(--mute);text-align:center;background:#fff}
 </style></head><body>
 <p class="name"></p>
 <div class="pair"><figure class="cloth"><img alt="옷 사진"><figcaption>옷</figcaption></figure>
-<figure class="me"><img alt="내 사진" hidden><span class="empty">머리부터 허리까지 정면으로 나온 사진이 필요해요</span><figcaption>나</figcaption></figure></div>
+<figure class="me"><img alt="내 사진" hidden><span class="empty">머리부터 골반까지 정면으로 나온 사진이 필요해요</span><figcaption>나</figcaption></figure></div>
 <button type="button" class="pick">전신 사진 고르기</button><input type="file" accept="image/*" hidden>
-<p class="msg" role="status" aria-live="polite"></p>
-<div class="out" hidden><img alt="입어 본 모습"><p>AI가 만든 예상 모습이라 실제와 다를 수 있어요.</p></div>
+<p class="photomsg" role="status" aria-live="polite"></p><p class="msg" role="status" aria-live="polite"></p>
+<section class="fit" hidden><h2>핏 윤곽 미리보기</h2><div class="sizes" role="radiogroup" aria-label="윤곽을 볼 사이즈"></div>
+<figure class="fitfig"><img alt="내 사진 위 옷 윤곽"><svg xmlns="http://www.w3.org/2000/svg" role="img" aria-label="옷 윤곽"></svg></figure>
+<p class="fitmsg" role="status"></p></section><p class="sizenote" hidden></p>
+<div class="out" hidden><img alt="입어 본 모습"><p class="fitnote"></p><p>AI가 만든 예상 모습이라 실제와 다를 수 있어요.</p></div>
 <p class="note">누르면 내 사진과 옷 사진이 Hugging Face AI로 보내져요.</p>
 <button type="button" class="go" disabled>입혀 보기</button>
 <script>${SHIM};window.chrome=__fcChrome()</script><script>${tryonJs}</script></body></html>`
@@ -139,7 +158,7 @@ const profileHtml = ext('popup.html')
 ${MOBILE_POPUP_CSS}</style>`)
   .replace('이 브라우저에만 저장돼요.', '이\u00a0기기에만 저장돼요.')
   .replace('체형 정보 저장</button>', '저장하기</button>')
-  .replace('<script src="popup.js"></script>', () => `<script>${SHIM};window.chrome=__fcChrome()</script><script>${ext('popup.js').replace('이 브라우저에만 보관돼요.', '이 기기에만 보관돼요.').replace(/<\/script/g, '<\\/script')}</script><script>${scanJs}</script>`)
+  .replace('<script src="popup.js"></script>', () => `<script>${SHIM};window.chrome=__fcChrome();${KEYBOARD_JS}</script><script>${ext('popup.js').replace('이 브라우저에만 보관돼요.', '이 기기에만 보관돼요.').replace(/<\/script/g, '<\\/script')}</script><script>${scanJs}</script>`)
 if (!profileHtml.includes('__fcChrome') || !profileHtml.includes('width=device-width')) throw new Error('popup.html 모양이 바뀌어 모바일용으로 묶지 못했어요.')
 
 writeFileSync(

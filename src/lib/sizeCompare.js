@@ -7,6 +7,7 @@ import { PART_LABEL, EXTRA_PART_LABEL, CATEGORY_PARTS, SECTION_PARTS, toSection 
 
 export const MEASURE_ONLY_LABEL = '실측만 표시(비교 기준 없음)'
 export const NO_BODY_LABEL = '실측만 표시(내 치수 없음)'
+export const NO_SLEEVE_LABEL = '실측만 표시(반팔·민소매라 팔길이와 비교 안 함)'
 // EASE_RULES 중 일반적인 착용감을 바탕으로 정한 휴리스틱 기준 (fitEngine.js 주석 참고)
 export const HEURISTIC_PARTS = ['arm', 'footLength', 'topLength', 'outerLength', 'inseam', 'dressLength']
 const LENGTH_PARTS = ['topLength', 'outerLength', 'inseam', 'dressLength']
@@ -66,7 +67,7 @@ export function compareSizes({ chart, bodyValues = {}, measured = [], category, 
         rows.push({
           part, label: name(part, partLabel(part)), unit: partUnit(part), garment, raw: pageRaw(part), body: null, bodyKind: null,
           ease: null, verdict: null, level: null, key: null, isLength, basis: 'none',
-          note: basis === 'none' ? MEASURE_ONLY_LABEL : NO_BODY_LABEL,
+          note: basis === 'none' ? MEASURE_ONLY_LABEL : part === 'arm' && bodyValues.noSleeve ? NO_SLEEVE_LABEL : NO_BODY_LABEL,
         })
       }
     }

@@ -6,6 +6,7 @@ import UrlInput from './components/UrlInput.jsx'
 import ResultView from './components/ResultView.jsx'
 import Wardrobe from './components/Wardrobe.jsx'
 import TryOnStudio from './components/TryOnStudio.jsx'
+import { refreshTryOn } from './lib/tryOnCurrent.js'
 import PriceCompare from './components/PriceCompare.jsx'
 import { addImportedItem } from './lib/wardrobeImport.js'
 import { loadProfile, saveProfile, loadFeedback, saveFeedback, loadWardrobe, saveWardrobe, loadSyncSeen, saveSyncSeen, trimNote } from './lib/storage.js'
@@ -35,6 +36,7 @@ export default function App() {
   const [view, setView] = useState('home') // 지금 보는 탭 (TABS의 키)
   const [learningModel, setLearningModel] = useState(null) // 학습값 묶음 (이 브라우저의 localStorage에서 읽어요)
   const [tryOnCurrent, setTryOnCurrent] = useState(null) // 결과 화면에서 넘긴 옷 { product, size, verdicts }
+  const tryOnNow = useMemo(() => refreshTryOn(tryOnCurrent, { profile, calibration, learningModel }), [tryOnCurrent, profile, calibration, learningModel]) // 넘긴 뒤 체형을 고쳐도 새 치수로
   const [chartEntries, setChartEntries] = useState([]) // 사이즈표 모음 목록 (이 브라우저의 localStorage)
   const chartDb = useMemo(() => createSizeChartDb(localAdapter()), [])
   const [imageSearcher, setImageSearcher] = useState(() => createImageSearcher(null)) // 사진 역검색: 서버가 켜져 있다고 알려줄 때만 공급자를 꽂아요
@@ -263,7 +265,7 @@ export default function App() {
         )}
         {active === 'wardrobe' && <Wardrobe items={wardrobe} profile={profile} onDelete={handleDeleteWardrobe} onToggleBest={handleToggleBest} onToggleOwned={handleToggleOwned} onBack={() => go('home')} onImport={handleImportWardrobe} onClearReviews={handleClearReviews} />}
         {active === 'charts' && <SizeChartLibrary db={chartDb} initialEntries={chartEntries} onBack={() => go('home')} onChanged={() => setChartEntries([])} />}
-        {active === 'tryon' && <TryOnStudio wardrobe={wardrobe} profile={profile} current={tryOnCurrent} onSaveImage={handleWardrobeImage} onBack={() => go('home')} onProfile={(p) => { saveProfile(p); sendProfileToExtension(p); setProfile(p) }} />}
+        {active === 'tryon' && <TryOnStudio wardrobe={wardrobe} profile={profile} current={tryOnNow} onSaveImage={handleWardrobeImage} onBack={() => go('home')} onProfile={(p) => { saveProfile(p); sendProfileToExtension(p); setProfile(p) }} />}
         {active === 'price' && <PriceCompare wardrobe={wardrobe} onBack={() => go('home')} />}
         {active === 'used' && <UsedListing profile={profile} db={chartDb} imageSearcher={imageSearcher} onBack={() => go('home')} onSaveWardrobe={handleSaveWardrobe} onOpenWardrobe={() => go('wardrobe')} />}
         {mainView && step === 'onboarding' && intro && <Intro onStart={() => { setIntro(false); window.scrollTo(0, 0) }} />}

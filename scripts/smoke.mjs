@@ -24,7 +24,7 @@ import {
 } from './lib/bodyMetrics.mjs'
 import { PRODUCTS } from '../src/data/mockData.js'
 import { edgeAverageColor } from '../src/lib/imageTools.js'
-import { parseReviewText, analyzeSizeCharts, stripColumnNumbers, buildSizeChart } from '../src/lib/productCore.js'
+import { parseReviewText, analyzeSizeCharts, stripColumnNumbers, buildSizeChart, mapHeader } from '../src/lib/productCore.js'
 import { parseProductHtml } from '../server/productParser.js'
 import { setRectProvider, readOptionLabels, parsePage, isProductPage, splitSentences, extractCardView, parseGender } from '../src/lib/pageParser.js'
 import { analyzePage, manualChartRows } from '../src/lib/extAnalyze.js'
@@ -48,7 +48,7 @@ import vm from 'node:vm'
 import { build as viteBuild } from 'vite'
 import { findSimilar, describeDiff, categoryGroup, makeWardrobeItem } from '../src/lib/wardrobe.js'
 import { isPrivateIp, decodeHtml, safeLookup } from '../server/safeFetch.js'
-import { checkPostRequest, parseAllowedOrigins } from '../server/api.js'
+import { checkPostRequest, parseAllowedOrigins, createApiMiddleware } from '../server/api.js'
 import {
   parseHeightCm, parseWeightKg, normalizeFit, normalizeRow, normalizeLines,
   confusionMatrix, accuracy, precisionRecall, neighborVotePredictions, trueRateByBucket, evaluate,
@@ -1169,6 +1169,20 @@ test('가짜 HTML: 오류 경로 리포트는 오류 이름만 담고 페이지 
   const rep = formatReport(d)
   assert.ok(rep.includes('DOMException'))
   for (const bad of [PLANT.name, '리뷰본문비밀문장', 'bad node']) assert.ok(!rep.includes(bad), bad)
+})
+
+test('사이즈 이름이 숫자(호칭)인 표도 읽는다: W컨셉 상품 페이지의 046 (95)·048 (100)', () => {
+  const table = '<table><tr><th>사이즈</th><th>가슴둘레</th><th>어깨너비</th><th>화장</th><th>총길이</th></tr><tr><td>046 (95)</td><td>119cm</td><td>59cm</td><td>-</td><td>74cm</td></tr><tr><td>048 (100)</td><td>124cm</td><td>60.5cm</td><td>-</td><td>76cm</td></tr></table>'
+  const { sizeChart } = parsePage(fakeDocument(wrapBody(table)), '')
+  assert.deepEqual(Object.values(sizeChart.display), ['046 (95)', '048 (100)'])
+  assert.equal(sizeChart.measures['048(100)'].shoulder, 60.5)
+  // 후기가 괄호 안 숫자('95')로 사이즈를 말해도 이어져요
+  const card = (t) => `<li class="review-item"><p>${t}</p></li>`
+  const p = parsePage(fakeDocument(wrapBody(`${table}<ul class="reviews">${card('176cm 72kg 95 사이즈 구매했는데 딱 맞아요')}${card('180cm 78kg 구매 옵션 048 (100) 딱 맞아요')}</ul>`)), '')
+  assert.deepEqual(p.reviews.map((r) => r.size), ['95', '048(100)'])
+  // '95 (100)'과 '100'이 섞인 표도 괄호 앞 숫자로 순서를 봐요
+  const mixed = '<table><tr><th>사이즈</th><th>가슴단면</th><th>총장</th></tr><tr><td>95 (100)</td><td>55</td><td>68</td></tr><tr><td>100</td><td>57</td><td>70</td></tr><tr><td>105</td><td>59</td><td>72</td></tr></table>'
+  assert.equal(parsePage(fakeDocument(wrapBody(mixed)), '').sizeChart.rows.length, 3)
 })
 
 test('가짜 HTML: 메뉴·상품 목록·스펙 격자는 사이즈표로 읽지 않는다', () => {
@@ -5867,6 +5881,38 @@ test('중고 판매글 읽기: 번개장터·후르츠패밀리 주소를 알아
   assert.equal(isUsedListingPage(fakeDocument('<html><body>x</body></html>'), 'https://m.bunjang.co.kr/'), false, '제목이 없으면 판매글로 보지 않아요')
 })
 
+// 후루츠패밀리 상품 페이지의 구조만 흉내 냈어요(2026-12-23에 본 class 이름, 글은 지어낸 것): 판매글 옆 '비슷한 상품', 아래 '다른 상품' 목록이 모두 main 안에 있어요.
+const fruitsPage = ({ desc = '총장: 65cm<br>어깨: 44cm<br>가슴: 52cm<br>색이 예쁜 옷이에요', other }) => `<html><head><meta property="og:title" content="빈티지 셔츠 자켓"><meta property="product:price:amount" content="30000"></head><body><div><main class="App-content"><section class="Product container">
+<div class="Product-row"><div class="Product-col"><div class="SimilarProductList-container"><span class="SimilarProductList-title">비슷한 상품</span><a class="SimilarProductList-item">${other}</a></div></div>
+<div class="Product-col Product-col--description"><h1>빈티지 셔츠 자켓</h1><div class="Product-details"><p class="Product-description">${desc}</p>
+<section class="Product-measurement"><h4>실측</h4><div>총장(상의)</div><div>65 cm</div><div>어깨 너비</div><div>44 cm</div><div>가슴 단면</div><div>52 cm</div></section></div></div></div>
+<section class="Product-other-products"><h5>판매자의 다른 상품</h5><ul class="HorizontalProductsList"><li class="HorizontalProductsList-item"><div class="ProductsListItem"><p class="ProductsListItem-title">${other}</p><div class="ProductsListItem-info">${other}</div></div></li></ul></section>
+</section></main></div></body></html>`
+
+test('중고 판매글: 후루츠패밀리의 다른 상품 목록에 적힌 사이즈·실측을 이 판매글 것으로 읽지 않는다', () => {
+  const url = 'https://fruitsfamily.com/product/1'
+  const run = (o) => {
+    const doc = fakeDocument(fruitsPage(o))
+    return { sizes: parseListingText(listingText(readListing(doc)), { title: readListing(doc).title }).sizes.map((s) => s.label), out: analyzePage(doc, url, usedProfile) }
+  }
+  const heads = ['바라쿠다 L사이즈 새상품', '패딩 2xl 사이즈', '새상품'].map((other) => {
+    const { sizes, out } = run({ other })
+    assert.deepEqual(sizes, [], other)
+    assert.equal(out.basis, 'listing')
+    assert.equal(out.counts.measureCount, 3)
+    assert.equal(out.confidence, 'medium', "실측 칸의 '가슴 단면'까지 읽어요")
+    return out.headline
+  })
+  assert.equal(new Set(heads).size, 1, `추천 목록이 바뀌어도 결과 문장은 같아야 해요: ${heads}`)
+  // 판매글에 적힌 사이즈는 그대로 읽어요
+  assert.deepEqual(run({ other: '바라쿠다 L사이즈', desc: 'M 사이즈예요<br>총장: 65cm<br>어깨: 44cm<br>가슴: 52cm' }).sizes, ['M'])
+  // 이 판매글에 실측이 없으면 다른 상품의 실측으로 판정하지 않아요
+  assert.equal(readListing(fakeDocument(fruitsPage({ other: 'L 사이즈 가슴단면 60', desc: '색이 예쁜 옷이에요' }).replace(/<section class="Product-measurement">[\s\S]*?<\/section>/, ''))).bodyText, '')
+  // 판매글에 실측이 더 적은데 다른 상품 글에 실측이 많아도 그쪽을 고르지 않아요
+  const more = run({ other: 'XL 사이즈 가슴단면 60 총장 80 어깨 55 소매 65' })
+  assert.deepEqual([more.sizes, more.out.counts.measureCount], [[], 3])
+})
+
 test('중고 판매글: analyzePage가 중고 사이트 주소면 판매글 결과 카드를 만들고, 진단에는 건수만 담는다', () => {
   const out = analyzePage(fakeDocument(BUNJANG_HTML), 'https://m.bunjang.co.kr/products/1', usedProfile, '0.1.0')
   assert.equal(out.status, 'used')
@@ -6447,6 +6493,1746 @@ test('사진 체형 추정: 상체만 나오면 상체 치수만, 하체만 나�
   assert.equal(measureFromPose({ ...hide(fakePose(), [11, 12, 27, 28]), heightCm: 175, formula }).ok, false)
 })
 
+// ---- 입어 보기 1단계-A: 치수 → 옷 윤곽 (fitGeometry, AI 없음) ----
+// 모듈이 아직 없을 때(develop)도 다른 테스트는 돌도록, 없으면 빈 객체로 두고 아래 테스트만 실패해요.
+const FG = await import('../src/lib/fitGeometry.js').catch(() => ({}))
+
+// 평균 체형(키 175cm) 가짜 관절: 500×1000 사진, 0.2cm/px. 팔은 몸 옆으로 내린 자세예요.
+const FIT_CM_PER_PX = 0.2
+function fitJoints() {
+  return {
+    shoulderL: { x: 161, y: 250 }, shoulderR: { x: 339, y: 250 },
+    elbowL: { x: 148, y: 400 }, elbowR: { x: 352, y: 400 },
+    wristL: { x: 145, y: 530 }, wristR: { x: 355, y: 530 },
+    hipL: { x: 205, y: 550 }, hipR: { x: 295, y: 550 },
+    neckL: { x: 215, y: 218 }, neckR: { x: 285, y: 218 },
+  }
+}
+const FIT_BODY = { shoulder: 43, chest: 95, arm: 58, topLength: 68.3, outerLength: 71.8 }
+const FIT_CHART = {
+  S: { shoulder: 44, chest: 100, topLength: 66, arm: 58 },
+  M: { shoulder: 46, chest: 106, topLength: 69, arm: 60 },
+  L: { shoulder: 48, chest: 112, topLength: 72, arm: 62 },
+}
+const fitOf = (measures, extra = {}) => FG.fitOutline({ measures, body: FIT_BODY, joints: fitJoints(), cmPerPx: FIT_CM_PER_PX, category: 'top', name: '긴팔 티셔츠', ...extra })
+const span = (a, b) => Math.abs(b.x - a.x)
+const along = (p, q) => Math.hypot(p.x - q.x, p.y - q.y)
+
+test('사진 체형 추정: 축척(cmPerPx)과 픽셀 관절·목 옆점 추정을 함께 돌려준다 (기존 값은 그대로)', () => {
+  const r = measureFromPose({ ...fakePose({ armGap: 260 }), heightCm: 175, formula: { shoulder: 45.5, chest: 97.5, waist: 80, hip: 94 } })
+  assert.ok(r.ok)
+  assert.ok(Math.abs(r.cmPerPx - 175 / (800 / 0.935)) < 0.001, String(r.cmPerPx))
+  const j = r.joints
+  assert.deepEqual([j.shoulderL.x, j.shoulderL.y, j.shoulderR.x, j.hipL.y], [115, 250, 285, 550], '픽셀 좌표 그대로')
+  assert.ok(j.elbowL && j.wristR, '팔꿈치·손목')
+  // 목 옆점: 어깨 관절보다 위, 두 어깨 사이 안쪽
+  for (const n of [j.neckL, j.neckR]) assert.ok(n.y < 250 && n.x > 115 && n.x < 285, JSON.stringify(n))
+  assert.ok(j.neckL.x < 200 && j.neckR.x > 200, '좌우가 어깨와 같은 쪽')
+  // 기존 반환값은 그대로
+  assert.ok(r.values.shoulder > 0 && r.anchors.shoulderL && r.marks.shoulder && r.distanceCm > 0)
+  // 안 보이는 관절은 null
+  const hidden = fakePose({ armGap: 260 })
+  hidden.landmarks[13] = { ...hidden.landmarks[13], visibility: 0.1 }
+  assert.equal(measureFromPose({ ...hidden, heightCm: 175 }).joints.elbowL, null)
+})
+
+test('옷 윤곽(fitGeometry): 평균 체형에서 S<M<L이면 기장·어깨·몸판 폭·소매 끝이 모두 커진다', () => {
+  const [s, m, l] = ['S', 'M', 'L'].map((k) => fitOf(FIT_CHART[k]))
+  for (const f of [s, m, l]) assert.ok(f.ok, f.reason)
+  assert.ok(s.parts.hemY < m.parts.hemY && m.parts.hemY < l.parts.hemY, '밑단이 아래로')
+  assert.ok(span(s.parts.seamL, s.parts.seamR) < span(m.parts.seamL, m.parts.seamR) && span(m.parts.seamL, m.parts.seamR) < span(l.parts.seamL, l.parts.seamR), '어깨선 폭')
+  assert.ok(span(s.parts.hemL, s.parts.hemR) < span(m.parts.hemL, m.parts.hemR) && span(m.parts.hemL, m.parts.hemR) < span(l.parts.hemL, l.parts.hemR), '몸판 폭')
+  const reach = (f) => along(f.parts.sleeveEndL, fitJoints().shoulderL)
+  assert.ok(reach(s) < reach(m) && reach(m) < reach(l), '소매 끝이 손 쪽으로')
+  // 부위별 차이(cm) = 옷 − 몸. M: 어깨 +3, 가슴 둘레 +11(라벨은 기존 비교 표처럼 단면 +5.5), 팔길이 +2, 총장은 표준 기장(키×0.39)과의 차이
+  assert.equal(m.deltas.shoulder.ease, 3)
+  assert.equal(m.deltas.chest.ease, 11)
+  assert.equal(m.deltas.arm.ease, 2)
+  assert.equal(m.deltas.length.ease, 0.7)
+  assert.ok(m.labels.some((t) => t.text === '어깨 +3cm'), m.labels.map((t) => t.text).join())
+  assert.ok(s.outline.length >= 10 && s.outline.every((p) => Number.isFinite(p.x) && Number.isFinite(p.y)), '닫힌 다각형')
+  // 윤곽은 사진 좌표: 밑단 = 목 옆점 + 총장/cmPerPx
+  assert.ok(Math.abs(m.parts.hemY - (218 + 69 / FIT_CM_PER_PX)) < 0.5, String(m.parts.hemY))
+})
+
+test('옷 윤곽(fitGeometry): cmPerPx를 두 배로 하면 관절에서 잰 픽셀 길이는 절반이다', () => {
+  const a = fitOf(FIT_CHART.L)
+  const b = fitOf(FIT_CHART.L, { cmPerPx: FIT_CM_PER_PX * 2 })
+  const near = (x, y) => Math.abs(x - y) < 0.6
+  assert.ok(near(b.parts.hemY - 218, (a.parts.hemY - 218) / 2), '기장')
+  // 옷이 몸보다 넓은 부위(어깨 48 > 43)는 어깨 가운데에서 잰 폭이 절반
+  assert.ok(near(span(b.parts.seamL, b.parts.seamR), span(a.parts.seamL, a.parts.seamR) / 2), '어깨선')
+  const shL = fitJoints().shoulderL
+  assert.ok(near(along(b.parts.sleeveEndL, shL), along(a.parts.sleeveEndL, shL) / 2), '소매')
+})
+
+test('옷 윤곽(fitGeometry): 사이즈표에 없는 부위는 그리지 않고 \'정보 없음\'으로 둔다', () => {
+  const f = fitOf({ shoulder: 46, chest: 106 })
+  assert.ok(f.ok)
+  assert.deepEqual([...f.missing].sort(), ['arm', 'length'])
+  assert.ok(!f.paths.some((p) => p.part === 'hem' || p.part === 'sleeve'), f.paths.map((p) => p.part).join())
+  assert.ok(f.paths.some((p) => p.part === 'shoulder') && f.paths.some((p) => p.part === 'side'))
+  assert.ok(f.labels.some((t) => t.part === 'length' && t.text === '총장 정보 없음'))
+  assert.ok(f.labels.some((t) => t.part === 'arm' && t.text === '팔길이 정보 없음'))
+  assert.equal(f.deltas.length, undefined)
+  // 아무 치수도 없으면 그릴 게 없어요
+  assert.equal(fitOf({}).ok, false)
+  // 관절(어깨·골반)이 없거나 축척이 없으면 못 그려요
+  assert.equal(FG.fitOutline({ measures: FIT_CHART.M, body: FIT_BODY, joints: { ...fitJoints(), hipL: null }, cmPerPx: 0.2, category: 'top' }).ok, false)
+  assert.equal(FG.fitOutline({ measures: FIT_CHART.M, body: FIT_BODY, joints: fitJoints(), cmPerPx: 0, category: 'top' }).ok, false)
+  assert.equal(fitOf(FIT_CHART.M, { category: 'bottom' }).ok, false, '1단계는 상의·아우터만')
+})
+
+test('옷 윤곽(fitGeometry): 반팔은 소매를 짧게 그리되 팔길이와 비교하지 않고, 민소매는 소매를 그리지 않는다', () => {
+  const short = fitOf({ shoulder: 46, chest: 106, topLength: 69, arm: 22 }, { name: '오버핏 반팔 티셔츠' })
+  assert.ok(short.paths.some((p) => p.part === 'sleeve'), '반팔 소매는 그려요')
+  assert.equal(short.deltas.arm, undefined, '팔길이(58cm)와 비교하지 않아요')
+  assert.ok(short.labels.some((t) => t.part === 'arm' && t.text === '소매 22cm (반팔)'), short.labels.map((t) => t.text).join())
+  assert.ok(!short.missing.includes('arm'))
+  // 반팔 소매 끝은 팔꿈치보다 어깨 쪽
+  const shL = fitJoints().shoulderL
+  assert.ok(along(short.parts.sleeveEndL, shL) < along(fitJoints().elbowL, shL))
+  // 반팔인데 소매 57cm(화장·긴팔 값)면 반팔 소매로 그리지 않고 정보 없음
+  const odd = fitOf({ shoulder: 44, chest: 102, topLength: 67, arm: 57 }, { name: '베이식 코튼 반팔 티셔츠' })
+  assert.ok(odd.missing.includes('arm') && !odd.paths.some((p) => p.part === 'sleeve'))
+  const sleeveless = fitOf({ shoulder: 40, chest: 100, topLength: 66, arm: 20 }, { name: '민소매 나시' })
+  assert.ok(!sleeveless.paths.some((p) => p.part === 'sleeve'))
+  assert.ok(!sleeveless.labels.some((t) => t.part === 'arm'), '민소매는 소매 라벨도 없어요')
+})
+
+test('옷 윤곽(fitGeometry): 몸보다 작은 사이즈는 윤곽을 몸 안으로 깎지 않고 \'끼일 수 있음\'으로 표시한다', () => {
+  const tight = fitOf({ shoulder: 41, chest: 90, topLength: 64, arm: 56 })
+  const fit = fitOf({ shoulder: 43, chest: 95, topLength: 64, arm: 56 })
+  assert.ok(tight.deltas.chest.tight && tight.deltas.shoulder.tight)
+  assert.ok(Math.abs(span(tight.parts.hemL, tight.parts.hemR) - span(fit.parts.hemL, fit.parts.hemR)) < 0.5, '몸 폭에서 멈춰요')
+  assert.ok(Math.abs(span(tight.parts.seamL, tight.parts.seamR) - span(fit.parts.seamL, fit.parts.seamR)) < 0.5)
+  assert.ok(tight.labels.some((t) => t.text === '가슴 −2.5cm · 끼일 수 있음'), tight.labels.map((t) => t.text).join())
+  assert.ok(tight.labels.some((t) => t.text === '어깨 −2cm · 끼일 수 있음'))
+  assert.equal(tight.labels.find((t) => t.part === 'chest').key, 'tooTight', '기존 판정 색(작을 수 있음)')
+})
+
+test('옷 윤곽(fitGeometry): 아우터는 안에 입을 옷(LAYER_ALLOWANCE)만큼 몸을 키워 비교한다', () => {
+  const m = { shoulder: 44, chest: 99, outerLength: 72, arm: 60 } // 가슴 여유 +4cm: 자켓 겹쳐 입기(+6)보다 작아요
+  const outer = fitOf(m, { category: 'outer', name: '울 블레이저 자켓' })
+  const top = fitOf({ ...m, topLength: 72 }, { category: 'top', name: '긴팔 셔츠' })
+  assert.ok(outer.ok && top.ok)
+  assert.equal(outer.deltas.chest.ease, 4, '라벨의 숫자는 몸 기준 그대로')
+  assert.ok(outer.deltas.chest.tight, '겹쳐 입으면 끼일 수 있어요')
+  assert.ok(!top.deltas.chest.tight, '상의로는 넉넉해요')
+  assert.ok(span(outer.parts.hemL, outer.parts.hemR) > span(top.parts.hemL, top.parts.hemR), '아우터 윤곽은 안에 입은 옷 폭까지는 넓어요')
+  // 아우터 기장은 outerLength를 써요
+  assert.ok(Math.abs(outer.parts.hemY - (218 + 72 / FIT_CM_PER_PX)) < 0.5)
+  // 패딩은 겹쳐 입기 여유가 더 커요 (가슴 +12)
+  const padding = fitOf({ ...m, chest: 105 }, { category: 'outer', name: '숏 패딩', body: { ...FIT_BODY, layer: { chest: 12, shoulder: 2 } } })
+  assert.ok(padding.deltas.chest.tight, '+10cm여도 패딩 기준이면 끼일 수 있어요')
+})
+
+test('핏 윤곽 미리보기 그림(overlayShapes): 점선 경로·부위 라벨·정보 없음 문장을 사진 좌표로 만든다', () => {
+  const f = fitOf({ shoulder: 46, chest: 106, topLength: 69 })
+  const o = FG.overlayShapes(f, 500, 1000)
+  assert.ok(o.paths.length >= 4 && o.paths.every((p) => /^M[\d.\s,LZ-]+$/.test(p.d)), o.paths.map((p) => p.d).join(' | '))
+  assert.ok(o.labels.every((t) => t.x >= 0 && t.x + t.w <= 500 && t.y >= 0 && t.y + t.h <= 1000), '사진 안에')
+  assert.ok(o.labels.some((t) => t.text === '어깨 +3cm' && t.key))
+  assert.equal(o.missingText, '팔길이 정보 없음')
+  assert.ok(o.stroke > 0 && o.font > 0)
+})
+
+test('핏 윤곽 미리보기 화면: 웹 컴포넌트가 점선 SVG와 라벨, 사이즈 칩을 그린다', () => {
+  const f = fitOf(FIT_CHART.M)
+  const html = render(WEB.FitOverlay, { fit: f, width: 500, height: 1000 })
+  assert.ok(/<svg[^>]*viewBox="0 0 500 1000"/.test(html), html.slice(0, 200))
+  assert.ok(html.includes('stroke-dasharray') && html.includes('어깨 +3cm') && html.includes('총장 +0.7cm') && html.includes('가슴 +5.5cm'))
+  const chips = render(WEB.FitSizeChips, { sizes: ['S', 'M', 'L'], value: 'M', onChange: () => {} })
+  assert.ok(/aria-checked="true"[^>]*>M</.test(chips), chips)
+})
+
+test('모바일 입어 보기: 카드가 사이즈표 실측·추천 사이즈·몸 값을 넘기고, 앱은 숫자만 남겨 시트가 핏 윤곽을 그린다', () => {
+  const profile = buildProfile({ gender: 'male', height: '175', weight: '70', preferredFit: 'regular', measurements: {} }).profile
+  const doc = fakeDocument(EXT_HTML)
+  const r = analyzePage(doc, 'https://shop.example/p/1', profile)
+  const direct = generateFitComment(profile, parsePage(doc, 'https://shop.example/p/1'))
+  assert.ok(['top', 'outer'].includes(r.category), r.category)
+  assert.equal(r.fitBody.chest, direct.bodyValues.chest, '카드의 부위별 판정과 같은 몸 값')
+  assert.ok(Object.values(r.fitBody).every((v) => typeof v === 'number' || typeof v === 'object'))
+  const content = readFileSync(new URL('../extension/content.js', import.meta.url), 'utf8')
+  assert.match(content, /chrome\.fitcheckTryOn\(\{ garment: r\.image, category: r\.category, name: r\.name \|\| '', sizes: r\.exportData\?\.sizeChart\?\.measures \|\| null, size: r\.recommendedSize \|\| null, body: r\.fitBody \|\| null \}\)/)
+  const app = readFileSync(new URL('../mobile/App.js', import.meta.url), 'utf8')
+  assert.ok(app.includes('sizes: cleanSizes(p.sizes)') && app.includes('body: cleanNumbers(p.body, FIT_BODY_KEYS, true)'), '쇼핑몰 값은 숫자만 남겨요')
+  assert.ok(/size\.length > 20 \|\| BAD_KEY\.has\(size\)/.test(app) && /o\[k\] > 0 && o\[k\] < 300/.test(app))
+  const tryon = readFileSync(new URL('../mobile/tryon.js', import.meta.url), 'utf8')
+  assert.ok(tryon.includes("from '../src/lib/fitGeometry.js'") && tryon.includes('fitOutline(') && tryon.includes('overlayShapes('))
+  // 윤곽은 '입혀 보기'(외부 AI)를 누르기 전에 그려요: 사진을 보여줄 때 updateFit, runHfTryOn은 버튼에서만
+  assert.ok(/  check\(\)\n\}/.test(tryon) && /  showCheck\(\)\n  updateFit\(\)/.test(tryon))
+  assert.equal(tryon.match(/runHfTryOn\(/g).length, 1)
+  const build = readFileSync(new URL('./buildMobile.mjs', import.meta.url), 'utf8')
+  assert.ok(build.includes('<section class="fit" hidden><h2>핏 윤곽 미리보기</h2>') && build.includes('--v-tooTight:#d23b3b'))
+})
+
+
+test('핏 윤곽(리뷰 반영): 옷장 사이즈표 measures가 비면 담은 사이즈 실측으로 그리고, 모바일은 분석 중 칩을 눌러도 다시 분석하지 않는다', () => {
+  // 옷장 사이즈표 measures가 빈 경우는 아래 '사이즈표에 없는 담은 사이즈' 테스트가 tryOnFit으로 확인해요
+  const tryon = readFileSync(new URL('../mobile/tryon.js', import.meta.url), 'utf8')
+  assert.ok(tryon.includes('if (posing?.for !== target) posing =') && tryon.includes('await posing.promise'), '같은 사진은 한 번만 분석')
+  assert.ok(!/\bposeRun\b/.test(tryon))
+  assert.match(tryon, /try \{\n    const body = \{ \.\.\.bodyValuesForProfile/, '윤곽 계산 오류는 문장으로 알려요')
+})
+
+
+// ---- 입어 보기 1단계-B: 옷 윤곽 → 마스크 → IDM-VTON (fitMask) ----
+// 모듈이 아직 없을 때(develop)도 다른 테스트는 돌도록, 없으면 빈 객체로 두고 아래 테스트만 실패해요.
+const FM = await import('../src/lib/fitMask.js').catch(() => ({}))
+// 가짜 사람 윤곽(500×1000, fitJoints와 같은 자세): 머리, 몸통(x 190~310, y 205~620), 몸 옆으로 내린 두 팔
+function fakePersonMask() {
+  const w = 500
+  const h = 1000
+  const mask = new Float32Array(w * h)
+  const on = (x0, x1, y0, y1) => {
+    for (let y = y0; y < y1; y++) for (let x = x0; x < x1; x++) mask[y * w + x] = 1
+  }
+  on(215, 285, 90, 205) // 머리·목
+  on(165, 335, 205, 260) // 어깨
+  on(190, 310, 260, 620) // 몸통
+  on(130, 170, 240, 545) // 왼팔
+  on(330, 370, 240, 545) // 오른팔
+  on(195, 305, 620, 980) // 다리
+  return { mask, maskW: w, maskH: h }
+}
+const maskOf = (measures, extra = {}) => {
+  const fit = fitOf(measures, extra)
+  return FM.fitMaskPixels({ fit, joints: fitJoints(), cmPerPx: FIT_CM_PER_PX, width: 500, height: 1000, person: fakePersonMask(), category: extra.category || 'top', ...(extra.mask || {}) })
+}
+const maskAt = (m, x, y) => m.data[Math.round(y) * m.width + Math.round(x)]
+const lowestRow = (m) => {
+  for (let y = m.height - 1; y >= 0; y--) for (let x = 0; x < m.width; x++) if (m.data[y * m.width + x]) return y
+  return -1
+}
+const rowSpan = (m, y) => {
+  let l = -1
+  let r = -1
+  for (let x = 0; x < m.width; x++) if (m.data[y * m.width + x]) { if (l < 0) l = x; r = x }
+  return l < 0 ? 0 : r - l + 1
+}
+
+test('핏 마스크(fitMask): 다각형 채우기는 픽셀 가운데 기준으로 안쪽만 칠한다', () => {
+  const out = FM.fillPolygon(new Uint8Array(10 * 10), 10, 10, [{ x: 2, y: 2 }, { x: 6, y: 2 }, { x: 6, y: 5 }, { x: 2, y: 5 }])
+  assert.equal(out.reduce((s, v) => s + v, 0), 12, '4×3 칸')
+  assert.equal(out[2 * 10 + 2], 1)
+  assert.equal(out[5 * 10 + 2], 0, '아래 변 밖')
+  // 사진 밖으로 나간 점은 잘라요
+  const big = FM.fillPolygon(new Uint8Array(4 * 4), 4, 4, [{ x: -5, y: -5 }, { x: 9, y: -5 }, { x: 9, y: 9 }, { x: -5, y: 9 }])
+  assert.equal(big.reduce((s, v) => s + v, 0), 16)
+})
+
+test('핏 마스크(fitMask): S<M<L이면 마스크의 밑단이 내려가고 어깨·몸판 폭과 소매가 커진다', () => {
+  const [s, m, l] = ['S', 'M', 'L'].map((k) => maskOf(FIT_CHART[k]))
+  for (const x of [s, m, l]) assert.ok(x.ok, x.reason)
+  assert.ok(lowestRow(s) < lowestRow(m) && lowestRow(m) < lowestRow(l), `밑단 ${lowestRow(s)} ${lowestRow(m)} ${lowestRow(l)}`)
+  // 밑단 = 목 옆점 + 총장 / cmPerPx (몸통 사람 영역은 골반 관절선(550)까지라 밑단을 넘지 않아요)
+  assert.ok(Math.abs(lowestRow(m) - (218 + 69 / FIT_CM_PER_PX)) <= 1, String(lowestRow(m)))
+  const fm = fitOf(FIT_CHART.M)
+  const yMid = Math.round((fm.parts.armpitR.y + fm.parts.hemY) / 2)
+  assert.ok(rowSpan(s, yMid) < rowSpan(m, yMid) && rowSpan(m, yMid) < rowSpan(l, yMid), '몸판 폭')
+  assert.ok(s.area < m.area && m.area < l.area)
+  // 소매 끝 근처: L 소매 끝은 칠하고, S는 거기까지 오지 않아요
+  const fl = fitOf(FIT_CHART.L)
+  const endL = fl.parts.sleeveEndL
+  assert.equal(maskAt(l, endL.x, endL.y - 2), 1)
+  assert.equal(maskAt(s, endL.x, endL.y + 3), 0)
+  assert.deepEqual(m.applied, ['length', 'shoulder', 'chest', 'arm'])
+  // 머리·다리·배경은 그대로 둬요
+  assert.equal(maskAt(m, 250, 120), 0, '머리')
+  assert.equal(maskAt(m, 250, 900), 0, '다리')
+  assert.equal(maskAt(m, 20, 400), 0, '배경')
+})
+
+test('핏 마스크(fitMask): 몸보다 작은 사이즈도 지금 입은 상의 자리(몸통)는 덮어 몸을 깎지 않는다', () => {
+  const tight = maskOf({ shoulder: 38, chest: 84, topLength: 50, arm: 50 })
+  assert.ok(tight.ok, tight.reason)
+  const P = fakePersonMask()
+  // 앞 목선 아래 ~ 골반 관절선(550)의 몸통 픽셀은 모두 칠해요 (총장 50cm면 윤곽 밑단은 y 468이에요)
+  const neckFront = fitOf({ shoulder: 38, chest: 84, topLength: 50, arm: 50 }).outline.at(-1)
+  let missed = 0
+  for (let y = Math.ceil(neckFront.y); y <= 550; y++) for (let x = 190; x < 310; x++) if (P.mask[y * 500 + x] && !maskAt(tight, x, y)) missed++
+  assert.equal(missed, 0)
+  assert.ok(lowestRow(tight) >= 550 && lowestRow(tight) <= 550 + Math.round(FM.MASK.MARGIN_CM / FIT_CM_PER_PX), String(lowestRow(tight)))
+  // 사람 윤곽이 없으면 옷 윤곽만으로 만들어요
+  const noPerson = FM.fitMaskPixels({ fit: fitOf(FIT_CHART.M), joints: fitJoints(), cmPerPx: FIT_CM_PER_PX, width: 500, height: 1000, person: null })
+  assert.ok(noPerson.ok && noPerson.area > 0 && noPerson.parts.person.every((v) => v === 0))
+})
+
+test('핏 마스크(fitMask): 총장·관절이 모자라거나 상의·아우터가 아니면 마스크를 만들지 않고 이유를 준다', () => {
+  const noLength = maskOf({ shoulder: 46, chest: 106, arm: 60 })
+  assert.equal(noLength.ok, false)
+  assert.match(noLength.reason, /총장/)
+  assert.equal(FM.fitMaskPixels({ fit: { ok: false, reason: '어깨와 골반이 보이는 정면 사진이 필요해요.' }, joints: fitJoints(), cmPerPx: 0.2, width: 500, height: 1000 }).reason, '어깨와 골반이 보이는 정면 사진이 필요해요.')
+  assert.equal(FM.fitMaskPixels({ fit: fitOf(FIT_CHART.M), joints: fitJoints(), cmPerPx: 0.2, width: 500, height: 1000, category: 'bottom' }).ok, false)
+  assert.equal(FM.fitMaskPixels({ fit: fitOf(FIT_CHART.M), joints: fitJoints(), cmPerPx: 0, width: 500, height: 1000 }).ok, false)
+  // 소매 정보가 없으면 팔 관절선 둘레를 덮고(맨팔로 그리지 않게), 반영한 치수에서 소매는 빼요
+  const noArm = maskOf({ shoulder: 46, chest: 106, topLength: 69 })
+  const MASK_ARM_PX = FM.MASK.ARM_BAND_CM / FIT_CM_PER_PX
+  assert.ok(noArm.ok, noArm.reason)
+  assert.deepEqual(noArm.applied, ['length', 'shoulder', 'chest'])
+  assert.equal(maskAt(noArm, 146, 470), 1, '긴팔: 손목 쪽 팔도 덮어요')
+  // 팔 띠는 손목 아래로도 띠 반지름만큼 덮어요(아래쪽을 평평하게 자르지 않아요)
+  const wrL = fitJoints().wristL
+  assert.equal(noArm.parts.arm[Math.round(wrL.y + 0.8 * MASK_ARM_PX) * 500 + Math.round(wrL.x)], 1, '손목 아래 둥근 끝')
+  // '1/2 하프집업'은 긴팔이에요: 윤곽과 같은 규칙으로 팔 띠를 손목까지 덮어요
+  const halfZip = FG.fitOutline({ measures: { shoulder: 46, chest: 106, topLength: 69 }, body: FIT_BODY, joints: fitJoints(), cmPerPx: FIT_CM_PER_PX, category: 'top', name: '1/2 하프집업 맨투맨' })
+  assert.equal(halfZip.shortSleeve, false)
+  const hz = FM.fitMaskPixels({ fit: halfZip, joints: fitJoints(), cmPerPx: FIT_CM_PER_PX, width: 500, height: 1000, person: fakePersonMask() })
+  assert.ok(hz.ok, hz.reason)
+  assert.equal(hz.parts.arm[Math.round(wrL.y) * 500 + Math.round(wrL.x)], 1, '손목까지')
+  // 손목만 사진 밖이면 팔 띠를 어깨→팔꿈치 방향으로 이어요(fitGeometry와 같은 어림)
+  const noWristJ = { ...fitJoints(), wristL: null, wristR: null }
+  const fitNoWrist = FG.fitOutline({ measures: { shoulder: 46, chest: 106, topLength: 69 }, body: FIT_BODY, joints: noWristJ, cmPerPx: FIT_CM_PER_PX, category: 'top', name: '긴팔 티셔츠' })
+  const bandNoWrist = FM.fitMaskPixels({ fit: fitNoWrist, joints: noWristJ, cmPerPx: FIT_CM_PER_PX, width: 500, height: 1000, person: fakePersonMask() })
+  assert.ok(bandNoWrist.ok, bandNoWrist.reason)
+  // 팔꿈치 아래(손목 쪽)까지 띠가 이어져요
+  const elL = fitJoints().elbowL
+  assert.equal(bandNoWrist.parts.arm[Math.round(elL.y + 60) * 500 + Math.round(elL.x)], 1)
+  // 그런데 팔이 안 보이면 소매 자리를 못 정해요
+  const hidden = { ...fitJoints(), elbowL: null, wristL: null }
+  const fitHidden = FG.fitOutline({ measures: { shoulder: 46, chest: 106, topLength: 69 }, body: FIT_BODY, joints: hidden, cmPerPx: FIT_CM_PER_PX, category: 'top', name: '긴팔 티셔츠' })
+  const r = FM.fitMaskPixels({ fit: fitHidden, joints: hidden, cmPerPx: FIT_CM_PER_PX, width: 500, height: 1000, person: fakePersonMask() })
+  assert.equal(r.ok, false)
+  assert.match(r.reason, /팔/)
+})
+
+test('옷 윤곽·마스크: 손목만 사진 밖이면 어깨→팔꿈치 방향으로 소매를 이어 그리고 어림(armJoints)으로 표시한다', () => {
+  const noWrist = { ...fitJoints(), wristL: null, wristR: null }
+  const f = FG.fitOutline({ measures: FIT_CHART.M, body: FIT_BODY, joints: noWrist, cmPerPx: FIT_CM_PER_PX, category: 'top', name: '긴팔 티셔츠' })
+  assert.ok(f.ok && f.parts.sleeveEndL && f.parts.sleeveEndR, '소매를 그려요')
+  assert.ok(f.approx.includes('armJoints'))
+  // 팔꿈치 아래로 이어져요 (긴팔 60cm)
+  assert.ok(f.parts.sleeveEndL.y > fitJoints().elbowL.y)
+  const m = FM.fitMaskPixels({ fit: f, joints: noWrist, cmPerPx: FIT_CM_PER_PX, width: 500, height: 1000, person: fakePersonMask() })
+  assert.ok(m.ok && m.applied.includes('arm'), m.reason)
+  // 지금 입은 옷의 어깨 윗부분(목 옆점 높이 ~ 앞 목선)도 덮고, 목은 남겨요
+  assert.equal(maskAt(m, 175, 222), 1, '어깨 위')
+  assert.equal(maskAt(m, 250, 222), 0, '목')
+})
+
+test('핏 마스크(fitMask): 결과 문구는 반영한 사이즈 실측만 적고, 마스크 그림은 불투명 흑백이다', () => {
+  assert.equal(FM.fitMaskNote({ size: 'M', measures: FIT_CHART.M, category: 'top', applied: ['length', 'shoulder', 'chest', 'arm'] }), '이 그림은 M 사이즈 실측(총장 69cm·어깨 46cm·소매 60cm)을 반영했어요')
+  assert.equal(FM.fitMaskNote({ size: 'L', measures: { outerLength: 72.5, topLength: 70, shoulder: 48 }, category: 'outer', applied: ['length', 'shoulder', 'chest'] }), '이 그림은 L 사이즈 실측(총장 72.5cm·어깨 48cm)을 반영했어요')
+  assert.equal(FM.fitMaskNote({ size: 'M', measures: {}, applied: [] }), '')
+  assert.equal(FM.NO_FIT_NOTE, '치수 반영 없이 합성했어요')
+  assert.deepEqual([...FM.maskRgba(Uint8Array.from([1, 0]))], [255, 255, 255, 255, 0, 0, 0, 255])
+})
+
+await atest('hfTryOn: 마스크를 주면 사람 그림의 레이어로 올리고 자동 마스크를 끈다 (IDM-VTON)', async () => {
+  clearTryOnCache()
+  const { calls, fetchImpl } = fakeHf()
+  await runHfTryOn({ personImage: PNG_1PX, garmentImage: PNG_1PX, category: 'top', maskImage: PNG_1PX, fetchImpl })
+  const uploads = calls.filter((c) => c.url.endsWith('/upload'))
+  assert.equal(uploads.length, 3)
+  assert.equal(uploads[2].opts.body.get('files').name, 'mask.png')
+  const { data } = JSON.parse(calls.find((c) => c.url.endsWith('/call/tryon')).opts.body)
+  assert.equal(data[0].layers.length, 1)
+  assert.equal(data[0].layers[0].orig_name, 'mask.png')
+  assert.equal(data[3], false, '자동 마스크 끔')
+})
+
+await atest('hfTryOn: 결과에 마스크를 실제로 썼는지(maskApplied)를 알려 준다 — IDM은 true, 마스크 없음·Leffa는 false', async () => {
+  clearTryOnCache()
+  const idm = await runHfTryOn({ personImage: PNG_1PX, garmentImage: PNG_1PX, category: 'top', maskImage: PNG_1PX, fetchImpl: fakeHf().fetchImpl })
+  assert.equal(idm.maskApplied, true)
+  clearTryOnCache()
+  const none = await runHfTryOn({ personImage: PNG_1PX, garmentImage: PNG_1PX, category: 'top', fetchImpl: fakeHf().fetchImpl })
+  assert.equal(none.maskApplied, false)
+  // 화면은 이 값으로 '치수 반영' 문구를 정해요(서버가 Leffa로 보내 마스크를 안 썼으면 반영했다고 쓰지 않아요)
+  const panel = readFileSync(new URL('../src/components/TryOnPanel.jsx', import.meta.url), 'utf8')
+  assert.ok(panel.includes('const applied = Boolean(maskImage && data.maskApplied)'))
+  const tryon = readFileSync(new URL('../mobile/tryon.js', import.meta.url), 'utf8')
+  assert.ok(tryon.includes('const applied = Boolean(maskImage && r.maskApplied)'))
+})
+
+await atest('서버 /api/tryon: 마스크(PNG data URI)를 Space까지 넘기고, https 주소 마스크는 받지 않는다', async () => {
+  clearTryOnCache()
+  const { EventEmitter } = await import('node:events')
+  const call = async (body) => {
+    const { calls, fetchImpl } = fakeHf()
+    const origFetch = globalThis.fetch
+    globalThis.fetch = fetchImpl
+    try {
+      const mw = createApiMiddleware({}, { imageSearch: { status: () => ({}) }, priceSearch: { status: () => ({}) } })
+      const req = new EventEmitter()
+      Object.assign(req, { url: '/api/tryon', method: 'POST', headers: { 'content-type': 'application/json', host: 'localhost' } })
+      const out = { status: 0, body: '' }
+      const res = { setHeader() {}, set statusCode(v) { out.status = v }, get statusCode() { return out.status }, end(b) { out.body = b; out.done?.() } }
+      const done = new Promise((r) => { out.done = r })
+      const run = mw(req, res, () => {})
+      req.emit('data', Buffer.from(JSON.stringify(body)))
+      req.emit('end')
+      await run
+      await done
+      return { calls, status: out.status }
+    } finally {
+      globalThis.fetch = origFetch
+    }
+  }
+  const withMask = await call({ personImage: PNG_1PX, garmentImage: PNG_1PX, category: 'top', model: 'auto', maskImage: PNG_1PX })
+  assert.equal(withMask.status, 200)
+  const sent = JSON.parse(withMask.calls.find((c) => c.url.endsWith('/call/tryon')).opts.body).data
+  assert.equal(sent[0].layers.length, 1, '마스크가 Space 입력에 들어가요')
+  assert.equal(sent[3], false)
+  clearTryOnCache()
+  const urlMask = await call({ personImage: PNG_1PX, garmentImage: PNG_1PX, category: 'top', model: 'auto', maskImage: 'https://evil.example/mask.png' })
+  const sent2 = JSON.parse(urlMask.calls.find((c) => c.url.endsWith('/call/tryon')).opts.body).data
+  assert.equal(sent2[0].layers.length, 0, 'https 마스크는 버리고 자동 마스크')
+  assert.equal(sent2[3], true)
+})
+
+test('입어 보기 마스크 스위치: 기본은 꺼져 있어 마스크를 만들지도 보내지도 않고, 켜면 고른 사이즈 마스크가 요청에 실린다', () => {
+  // 공개 IDM-VTON 실험(2026-12-21)에서 사이즈 순서 일치 2/9 → 기본 끔. 시험할 때만 SEND_FIT_MASK를 true로 바꿔 빌드해요.
+  assert.equal(FM.SEND_FIT_MASK, false)
+  let made = 0
+  const make = () => { made += 1; return { maskImage: 'data:image/png;base64,AAAA', size: 'L', note: '이 그림은 L 사이즈 실측(총장 70cm)을 반영했어요' } }
+  const off = FM.tryOnMask(make)
+  assert.deepEqual(off, { maskImage: null, size: null, note: '' })
+  assert.equal(made, 0, '꺼져 있으면 마스크를 계산하지도 않아요')
+  // 요청 본문: 웹·모바일과 같은 펼치기 식 — 끄면 PR #14 직후 develop과 같은 키만
+  const body = ({ maskImage }) => ({ personImage: 'p', garmentImage: 'g', category: 'top', garmentName: 'n', model: 'auto', ...(maskImage ? { maskImage } : {}) })
+  assert.deepEqual(Object.keys(body(off)), ['personImage', 'garmentImage', 'category', 'garmentName', 'model'])
+  const on = FM.tryOnMask(make, true)
+  assert.equal(made, 1)
+  assert.equal(body(on).maskImage, 'data:image/png;base64,AAAA')
+  assert.equal(on.size, 'L')
+  // 웹·모바일은 스위치를 넘기지 않고 기본값(SEND_FIT_MASK)을 따라요 — 화면에 켜는 버튼 없음
+  const panel = readFileSync(new URL('../src/components/TryOnPanel.jsx', import.meta.url), 'utf8')
+  assert.ok(panel.includes('tryOnMask(() => sizeMask(padded))'), '웹')
+  const tryon = readFileSync(new URL('../mobile/tryon.js', import.meta.url), 'utf8')
+  assert.ok(tryon.includes('tryOnMask(sizeMask)'), '모바일')
+  assert.ok(!/tryOnMask\([^)]*,\s*true/.test(panel + tryon), '화면 코드에서 강제로 켜지 않아요')
+  assert.ok(!/SEND_FIT_MASK|tryOnMask/.test(readFileSync(new URL('./buildMobile.mjs', import.meta.url), 'utf8')), '시트 HTML에 스위치 없음')
+  // 꺼져 있으면 모바일 버튼 글자도 develop과 같이 늘 '입혀 보기'
+  assert.match(tryon, /if \(!SEND_FIT_MASK \|\| \$\('\.out'\)\.hidden\) go\.textContent = '입혀 보기'/)
+})
+
+test('입어 보기(웹·모바일): 고른 사이즈의 마스크를 함께 보내고, 못 만들면 마스크 없이 보내며 결과 아래에 반영 여부를 적는다', () => {
+  const panel = readFileSync(new URL('../src/components/TryOnPanel.jsx', import.meta.url), 'utf8')
+  assert.ok(panel.includes("from '../lib/fitMask.js'") && panel.includes('fitMaskPixels(') && panel.includes('fitMaskDataUrl('))
+  assert.match(panel, /JSON\.stringify\(\{ personImage: padded\.dataUrl, garmentImage, category: product\.category, garmentName: product\.name, model: 'auto', \.\.\.\(maskImage \? \{ maskImage \} : \{\}\) \}\)/)
+  assert.ok(panel.includes('NO_FIT_NOTE') && panel.includes('fitMaskNote('))
+  // 한 번 누르면 한 번만 불러요(자동 반복 없음)
+  assert.equal(panel.match(/fetch\(apiUrl\('\/api\/tryon'\)/g).length, 1)
+  const tryon = readFileSync(new URL('../mobile/tryon.js', import.meta.url), 'utf8')
+  assert.ok(tryon.includes("from '../src/lib/fitMask.js'") && tryon.includes('fitMaskPixels(') && tryon.includes('fitMaskDataUrl('))
+  assert.match(tryon, /runHfTryOn\(\{ personImage: photo, garmentImage: job\.garment, category: job\.category, garmentName: job\.name, \.\.\.\(maskImage \? \{ maskImage \} : \{\}\) \}\)/)
+  assert.equal(tryon.match(/runHfTryOn\(/g).length, 1)
+  assert.ok(tryon.includes('NO_FIT_NOTE') && tryon.includes('fitMaskNote('))
+  const build = readFileSync(new URL('./buildMobile.mjs', import.meta.url), 'utf8')
+  assert.ok(build.includes('<p class="fitnote"></p>'), '결과 아래 치수 반영 문구 자리')
+})
+
+// ---- 입어 보기 평가 스크립트(evalTryOnFit): PNG 읽기·쓰기, 옷 영역 찾기, cm 오차·IoU·사이즈 순서 (가짜 그림) ----
+const PNGLIB = await import('./lib/png.mjs').catch(() => ({}))
+const TEV = await import('./lib/tryOnFitEval.mjs').catch(() => ({}))
+
+test('평가(png): RGBA PNG를 쓰고 다시 읽으면 같은 픽셀이다', () => {
+  const data = Uint8ClampedArray.from([255, 0, 0, 255, 0, 255, 0, 255, 0, 0, 255, 128, 10, 20, 30, 255, 40, 50, 60, 255, 70, 80, 90, 0])
+  const back = PNGLIB.decodePng(PNGLIB.encodePng({ width: 3, height: 2, data }))
+  assert.deepEqual([back.width, back.height], [3, 2])
+  assert.deepEqual([...back.data], [...data])
+  assert.throws(() => PNGLIB.decodePng(Buffer.from('not a png')))
+})
+
+test('평가(tryOnFitEval): 결과에 그린 옷 영역을 찾아 사이즈표 윤곽과 cm 오차·IoU·사이즈 순서를 잰다', () => {
+  const W = 500
+  const H = 1000
+  const person = new Uint8ClampedArray(W * H * 4).fill(128)
+  const paint = (outline) => {
+    const m = FM.fillPolygon(new Uint8Array(W * H), W, H, outline)
+    const img = new Uint8ClampedArray(person)
+    for (let i = 0; i < W * H; i++) if (m[i]) img.set([200, 40, 50, 255], i * 4)
+    return { m, img }
+  }
+  const fits = Object.fromEntries(['S', 'M', 'L'].map((k) => [k, fitOf(FIT_CHART[k])]))
+  const J = fitJoints()
+  const search = { x0: 0, x1: W - 1, y0: 150, y1: 900 }
+  const seed = { x: 250, y: 450, r: 20 }
+  const expected = paint(fits.M.outline).m
+  const run = (k) => {
+    const detected = TEV.garmentRegion({ result: paint(fits[k].outline).img, person, width: W, height: H, color: [200, 50, 60], search, seed })
+    return TEV.compareRun({ expected, detected, width: W, height: H, fit: fits.M, joints: J, cmPerPx: FIT_CM_PER_PX })
+  }
+  const same = run('M')
+  assert.ok(same.found && same.iou > 0.99, String(same.iou))
+  assert.deepEqual([same.errCm.hem, same.errCm.shoulder, same.errCm.sleeve], [0, 0, 0])
+  // L을 그렸는데 M 윤곽과 비교하면 밑단이 3cm(총장 72 − 69) 길게 나와요
+  const longer = run('L')
+  assert.ok(Math.abs(longer.errCm.hem - 3) <= 0.4, String(longer.errCm.hem))
+  assert.ok(longer.errCm.shoulder > 0 && longer.errCm.sleeve > 0 && longer.iou < 0.95)
+  // 옷이 안 그려지면(결과 = 입력) 재지 않아요
+  const none = TEV.compareRun({ expected, detected: TEV.garmentRegion({ result: person, person, width: W, height: H, color: [200, 50, 60], search, seed }), width: W, height: H, fit: fits.M, joints: J, cmPerPx: FIT_CM_PER_PX })
+  assert.equal(none.found, false)
+  // 사이즈 순서: 커지면 맞음, 같으면(마스크 없음처럼 한 장) 틀림
+  const vals = { S: { hem: 60, shoulder: 44, sleeve: 50 }, M: { hem: 63, shoulder: 46, sleeve: 52 }, L: { hem: 66, shoulder: 48, sleeve: 54 } }
+  assert.equal(TEV.sizeOrder(['S', 'M', 'L'], vals).rate, 1)
+  assert.equal(TEV.sizeOrder(['S', 'M', 'L'], { S: vals.S, M: vals.S, L: vals.S }).rate, 0)
+  // 사이즈표 윤곽 자체가 안 커지는 쌍(같은 치수·몸 폭에 맞춘 값)은 순서에서 빼요
+  const flat = TEV.sizeOrder(['S', 'M'], { S: vals.S, M: { ...vals.S, hem: 63 } }, { expected: { S: vals.S, M: { ...vals.S, hem: 63 } } })
+  assert.deepEqual([flat.ok, flat.n], [1, 1], '어깨·소매는 기대값이 같아 세지 않고 밑단만')
+  assert.ok(same.expectedCm && same.expectedCm.hem === same.valueCm.hem)
+  assert.deepEqual(TEV.dominantColor({ width: 10, height: 10, data: new Uint8ClampedArray(400).map((_, i) => (i % 4 === 3 ? 255 : i % 4 === 0 ? 31 : i % 4 === 1 ? 58 : 104)) }), [31, 58, 104])
+})
+
+// ---- 입어 보기 실험: 옷 그림을 사이즈 윤곽대로 사진에 붙이기 (garmentPaste, AI 없음) ----
+const GP = await import('../src/lib/garmentPaste.js').catch(() => ({}))
+const SCI = await import('../src/lib/sizeCompareImage.js').catch(() => ({}))
+const GP_W = 400
+const GP_H = 500
+// 펼친 긴팔 그림: 흰 바탕, 빨간 몸판·소매, 왼쪽 소매 끝만 초록, 밑단 띠 파랑, 뒷목 안쪽 어두운 색
+function flatGarment() {
+  const data = new Uint8ClampedArray(GP_W * GP_H * 4).fill(255)
+  const poly = (color, pts) => {
+    const m = FM.fillPolygon(new Uint8Array(GP_W * GP_H), GP_W, GP_H, pts.map(([x, y]) => ({ x, y })))
+    for (let i = 0; i < m.length; i++) if (m[i]) data.set([...color, 255], i * 4)
+  }
+  poly([200, 40, 50], [[160, 60], [110, 80], [30, 340], [70, 355], [112, 180], [112, 430], [288, 430], [288, 180], [330, 355], [370, 340], [290, 80], [240, 60]])
+  poly([20, 160, 60], [[39, 310], [30, 340], [70, 355], [78, 325]])
+  poly([30, 50, 200], [[112, 410], [112, 430], [288, 430], [288, 410]])
+  poly([90, 10, 20], [[160, 60], [180, 72], [200, 76], [220, 72], [240, 60]])
+  return { width: GP_W, height: GP_H, data }
+}
+const gpPhoto = () => {
+  const p = fakePersonMask()
+  const data = new Uint8ClampedArray(500 * 1000 * 4)
+  for (let i = 0; i < p.mask.length; i++) data.set(p.mask[i] ? [240, 240, 240, 255] : [128, 128, 128, 255], i * 4)
+  // 맨팔(살색): 팔꿈치 아래
+  for (let y = 380; y < 545; y++) for (const [a, b] of [[130, 170], [330, 370]]) for (let x = a; x < b; x++) data.set([200, 140, 110, 255], (y * 500 + x) * 4)
+  return { width: 500, height: 1000, data }
+}
+const pasteOf = (measures, extra = {}) =>
+  GP.pasteGarment({ photo: gpPhoto(), garment: flatGarment(), fit: fitOf(measures, extra), joints: fitJoints(), cmPerPx: FIT_CM_PER_PX, person: fakePersonMask(), ...(extra.paste || {}) })
+const gpNear = (r, x, y, c) => {
+  const i = (Math.round(y) * 500 + Math.round(x)) * 4
+  return Math.hypot(...c.map((v, k) => r.data[i + k] - v)) < 30
+}
+
+test('옷 붙이기(garmentPaste): 붙인 옷의 밑단·소매 끝이 사이즈 윤곽과 맞고 S<M<L로 커진다', () => {
+  const area = []
+  for (const k of ['S', 'M', 'L']) {
+    const fit = fitOf(FIT_CHART[k])
+    const r = pasteOf(FIT_CHART[k])
+    assert.ok(r.ok, r.reason)
+    const on = Uint8Array.from(r.alpha, (v) => (v >= 0.5 ? 1 : 0))
+    const expected = FM.fillPolygon(new Uint8Array(500 * 1000), 500, 1000, fit.outline)
+    const opt = { fit, joints: fitJoints(), cmPerPx: FIT_CM_PER_PX }
+    const [e, d] = [TEV.measureRegion(expected, 500, 1000, opt), TEV.measureRegion(on, 500, 1000, opt)]
+    assert.ok(Math.abs(e.hemY - d.hemY) * FIT_CM_PER_PX <= 0.5, `${k} 밑단 ${e.hemY} ${d.hemY}`)
+    for (const i of [0, 1]) assert.ok(Math.abs(e.sleeves[i] - d.sleeves[i]) * FIT_CM_PER_PX <= 1.5, `${k} 소매 ${e.sleeves} ${d.sleeves}`)
+    // 소매 폭은 옷 그림을, 목선은 둥근 목을 따르므로(윤곽은 어림 폭·V자) 완전히 겹치지는 않아요
+    assert.ok(TEV.iou(expected, on) > 0.8, `${k} IoU ${TEV.iou(expected, on)}`)
+    area.push(on.reduce((s, v) => s + v, 0))
+  }
+  assert.ok(area[0] < area[1] && area[1] < area[2], area.join())
+})
+
+test('옷 붙이기(garmentPaste): 몸판과 소매를 나눠 옮겨 밑단 띠는 밑단에, 왼 소매 끝 색은 왼 소매 끝에 온다', () => {
+  const fit = fitOf(FIT_CHART.M)
+  const r = pasteOf(FIT_CHART.M)
+  const P = fit.parts
+  const mx = (P.hemL.x + P.hemR.x) / 2
+  assert.ok(gpNear(r, mx, P.hemY - 5, [30, 50, 200]), '밑단 띠')
+  assert.ok(gpNear(r, mx, (P.armpitL.y + P.hemY) / 2, [200, 40, 50]), '몸판')
+  const back = (end, el) => ({ x: end.x + (el.x - end.x) * 0.08, y: end.y + (el.y - end.y) * 0.08 })
+  const l = back(P.sleeveEndL, fitJoints().elbowL.x < 250 ? fitJoints().elbowL : fitJoints().elbowR)
+  const rr = back(P.sleeveEndR, fitJoints().elbowL.x < 250 ? fitJoints().elbowR : fitJoints().elbowL)
+  assert.ok(gpNear(r, l.x, l.y, [20, 160, 60]), '왼 소매 끝은 초록')
+  assert.ok(gpNear(r, rr.x, rr.y, [200, 40, 50]), '오른 소매 끝은 빨강')
+  // 뒷목 안쪽(어두운 색)은 목에 가려지므로 붙이지 않아요
+  for (let i = 0; i < r.data.length; i += 4) assert.ok(Math.hypot(r.data[i] - 90, r.data[i + 1] - 10, r.data[i + 2] - 20) > 20)
+  // 옷에서 먼 곳(얼굴·배경·바지)은 사진 그대로예요
+  const photo = gpPhoto()
+  for (const [x, y] of [[250, 120], [20, 500], [250, 900]]) assert.ok(gpNear(r, x, y, [...photo.data.subarray((y * 500 + x) * 4, (y * 500 + x) * 4 + 3)]))
+})
+
+test('옷 붙이기(garmentPaste): 반팔이면 몸판에 겹친 맨팔이 옷 앞에 남는다', () => {
+  // 몸판이 팔까지 덮을 만큼 넓은 반팔
+  const wide = { shoulder: 50, chest: 190, topLength: 72, arm: 20 }
+  const extra = { name: '반팔 티셔츠' }
+  const fit = fitOf(wide, extra)
+  assert.ok(fit.parts.armpitL.x < 145, '몸판이 팔을 덮는 상황')
+  const r = pasteOf(wide, extra)
+  assert.ok(r.ok, r.reason)
+  assert.ok(gpNear(r, 150, 480, [200, 140, 110]), '팔이 앞')
+  assert.ok(gpNear(r, 250, 480, [200, 40, 50]), '몸통은 옷')
+})
+
+test('옷 붙이기(garmentPaste): 밑단이 사진 밖이면 그리지 않고 전신에 가까운 사진이 필요하다고 알린다', () => {
+  const hemY = fitOf(FIT_CHART.M).parts.hemY
+  // 사진 아래쪽을 잘라 밑단 아래로 room(cm)만 남겨요
+  const cut = (room, measures = FIT_CHART.M) => {
+    const height = Math.round(hemY + room / FIT_CM_PER_PX)
+    const p = fakePersonMask()
+    return pasteOf(measures, { paste: { photo: { width: 500, height, data: gpPhoto().data.slice(0, 500 * height * 4) }, person: { ...p, mask: p.mask.slice(0, 500 * height), maskH: height } } })
+  }
+  for (const room of [-10, -4, 0, 0.6]) {
+    const r = cut(room)
+    assert.equal(r.ok, false, `여유 ${room}cm`)
+    assert.match(r.reason, /전신에 가까운 사진이 필요해요/)
+  }
+  for (const room of [1.4, 2, 7]) assert.ok(cut(room).ok, `여유 ${room}cm`)
+  // 같은 사진이라도 짧은 사이즈는 그려요 (S는 M보다 3cm 짧아요)
+  assert.ok(cut(-1, FIT_CHART.S).ok)
+})
+
+test('옷 붙이기(garmentPaste): 총장·소매가 없거나 옷을 못 찾으면 붙이지 않고 이유를 준다', () => {
+  assert.match(pasteOf({ shoulder: 46, chest: 104, arm: 60 }).reason, /총장/)
+  assert.match(pasteOf({ shoulder: 46, chest: 104, topLength: 69 }).reason, /소매/)
+  const blank = { width: 50, height: 50, data: new Uint8ClampedArray(10000).fill(255) }
+  assert.equal(pasteOf(FIT_CHART.M, { paste: { garment: blank } }).ok, false)
+  assert.equal(pasteOf(FIT_CHART.M, { paste: { fit: { ok: false, reason: 'x' } } }).reason, 'x')
+})
+
+test('옷 붙이기(garmentPaste): 넓은 몸판·투명 바탕 흰옷·가슴 무늬·다른 색 목 시보리에서도 옷 색이 깨지지 않는다', () => {
+  // 몸판이 어깨 솔기보다 넓어도 색이 빈(NaN → 검정) 픽셀이 없어요
+  const wide = pasteOf({ shoulder: 44, chest: 160, topLength: 69, arm: 60 })
+  assert.ok(wide.ok, wide.reason)
+  for (let p = 0; p < wide.alpha.length; p++) if (wide.alpha[p] > 0.99) assert.ok(wide.data[p * 4] + wide.data[p * 4 + 1] + wide.data[p * 4 + 2] > 60, `검은 픽셀 ${p % 500},${Math.floor(p / 500)}`)
+  // 투명 바탕의 흰옷
+  const white = flatGarment()
+  for (let i = 0; i < white.data.length; i += 4) {
+    if (white.data[i] === 255 && white.data[i + 1] === 255) white.data[i + 3] = 0
+    else white.data.set([250, 250, 250], i)
+  }
+  assert.ok(GP.garmentFeatures(white).ok, GP.garmentFeatures(white).reason)
+  // 가슴 무늬와 파란 목 시보리(뒷목 안쪽 아래): 목선은 뒷목 안쪽이 끝나는 곳이고 시보리는 남아요
+  const g = flatGarment()
+  for (let y = 120; y < 200; y++) for (let x = 170; x < 230; x++) g.data.set([20, 160, 60], (y * GP_W + x) * 4)
+  for (let x = 170; x < 230; x++) for (let y = 60, n = 0; n < 8; y++) if (g.data[(y * GP_W + x) * 4] === 200) { g.data.set([30, 50, 200], (y * GP_W + x) * 4); n++ }
+  const f = GP.garmentFeatures(g)
+  assert.ok(f.front[200] >= 74 && f.front[200] <= 79, String(f.front[200]))
+})
+
+test('옷 붙이기(garmentPaste): 그림자를 켜도 옷 앞의 맨팔은 어두워지지 않는다', () => {
+  const r = pasteOf({ shoulder: 50, chest: 190, topLength: 72, arm: 20 }, { name: '반팔 티셔츠', paste: { shade: 0.8 } })
+  assert.ok(gpNear(r, 150, 480, [200, 140, 110]), [...r.data.subarray((480 * 500 + 150) * 4, (480 * 500 + 150) * 4 + 3)].join())
+})
+
+// 어깨 모양(도, cm): 어깨 안쪽 아래 점에서 부채꼴로 옷의 바깥 경계를 따라가요 (AI 다듬기 4차 보고서의 지표와 같은 방법)
+// turn: 앞뒤 2.5cm의 방향이 가장 크게 꺾인 각도, horn: 어깨~그 아래 12cm 윤곽이 두 점을 이은 선보다 안으로 파인 깊이
+function shoulderShape(alpha, w, joints, cmPerPx) {
+  const cm = 1 / cmPerPx
+  const h = alpha.length / w
+  const on = (x, y) => x >= 0 && y >= 0 && x < w && y < h && alpha[Math.floor(y) * w + Math.floor(x)] >= 0.5
+  let turn = 0
+  let horn = 0
+  for (const [sh, sg] of [[joints.shoulderL, Math.sign(joints.shoulderL.x - joints.shoulderR.x)], [joints.shoulderR, Math.sign(joints.shoulderR.x - joints.shoulderL.x)]]) {
+    const edge = []
+    for (let a = -100; a <= 40; a += 0.5) {
+      const d = [sg * Math.cos((a * Math.PI) / 180), Math.sin((a * Math.PI) / 180)]
+      let r = 0
+      while (r < 32 * cm && on(sh.x - sg * 5 * cm + d[0] * r, sh.y + 9 * cm + d[1] * r)) r += 0.5
+      edge.push([sh.x - sg * 5 * cm + d[0] * r, sh.y + 9 * cm + d[1] * r])
+    }
+    // 1px 간격으로 다시 나누고 0.35cm만큼만 매끈하게(픽셀 계단 없애기)
+    const line = [edge[0]]
+    for (let i = 1, left = 1; i < edge.length; i++) {
+      const [a, b] = [edge[i - 1], edge[i]]
+      const l = Math.hypot(b[0] - a[0], b[1] - a[1])
+      for (; left <= l; left++) line.push([0, 1].map((k) => a[k] + ((b[k] - a[k]) * left) / l))
+      left -= l
+    }
+    const sig = 0.35 * cm
+    const c = line.map((_, i) => {
+      const sum = [0, 0, 0]
+      for (let k = -Math.ceil(sig * 3); k <= Math.ceil(sig * 3); k++) {
+        const g = Math.exp(-0.5 * (k / sig) ** 2)
+        const q = line[Math.max(0, Math.min(line.length - 1, i + k))]
+        sum[0] += q[0] * g
+        sum[1] += q[1] * g
+        sum[2] += g
+      }
+      return [sum[0] / sum[2], sum[1] / sum[2]]
+    })
+    const L = Math.round(2.5 * cm)
+    for (let i = L; i < c.length - L; i++) {
+      if (c[i][1] < sh.y - 3.5 * cm || c[i][1] > sh.y + 8 * cm || (c[i][0] - sh.x) * sg < -3 * cm) continue
+      const [a, b] = [[c[i][0] - c[i - L][0], c[i][1] - c[i - L][1]], [c[i + L][0] - c[i][0], c[i + L][1] - c[i][1]]]
+      turn = Math.max(turn, (Math.atan2((a[0] * b[1] - a[1] * b[0]) * sg, a[0] * b[0] + a[1] * b[1]) * 180) / Math.PI)
+    }
+    const near = c.filter(([x, y]) => y > sh.y - 2.5 * cm && y < sh.y + 12 * cm && (x - sh.x) * sg > -6 * cm)
+    for (let i = 0; i < near.length; i += 4) {
+      for (let j = i + 12; j < near.length; j += 4) {
+        const v = [near[j][0] - near[i][0], near[j][1] - near[i][1]]
+        for (let k = i; k < j; k++) horn = Math.max(horn, (((near[k][0] - near[i][0]) * v[1] - (near[k][1] - near[i][1]) * v[0]) * -sg) / Math.hypot(...v) / cm)
+      }
+    }
+  }
+  return { turn, horn }
+}
+const GP_XXL = { shoulder: 54, chest: 124, topLength: 76, arm: 64 }
+const GP_TEE_XXL = { shoulder: 55, chest: 118, topLength: 76, arm: 23 }
+const GP_SHAPES = [['S', FIT_CHART.S], ['L', FIT_CHART.L], ['XXL', GP_XXL], ['반팔 S', { shoulder: 45, chest: 100, topLength: 64, arm: 19 }, '반팔 티셔츠'], ['반팔 XXL', GP_TEE_XXL, '반팔 티셔츠']]
+// 어깨가 둥근 사람 윤곽(fakePersonMask는 어깨가 네모라 몸을 덮으면 옷도 네모가 돼요)
+const gpRoundPerson = () => {
+  const p = fakePersonMask()
+  const m = new Uint8Array(500 * 1000)
+  for (let y = 90; y < 215; y++) m.fill(1, y * 500 + 215, y * 500 + 285)
+  const half = [[285, 205], [325, 228], [345, 243], [358, 262], [366, 300], [372, 400], [370, 545], [335, 545], [335, 400], [325, 300], [312, 320], [305, 620], [305, 980]]
+  FM.fillPolygon(m, 500, 1000, [...half, ...half.map(([x, y]) => [500 - x, y]).reverse()].map(([x, y]) => ({ x, y })))
+  return { ...p, mask: Float32Array.from(m) }
+}
+
+test('옷 붙이기(garmentPaste): 어깨가 각지지 않고, 큰 사이즈도 어깨 끝에 뿔이 없다', () => {
+  for (const [k, m, name] of GP_SHAPES) {
+    const r = pasteOf(m, { ...(name ? { name } : {}), paste: { person: gpRoundPerson() } })
+    assert.ok(r.ok, r.reason)
+    const s = shoulderShape(r.alpha, r.width, fitJoints(), FIT_CM_PER_PX)
+    // 실제로 입은 티셔츠 3장이 22~29도예요
+    assert.ok(s.turn <= 32, `${k} 꺾임 ${s.turn.toFixed(1)}도`)
+    assert.ok(s.horn <= 0.2, `${k} 뿔 ${s.horn.toFixed(2)}cm`)
+  }
+})
+
+test('옷 붙이기(garmentPaste): 어깨를 둥글게 해도 어깨 폭·목 옆점·소매 끝은 사이즈 윤곽 그대로다', () => {
+  for (const [k, m, name] of GP_SHAPES) {
+    const extra = name ? { name } : {}
+    const fit = fitOf(m, extra)
+    const r = pasteOf(m, { ...extra, paste: { person: null } }) // 몸을 덮으려고 넓히는 것은 빼고 봐요
+    const on = Uint8Array.from(r.alpha, (v) => (v >= 0.5 ? 1 : 0))
+    const expected = FM.fillPolygon(new Uint8Array(500 * 1000), 500, 1000, fit.outline)
+    const { errCm } = TEV.compareRun({ expected, detected: on, width: 500, height: 1000, fit, joints: fitJoints(), cmPerPx: FIT_CM_PER_PX })
+    // 재는 줄에서 윤곽은 직선이라, 볼록한 옷이 2~3cm 넓게 나와요 (고치기 전은 3.2cm까지)
+    assert.ok(Math.abs(errCm.shoulder) <= 3, `${k} 어깨 폭 ${errCm.shoulder}cm`)
+    assert.ok(Math.abs(errCm.sleeve) <= 1.5, `${k} 소매 끝 ${errCm.sleeve}cm`)
+    // 목 옆점: 바로 바깥 열의 옷 윗선이 목 옆점에서 COVER_CM 안에 있어요
+    for (const [neck, dir] of [[fit.parts.neckL, -1], [fit.parts.neckR, 1]]) {
+      const x = Math.round(neck.x) + dir * 3
+      let y = 0
+      while (y < 1000 && !on[y * 500 + x]) y++
+      assert.ok(Math.abs(y - neck.y) * FIT_CM_PER_PX <= GP.PASTE.COVER_CM + GP.PASTE.COVER_MARGIN_CM, `${k} 목 옆점 ${neck.y} ${y}`)
+    }
+  }
+})
+
+test('옷 붙이기(garmentPaste): 주름을 옮겨도 지금 입은 옷의 밑단 선은 새 옷에 남지 않고, 위쪽 주름은 남는다', () => {
+  // 밑단이 y 560인 흰 티: 밑단 바로 위가 어둡고(접힌 선), 가슴 아래(y 400)에 주름이 있어요. 그 아래는 검은 바지예요
+  const photo = gpPhoto()
+  for (let y = 260; y < 980; y++) {
+    const v = y >= 560 ? 40 : (y >= 535 && y < 556) || (y >= 395 && y < 405) ? 190 : 240
+    for (let x = 190; x < 310; x++) photo.data.set([v, v, v, 255], (y * 500 + x) * 4)
+  }
+  // 흰 신발을 밑단으로 착각하지 않아요
+  for (let y = 940; y < 980; y++) for (let x = 195; x < 305; x++) photo.data.set([240, 240, 240, 255], (y * 500 + x) * 4)
+  const r = pasteOf(GP_XXL, { paste: { photo, shade: 0.8 } })
+  assert.ok(r.ok, r.reason)
+  // 몸판 가운데 띠의 줄별 빨강 평균
+  const row = (y) => {
+    let s = 0
+    for (let x = 225; x < 275; x++) s += r.data[(y * 500 + x) * 4]
+    return s / 50
+  }
+  const around = Array.from({ length: 30 }, (_, i) => row(545 + i)) // 옛 밑단 ±3cm. 새 밑단 띠는 578부터예요
+  const step = Math.max(...around) - Math.min(...around)
+  assert.ok(step <= 2, `옛 밑단 자리의 밝기 차이 ${step.toFixed(1)}`)
+  assert.ok(row(380) - row(400) > 8, `주름 ${row(380).toFixed(1)} ${row(400).toFixed(1)}`)
+})
+
+test('옷 붙이기(garmentPaste): 팔을 옆으로 벌려도 소매 끝 무늬가 눌리지 않고, 어깨에서 몸판과 소매가 벌어지지 않는다', () => {
+  const green = (r) => {
+    let n = 0
+    for (let i = 0; i < r.data.length; i += 4) if (Math.hypot(r.data[i] - 20, r.data[i + 1] - 160, r.data[i + 2] - 60) < 30) n++
+    return n
+  }
+  const measures = { ...FIT_CHART.M, arm: 26 }
+  const down = green(pasteOf(measures, { paste: { person: null } }))
+  for (const rise of [-140, -90, -60, 0, 40]) { // 팔 끝이 어깨보다 올라간 높이(px)
+    const J = fitJoints()
+    for (const [s, dir] of [['L', -1], ['R', 1]]) {
+      const sh = J[`shoulder${s}`]
+      J[`elbow${s}`] = { x: sh.x + dir * 72, y: sh.y - rise / 2 }
+      J[`wrist${s}`] = { x: sh.x + dir * 144, y: sh.y - rise }
+    }
+    const fit = fitOf(measures, { joints: J })
+    const r = pasteOf(measures, { paste: { fit, joints: J, person: null } })
+    assert.ok(r.ok, r.reason)
+    assert.ok(green(r) > down * 0.5, `소매 끝 ${rise}: ${green(r)} / ${down}`)
+    // 어깨 솔기 둘레의 열마다: 옷 윗선부터 솔기 높이까지 빈 곳이 없어요
+    for (const seam of [fit.parts.seamL, fit.parts.seamR]) {
+      for (let x = Math.round(seam.x) - 25; x <= seam.x + 25; x++) {
+        let y = 0
+        while (y < 999 && r.alpha[y * 500 + x] < 0.5) y++
+        for (; y < seam.y + 5; y++) assert.ok(r.alpha[y * 500 + x] >= 0.5, `틈 ${rise}: ${x},${y}`)
+      }
+    }
+  }
+})
+
+test('옷 붙이기(garmentPaste): 지금 입은 소매가 상한보다 더 튀어나와도 상한까지는 덮는다', () => {
+  // 위팔 옆으로 4cm 튀어나온 옛 소매. 상한을 넘었다고 아예 덮지 않으면 850px쯤 드러나요
+  const person = gpRoundPerson()
+  for (let y = 270; y < 320; y++) for (let k = 0; k < 20; k++) person.mask[y * 500 + 133 - k] = person.mask[y * 500 + 366 + k] = 1
+  const r = pasteOf(GP_SHAPES[3][1], { name: '반팔 티셔츠', paste: { person } })
+  let bare = 0
+  for (let y = 270; y < 320; y++) for (let x = 0; x < 500; x++) if (person.mask[y * 500 + x] && r.alpha[y * 500 + x] < 0.5) bare++
+  assert.ok(bare < 500, `드러난 픽셀 ${bare}`)
+})
+
+test('옷 붙이기(garmentPaste): 바탕과 색이 비슷한 옷도 찾고, 여러 벌·접은 옷·소매가 붙은 옷·앞이 열린 아우터는 이유를 준다', () => {
+  // 연회색 바탕(228)의 거의 흰 옷: 허용값 40으로는 바탕과 구분되지 않아 좁혀서 다시 찾아요
+  const recolor = (g, f) => {
+    for (let i = 0; i < g.data.length; i += 4) g.data.set(f([...g.data.subarray(i, i + 3)], (i / 4) % GP_W, Math.floor(i / 4 / GP_W)), i)
+    return g
+  }
+  const isBg = (c) => c.every((v) => v === 255)
+  const pale = recolor(flatGarment(), (c) => (isBg(c) ? [228, 228, 228] : [246, 246, 246]))
+  assert.ok(GP.garmentFeatures(pale).ok, GP.garmentFeatures(pale).reason)
+  // 작은 로고는 지우고, 큰 덩어리가 또 있으면 여러 벌이에요
+  const box = (x0, y0, x1, y1, color) => recolor(flatGarment(), (c, x, y) => (x >= x0 && x < x1 && y >= y0 && y < y1 ? color : c))
+  assert.ok(GP.garmentFeatures(box(5, 5, 45, 20, [0, 0, 0])).ok)
+  assert.match(GP.garmentFeatures(box(125, 440, 390, 495, [0, 0, 0])).reason, /여러 벌/)
+  // 한쪽에 다른 옷이 겹치면 좌우가 달라요
+  assert.match(GP.garmentFeatures(box(302, 200, 398, 440, [0, 0, 0])).reason, /왼쪽과 오른쪽/)
+  // 소매와 몸판 사이가 막히면(겨드랑이가 밑단 근처) 그리지 않아요
+  assert.match(GP.garmentFeatures(recolor(flatGarment(), (c, x, y) => (y > 150 && y < 400 && x > 40 && x < 360 ? [200, 40, 50] : c))).reason, /붙어 있어/)
+  // 앞이 열려 안감(밝은 색)이 보이는 아우터. 상의로 보면 무늬일 수 있어 그대로 그려요. 가는 지퍼 선은 열린 것으로 보지 않아요
+  const open = () => box(175, 80, 225, 430, [225, 200, 160])
+  assert.match(GP.garmentFeatures(open(), { category: 'outer' }).reason, /앞이 열린/)
+  assert.ok(GP.garmentFeatures(open(), { category: 'top' }).ok)
+  assert.ok(GP.garmentFeatures(box(199, 80, 202, 430, [20, 20, 20]), { category: 'outer' }).ok)
+  assert.match(pasteOf(FIT_CHART.M, { paste: { garment: open(), category: 'outer' } }).reason, /앞이 열린/)
+  // 같은 옷 두 벌 사이에 옅은 그림자가 있어도(허용값을 좁히면 이어져요) 여러 벌로 봐요
+  const one = flatGarment()
+  const two = { width: GP_W * 2, height: GP_H, data: new Uint8ClampedArray(GP_W * 2 * GP_H * 4).fill(255) }
+  for (let y = 0; y < GP_H; y++) {
+    const row = one.data.subarray(y * GP_W * 4, (y + 1) * GP_W * 4)
+    two.data.set(row, y * GP_W * 2 * 4)
+    two.data.set(row, (y * 2 + 1) * GP_W * 4)
+    if (y > 100 && y < 420) for (let x = 200; x < 600; x++) if (two.data[(y * GP_W * 2 + x) * 4] === 255) two.data.set([238, 238, 238], (y * GP_W * 2 + x) * 4)
+  }
+  assert.match(GP.garmentFeatures(two).reason, /여러 벌/)
+})
+
+// 무늬 크기 지키기(fabricSheet, 기본 꺼짐)
+const FS = await import('../src/lib/fabricSheet.js').catch(() => ({}))
+const GP_STRIPE_PX = 16
+// 몸판·소매에 가로 줄무늬(반복 16px). 밑단 띠·뒷목·소매 끝 초록은 그대로예요
+const stripedGarment = () => {
+  const g = flatGarment()
+  for (let i = 0; i < GP_W * GP_H; i++) if (g.data[i * 4] === 200 && Math.floor(i / GP_W) % GP_STRIPE_PX < 6) g.data.set([240, 230, 210], i * 4)
+  return g
+}
+const fabricOf = (garment, lengthCm = 69) => GP.garmentFabric({ garment, features: GP.garmentFeatures(garment), lengthCm })
+// 몸판 가운데 세로줄에서 줄무늬가 시작하는 자리들의 평균 간격(cm)
+const stripeCm = (r, x = 250) => {
+  const starts = []
+  const pale = (y) => r.data[(y * 500 + x) * 4 + 1] > 135
+  for (let y = 330; y < 520; y++) if (pale(y) && !pale(y - 1)) starts.push(y)
+  return ((starts.at(-1) - starts[0]) / (starts.length - 1)) * FIT_CM_PER_PX
+}
+
+test('무늬 크기 지키기(fabricSheet): 켜면 S와 XXL의 줄 간격(cm)이 원래 옷 그림과 같고, 끄면 사이즈만큼 늘어난다', () => {
+  const garment = stripedGarment()
+  const fabric = fabricOf(garment)
+  const lm = GP.garmentFeatures(garment).lm
+  const want = (GP_STRIPE_PX * 69) / (lm.hemY - lm.top + 1)
+  const [on, off] = [fabric, null].map((f) => [FIT_CHART.S, GP_XXL].map((m) => stripeCm(pasteOf(m, { paste: { garment, fabric: f } }))))
+  for (const cm of on) assert.ok(Math.abs(cm / want - 1) < 0.02, `켬 ${on} 원래 ${want}`)
+  assert.ok(off[1] / off[0] > 1.1, `끔 ${off}`)
+})
+
+test('무늬 크기 지키기(fabricSheet): 켜도 옷 모양(알파)은 꺼짐과 완전히 같고, 밑단 띠·소매 끝은 옷 끝에 그대로 붙어 있다', () => {
+  const garment = stripedGarment()
+  const fabric = fabricOf(garment)
+  assert.ok(Math.abs(fabric.trimCm.hem - 20 * fabric.srcCm) < 0.6, `밑단 띠 ${fabric.trimCm.hem}`)
+  for (const [k, m, name] of GP_SHAPES) {
+    const opt = (f) => ({ ...(name ? { name } : {}), paste: { garment, fabric: f, person: gpRoundPerson() } })
+    const [on, off] = [pasteOf(m, opt(fabric)), pasteOf(m, opt(null))]
+    assert.ok(on.ok && off.ok, on.reason || off.reason)
+    assert.deepEqual(on.alpha, off.alpha, `${k} 옷 모양`)
+    const fit = fitOf(m, name ? { name } : {})
+    assert.ok(gpNear(on, 250, fit.parts.hemY - 5, [30, 50, 200]), `${k} 밑단 띠`)
+    // 원단에 바탕(흰색)이나 빈 색(검정)이 섞이지 않아요: 몸판 안쪽은 두 줄 색 사이에만 있어요
+    for (let y = 330; y < 480; y++) for (let x = 215; x < 285; x++) {
+      const i = (y * 500 + x) * 4
+      if (on.alpha[y * 500 + x] === 1) assert.ok(on.data[i] >= 195 && on.data[i] <= 245 && on.data[i + 2] >= 45 && on.data[i + 2] <= 215, `${k} ${x},${y} ${on.data.slice(i, i + 3)}`)
+    }
+  }
+})
+
+test('무늬 크기 지키기(fabricSheet): 기준 총장은 사이즈표 총장의 가운데 값이고, 없으면 원단을 만들지 않아 기존 방식과 픽셀까지 같다', () => {
+  assert.equal(FS.referenceLengthCm(FIT_CHART), 69)
+  assert.equal(FS.referenceLengthCm({ S: { topLength: 64 }, XXL: { topLength: 76 } }), 70, '짝수면 가운데 둘의 평균')
+  assert.equal(FS.referenceLengthCm({ S: { outerLength: 70, topLength: 60 } }, 'outer'), 70)
+  assert.equal(FS.referenceLengthCm({ S: { topLength: 66 }, M: { topLength: 690 }, L: { topLength: 72 } }), 69, '단위가 틀린 값은 빼요')
+  for (const c of [null, {}, { M: { shoulder: 46 } }, { M: { topLength: 0 } }, { M: null }]) assert.equal(FS.referenceLengthCm(c), null)
+  const garment = stripedGarment()
+  const features = GP.garmentFeatures(garment)
+  for (const lengthCm of [null, undefined, NaN, 0, 700]) assert.equal(GP.garmentFabric({ garment, features, lengthCm }), null)
+  assert.equal(GP.garmentFabric({ garment, features: { ok: false }, lengthCm: 69 }), null)
+  const read = { garment, features }
+  assert.equal(FM.KEEP_FABRIC_SCALE, false, '기본 꺼짐')
+  assert.equal(SCI.fabricFor(read, FIT_CHART, 'top'), null, '꺼져 있으면 만들지 않아요')
+  assert.equal(SCI.fabricFor(read, { M: { shoulder: 46 } }, 'top', true), null, '총장이 없으면 만들지 않아요')
+  const made = SCI.fabricFor(read, FIT_CHART, 'top', true)
+  assert.ok(made)
+  assert.equal(SCI.fabricFor(read, FIT_CHART, 'top', true), made, '사이즈를 바꿔도 다시 만들지 않아요')
+  assert.deepEqual(pasteOf(GP_XXL, { paste: { garment, fabric: null } }).data, pasteOf(GP_XXL, { paste: { garment } }).data)
+})
+
+test('무늬 크기 지키기(fabricSheet): 반복이 없는 그림도 크기를 지키고, 고른 색 밑단은 옷 끝에 붙여 두며, 원단 계산은 붙이기 한 장보다 크게 오래 걸리지 않는다', () => {
+  // 민무늬 옷 가슴에 초록 네모(60×60px)
+  const garment = flatGarment()
+  for (let y = 200; y < 260; y++) for (let x = 170; x < 230; x++) garment.data.set([20, 160, 60], (y * GP_W + x) * 4)
+  const fabric = fabricOf(garment)
+  assert.deepEqual(fabric.sheets.body.period, [])
+  const height = (r) => {
+    let n = 0
+    for (let y = 260; y < 560; y++) if (gpNear(r, 250, y, [20, 160, 60])) n++
+    return n * FIT_CM_PER_PX
+  }
+  const [s, xxl] = [FIT_CHART.S, GP_XXL].map((m) => height(pasteOf(m, { paste: { garment, fabric } })))
+  assert.ok(Math.abs(s - 60 * fabric.srcCm) < 0.6 && Math.abs(s - xxl) < 0.4, `${s} ${xxl} 원래 ${60 * fabric.srcCm}`)
+  // 6차 실험 코드는 원단 계산이 붙이기의 7배를 넘었어요. 컴퓨터 빠르기에 덜 흔들리게 같은 자리에서 잰 붙이기 시간과 견줘요
+  const time = (f) => Math.min(...[0, 1, 2].map(() => {
+    const t = performance.now()
+    f()
+    return performance.now() - t
+  }))
+  const striped = stripedGarment()
+  const paste = time(() => pasteOf(GP_XXL, { paste: { garment: striped } }))
+  const make = time(() => fabricOf(striped))
+  assert.ok(make < paste * 3, `원단 ${make.toFixed(0)}ms 붙이기 ${paste.toFixed(0)}ms`)
+})
+
+test('무늬 크기 지키기(fabricSheet): 줄무늬와 같은 색인 밑단 띠는 큰 사이즈에서도 띠 폭 그대로이고, 가는 줄은 이어 채운 곳까지 간격이 같다', () => {
+  const lines = (period, wide, hem = null) => {
+    const g = flatGarment()
+    for (let i = 0; i < GP_W * GP_H; i++) {
+      const y = Math.floor(i / GP_W)
+      const band = y >= 410 && g.data[i * 4] === 30
+      if (band && hem) g.data.set(hem, i * 4)
+      else if ((band || g.data[i * 4] === 200) && y % period < wide) g.data.set([240, 230, 210], i * 4)
+      else if (band) g.data.set([200, 40, 50], i * 4)
+    }
+    return g
+  }
+  const long = { ...GP_XXL, topLength: 80 }
+  const hemY = Math.floor(fitOf(long).parts.hemY)
+  const pale = (r, y) => r.data[(y * 500 + 250) * 4 + 1] > 135
+  const same = lines(16, 6, [240, 230, 210])
+  const r = pasteOf(long, { paste: { garment: same, fabric: fabricOf(same) } })
+  let n = 0
+  while (pale(r, hemY - 3 - n)) n++
+  assert.ok(n * FIT_CM_PER_PX < 6, `띠 ${(n * FIT_CM_PER_PX).toFixed(1)}cm`)
+  const thin = lines(8, 4)
+  const t = pasteOf(long, { paste: { garment: thin, fabric: fabricOf(thin) } })
+  const starts = []
+  for (let y = 330; y < hemY - 3; y++) if (pale(t, y) && !pale(t, y - 1)) starts.push(y)
+  const gaps = starts.slice(1).map((y, i) => y - starts[i])
+  assert.ok(gaps.length > 30 && Math.max(...gaps) - Math.min(...gaps) <= 2, gaps.join())
+})
+
+test('무늬 크기 지키기(fabricSheet): 팔이 몸 앞을 지나거나 많이 굽어도 소매 원단이 섞이거나 뒤집히지 않고, 몸판이 민무늬여도 소매 무늬를 찾는다', () => {
+  // 왼 소매만 초록: 몸 가운데를 넘어가도 초록이어야 해요
+  const green = flatGarment()
+  for (let i = 0; i < GP_W * GP_H; i++) if (i % GP_W < 112 && green.data[i * 4] === 200) green.data.set([20, 160, 60], i * 4)
+  const joints = { ...fitJoints(), elbowL: { x: 170, y: 390 }, wristL: { x: 330, y: 400 } }
+  const fit = fitOf(FIT_CHART.M, { joints })
+  const [on, off] = [fabricOf(green), null].map((fabric) => pasteOf(FIT_CHART.M, { paste: { garment: green, fabric, fit, joints, person: null } }))
+  assert.ok(on.ok, on.reason)
+  let [crossed, kept] = [0, 0]
+  for (let y = 330; y < 460; y++) for (let x = 256; x < 340; x++) if (gpNear(off, x, y, [20, 160, 60])) {
+    crossed++
+    if (gpNear(on, x, y, [20, 160, 60])) kept++
+  }
+  assert.ok(crossed > 200, `가운데를 넘은 소매 ${crossed}`)
+  assert.ok(kept > crossed * 0.97, `${kept}/${crossed}`)
+  // 아래팔을 위로 접은 팔: 진행 방향의 같은 쪽은 팔 끝까지 같은 부호예요
+  const at = FS.armAxis([{ x: 100, y: 0 }, { x: 100, y: 300 }, { x: 160, y: 20 }], { x: 40, y: 8 }, (cm) => cm / FIT_CM_PER_PX)
+  assert.equal(at(90, 120, [])[4], at(146, 140, [])[4], '바깥쪽 부호')
+  // 민무늬 몸판 + 줄무늬 소매
+  const mixed = flatGarment()
+  for (let i = 0; i < GP_W * GP_H; i++) if ((i % GP_W < 112 || i % GP_W > 288) && mixed.data[i * 4] === 200 && Math.floor(i / GP_W) % 12 < 5) mixed.data.set([240, 230, 210], i * 4)
+  const f = fabricOf(mixed)
+  assert.deepEqual(f.sheets.body.period, [])
+  for (const s of f.sheets.sleeves) assert.ok(s.period.length > 0, '소매 반복')
+})
+
+test('무늬 크기 지키기(fabricSheet): 굽은 팔에서도 소매 무늬가 제자리에 있고, 아주 짧은 소매가 검어지지 않으며, 지퍼·큰 그림을 반복 무늬로 보지 않는다', () => {
+  // 소매의 몸 쪽 절반만 초록: 팔을 접거나(소매 띠는 곧음) 옆으로 뻗어도(소매 띠는 굽음) 기존 붙이기와 같은 쪽에 있어요
+  const half = flatGarment()
+  for (let i = 0; i < GP_W * GP_H; i++) {
+    const [x, y] = [i % GP_W, Math.floor(i / GP_W)]
+    const mid = 136 - ((y - 80) * 86) / 267
+    if (half.data[i * 4] === 200 && x < 112 && x > mid) half.data.set([20, 160, 60], i * 4)
+  }
+  for (const [name, wristL, arm] of [['접음', { x: 275, y: 390 }, 60], ['옆으로', { x: 20, y: 400 }, 36]]) {
+    const joints = { ...fitJoints(), wristL }
+    const m = { ...FIT_CHART.M, arm }
+    const fit = fitOf(m, { joints })
+    const [on, off] = [fabricOf(half), null].map((fabric) => pasteOf(m, { paste: { garment: half, fabric, fit, joints, person: null } }))
+    assert.ok(on.ok, on.reason)
+    let [n, moved] = [0, 0]
+    for (let y = 230; y < 480; y++) for (let x = 60; x < 340; x++) if (gpNear(off, x, y, [20, 160, 60])) {
+      n++
+      if (!gpNear(on, x, y, [20, 160, 60])) moved++
+    }
+    assert.ok(n > 1000 && moved < n * 0.3, `${name} ${moved}/${n}`)
+  }
+  // 캡 소매: 원단으로 쓸 자리가 하나도 없으면 기존 색 그대로예요
+  const cap = { width: GP_W, height: GP_H, data: new Uint8ClampedArray(GP_W * GP_H * 4).fill(255) }
+  const shape = FM.fillPolygon(new Uint8Array(GP_W * GP_H), GP_W, GP_H, [[160, 60], [110, 80], [86, 150], [108, 160], [112, 140], [112, 430], [288, 430], [288, 140], [292, 160], [314, 150], [290, 80], [240, 60]].map(([x, y]) => ({ x, y })))
+  for (let i = 0; i < shape.length; i++) if (shape[i]) cap.data.set([200, 40, 50, 255], i * 4)
+  assert.ok(GP.garmentFeatures(cap).ok, GP.garmentFeatures(cap).reason)
+  const tee = { shoulder: 46, chest: 106, topLength: 69, arm: 20 }
+  const r = pasteOf(tee, { name: '반팔 티셔츠', paste: { garment: cap, fabric: fabricOf(cap), person: null } })
+  assert.ok(r.ok, r.reason)
+  let dark = 0
+  for (let p = 0; p < r.alpha.length; p++) if (r.alpha[p] === 1 && r.data[p * 4] < 150) dark++
+  assert.equal(dark, 0, '검은 픽셀')
+  // 가운데 지퍼: 큰 사이즈에서도 밑단까지 이어져요. 큰 동그라미 그림은 반복이 아니에요
+  const zip = flatGarment()
+  const disc = flatGarment()
+  for (let i = 0; i < GP_W * GP_H; i++) {
+    const [x, y] = [i % GP_W, Math.floor(i / GP_W)]
+    for (const g of [zip, disc]) if (y >= 410 && g.data[i * 4] === 30) g.data.set([200, 40, 50], i * 4)
+    if (y > 80 && zip.data[i * 4] === 200 && Math.abs(x - 200) <= 2) zip.data.set([240, 230, 210], i * 4)
+    if (Math.hypot(x - 200, y - 220) < 70) disc.data.set([240, 230, 210], i * 4)
+  }
+  const long = { ...GP_XXL, topLength: 80 }
+  const z = pasteOf(long, { paste: { garment: zip, fabric: fabricOf(zip) } })
+  for (let y = 300; y < Math.floor(fitOf(long).parts.hemY) - 3; y++) assert.ok([248, 249, 250, 251, 252].some((x) => z.data[(y * 500 + x) * 4 + 1] > 120), `지퍼가 끊김 ${y}`)
+  const d = fabricOf(disc)
+  assert.deepEqual(d.sheets.body.period, [])
+  assert.ok(d.sheets.body.flex, '빈 줄에서 늘어나요')
+})
+
+test('무늬 크기 지키기(fabricSheet): 밑단 가까운 로고는 큰 사이즈에서도 한 번만 나오고, 세로 줄무늬의 반복 간격은 정확하다', () => {
+  // 밑단 띠 없는 옷 + 초록 로고(y0~y1). striped면 가로 줄무늬 위에
+  const logo = (y0, y1, striped) => {
+    const g = flatGarment()
+    for (let i = 0; i < GP_W * GP_H; i++) {
+      const [x, y] = [i % GP_W, Math.floor(i / GP_W)]
+      if (y >= 410 && g.data[i * 4] === 30) g.data.set([200, 40, 50], i * 4)
+      if (striped && g.data[i * 4] === 200 && y % 16 < 6) g.data.set([240, 230, 210], i * 4)
+      if (x >= 185 && x < 215 && y >= y0 && y < y1) g.data.set([20, 160, 60], i * 4)
+    }
+    return g
+  }
+  for (const [name, y0, y1, striped, topLength] of [['밑단에 걸친 로고', 408, 422, false, 76], ['밑단 위 로고', 370, 403, false, 85], ['줄무늬 위 로고', 380, 406, true, 80]]) {
+    const garment = logo(y0, y1, striped)
+    const fabric = fabricOf(garment)
+    const r = pasteOf({ ...GP_XXL, topLength }, { paste: { garment, fabric } })
+    assert.ok(r.ok, r.reason)
+    let [runs, n] = [0, 0]
+    for (let y = 300; y < 760; y++) if (gpNear(r, 250, y, [20, 160, 60])) {
+      n++
+      if (!gpNear(r, 250, y - 1, [20, 160, 60])) runs++
+    }
+    assert.equal(runs, 1, `${name} ${runs}번`)
+    assert.ok(Math.abs(n * FIT_CM_PER_PX - (y1 - y0) * fabric.srcCm) < 0.6, `${name} ${n}px`)
+  }
+  for (const period of [8, 16, 20]) {
+    const g = flatGarment()
+    for (let i = 0; i < GP_W * GP_H; i++) if (g.data[i * 4] === 200 && (i % GP_W) % period < period / 2) g.data.set([240, 230, 210], i * 4)
+    const found = fabricOf(g).sheets.body.period.filter((v) => !v.along)
+    assert.ok(found.length > 0, `${period}px 세로 줄`)
+    for (const v of found) assert.ok(Math.abs(v.x / period - Math.round(v.x / period)) < 0.005, `${period}px ${v.x}`)
+  }
+})
+
+test('무늬 크기 지키기(fabricSheet): 주름 그늘·지퍼·어깨 배색은 로고로 보지 않고, 지퍼가 있는 옷의 로고도 한 번만 나온다', () => {
+  const draw = (paint) => {
+    const g = flatGarment()
+    for (let i = 0; i < GP_W * GP_H; i++) {
+      const [x, y] = [i % GP_W, Math.floor(i / GP_W)]
+      if (y >= 410 && g.data[i * 4] === 30) g.data.set([200, 40, 50], i * 4)
+      const c = g.data[i * 4] === 200 && paint(x, y)
+      if (c) g.data.set(c, i * 4)
+    }
+    return g
+  }
+  // 회색 옷 밑단의 진한 주름 그늘(색조는 같고 어둡기만 함): 밑단 둘레는 그대로 옷 끝에 붙어 있어요
+  const shade = fabricOf(draw((x, y) => (y > 380 && [560, 603, 690].some((s) => Math.abs(x + y - s) < 5) ? [118, 119, 121] : [178, 180, 183])))
+  assert.ok(shade.sheets.body.flex, '빈 줄에서 늘어나요')
+  // 지퍼 + 옆 로고
+  const zip = draw((x, y) => (y > 80 && Math.abs(x - 200) <= 2 ? [240, 230, 210] : x >= 258 && x < 280 && y >= 250 && y < 280 ? [20, 160, 60] : null))
+  const wide = { shoulder: 54, chest: 150, topLength: 76, arm: 25 }
+  const r = pasteOf(wide, { name: '반팔 티셔츠', paste: { garment: zip, fabric: fabricOf(zip), person: null } })
+  assert.ok(r.ok, r.reason)
+  let most = 0
+  for (let y = 380; y < 620; y++) {
+    let runs = 0
+    for (let x = 252; x < 420; x++) if (gpNear(r, x, y, [20, 160, 60]) && !gpNear(r, x - 1, y, [20, 160, 60])) runs++
+    most = Math.max(most, runs)
+  }
+  assert.equal(most, 1, `로고 ${most}개`)
+  // 어깨·소매 윗부분이 남색인 배색: 몸판과 소매 사이에 바탕색 틈이 생기지 않아요
+  const navy = draw((x, y) => (y < 130 ? [30, 50, 200] : null))
+  const yoke = { shoulder: 54, chest: 130, topLength: 76, arm: 64 }
+  const [on, off] = [fabricOf(navy), null].map((fabric) => pasteOf(yoke, { paste: { garment: navy, fabric, person: null } }))
+  let [n, red] = [0, 0]
+  for (let y = 225; y < 275; y++) for (let x = 130; x < 370; x++) if (off.alpha[y * 500 + x] === 1 && gpNear(off, x, y, [30, 50, 200])) {
+    n++
+    if (gpNear(on, x, y, [200, 40, 50])) red++
+  }
+  assert.ok(n > 1000 && red < n * 0.03, `틈 ${red}/${n}`)
+})
+
+test('무늬 크기 지키기(fabricSheet): 밑단 라벨·줄, 가슴 띠, 소매 띠, 줄무늬 옷의 지퍼가 큰 사이즈에서 늘거나 끊기지 않는다', () => {
+  const RED = [200, 40, 50]
+  const CREAM = [240, 230, 210]
+  const draw = (paint) => {
+    const g = flatGarment()
+    for (let i = 0; i < GP_W * GP_H; i++) {
+      const [x, y] = [i % GP_W, Math.floor(i / GP_W)]
+      if (y >= 410 && g.data[i * 4] === 30) g.data.set(RED, i * 4)
+      const c = (g.data[i * 4] === 200 || g.data[i * 4] === 20) && paint(x, y)
+      if (g.data[i * 4] === 20) g.data.set(RED, i * 4)
+      if (c) g.data.set(c, i * 4)
+    }
+    return g
+  }
+  const big = { shoulder: 54, chest: 130, topLength: 78, arm: 66 }
+  const make = (garment, m = big, extra = {}) => pasteOf(m, { paste: { garment, fabric: fabricOf(garment), person: null, ...extra } })
+  const column = (r, x, y0, y1) => {
+    const runs = []
+    for (let y = y0; y < y1; y++) {
+      const on = r.data[(y * 500 + x) * 4 + 1] > 135
+      if (on && !(y > y0 && r.data[((y - 1) * 500 + x) * 4 + 1] > 135)) runs.push({ y, n: 0 })
+      if (on) runs.at(-1).n++
+    }
+    return runs
+  }
+  const hem = Math.floor(fitOf(big).parts.hemY) - 3
+  // 밑단에 붙은 라벨(약 5cm): 밑단에 붙어 있고 하나예요
+  const patch = column(make(draw((x, y) => (y >= 402 && Math.abs(x - 200) < 16 ? CREAM : null))), 250, 300, hem)
+  assert.ok(patch.length === 1 && patch[0].y + patch[0].n === hem && patch[0].n * FIT_CM_PER_PX < 8, JSON.stringify(patch))
+  // 밑단 위 장식 줄 두 개
+  const two = draw((x, y) => ((y >= 400 && y < 405) || (y >= 413 && y < 418) ? CREAM : null))
+  assert.equal(column(make(two), 250, 300, hem).length, 2)
+  assert.equal(column(make(two, FIT_CHART.S), 250, 300, Math.floor(fitOf(FIT_CHART.S).parts.hemY) - 3).length, 2)
+  // 가슴 띠: 몸판 가운데와 옆에서 높이가 같아요
+  const band = make(draw((x, y) => (y >= 240 && y < 270 && x > 108 && x < 292 ? CREAM : null)))
+  const [mid, side] = [250, 178].map((x) => column(band, x, 330, 520)[0].y)
+  assert.ok(Math.abs(mid - side) <= 2, `띠 높이 ${mid} ${side}`)
+  // 소매 띠: 소매마다 하나
+  const cuff = draw((x, y) => (y >= 250 && y < 264 && (x < 100 || x > 300) ? CREAM : null))
+  const r = make(cuff)
+  const area = (q) => {
+    let n = 0
+    for (let y = 380; y < 620; y++) for (let x = 60; x < 185; x++) if (gpNear(q, x, y, CREAM)) n++
+    return n
+  }
+  assert.ok(area(r) < area(make(cuff, big, { fabric: null })) * 1.3, `소매 띠 넓이 ${area(r)}`)
+  // 줄무늬 옷의 검은 지퍼는 밑단까지 이어져요
+  const zip = make(draw((x, y) => (y > 85 && Math.abs(x - 200) <= 3 ? [20, 20, 24] : y % 16 < 6 ? CREAM : null)))
+  for (let y = 300; y < hem; y++) assert.ok([248, 249, 250, 251, 252].some((x) => zip.data[(y * 500 + x) * 4] < 90), `지퍼가 끊김 ${y}`)
+})
+
+test('무늬 크기 지키기(fabricSheet): 결이 있는 민무늬는 이어 채운 곳에 줄 자국이 없고, 드문드문한 무늬와 소매 줄무늬도 이어진다', () => {
+  let seed = 7
+  const rand = () => (seed = (Math.imul(seed, 1664525) + 1013904223) >>> 0) / 2 ** 32
+  const draw = (paint) => {
+    const g = flatGarment()
+    for (let i = 0; i < GP_W * GP_H; i++) {
+      if (g.data[i * 4] === 30 || g.data[i * 4] === 20) g.data.set([200, 40, 50], i * 4)
+      if (g.data[i * 4] === 200) g.data.set(paint(i % GP_W, Math.floor(i / GP_W)), i * 4)
+    }
+    return g
+  }
+  const big = { shoulder: 54, chest: 124, topLength: 80, arm: 64 }
+  const make = (garment) => pasteOf(big, { paste: { garment, fabric: fabricOf(garment), person: null } })
+  // 결(±15 잡티): 밑단 위 이어 채운 곳에서 위아래 이웃이 같은 색인 픽셀이 드물어요
+  const r = make(draw(() => [90, 110, 160].map((v) => v + Math.round(rand() * 30 - 15))))
+  const same = (y0, y1) => {
+    let [n, k] = [0, 0]
+    for (let y = y0; y < y1; y++) for (let x = 200; x < 300; x++) {
+      n++
+      if (Math.abs(r.data[(y * 500 + x) * 4] - r.data[((y + 2) * 500 + x) * 4]) < 1) k++
+    }
+    return k / n
+  }
+  const hem = Math.floor(fitOf(big).parts.hemY)
+  assert.ok(same(hem - 60, hem - 30) < 0.4, `줄 자국 ${same(hem - 60, hem - 30)}`)
+  // 불규칙한 점무늬: 이어 채운 곳에도 점이 있어요
+  const dots = Array.from({ length: 170 }, () => [rand() * GP_W, 60 + rand() * 380])
+  const d = make(draw((x, y) => (dots.some(([a, b]) => Math.hypot(x - a, y - b) < 6) ? [20, 60, 160] : [230, 200, 60])))
+  let blue = 0
+  for (let y = hem - 60; y < hem - 5; y++) for (let x = 190; x < 310; x++) if (gpNear(d, x, y, [20, 60, 160])) blue++
+  assert.ok(blue > 150, `점 ${blue}`)
+  // 반복 간격이 하나만 잡힌 줄무늬: 결 방향으로 이어요
+  const wavy = fabricOf(draw((x, y) => ((y + 3 * Math.sin(x / 23)) % 24 < 10 ? [240, 230, 210] : [200, 40, 50])))
+  for (const s of [wavy.sheets.body, ...wavy.sheets.sleeves]) if (s.period.length === 1) assert.ok(s.shifts.some(([dx, dy]) => Math.abs(dx * s.period[0].y - dy * s.period[0].x) > 1), '결 방향 이동')
+})
+
+test('무늬 크기 지키기(fabricSheet): 반팔처럼 작은 조각도 민무늬로 알아보고, 가슴 띠 하나뿐인 옷의 소매 주름을 반복 무늬로 보지 않는다', () => {
+  const RED = [200, 40, 50]
+  const tee = (paint) => {
+    const g = { width: GP_W, height: GP_H, data: new Uint8ClampedArray(GP_W * GP_H * 4).fill(255) }
+    const m = FM.fillPolygon(new Uint8Array(GP_W * GP_H), GP_W, GP_H, [[160, 60], [110, 80], [62, 170], [106, 194], [112, 180], [112, 430], [288, 430], [288, 180], [294, 194], [338, 170], [290, 80], [240, 60]].map(([x, y]) => ({ x, y })))
+    for (let i = 0; i < m.length; i++) if (m[i]) g.data.set([...(paint(i % GP_W, Math.floor(i / GP_W)) || RED), 255], i * 4)
+    return g
+  }
+  const logo = tee((x, y) => (Math.hypot(x - 92, y - 150) < 8 ? [240, 230, 210] : null))
+  for (const g of [tee(() => null), logo]) assert.deepEqual(fabricOf(g).sheets.sleeves.map((s) => [s.extend, s.period.length]), [[true, 0], [true, 0]])
+  // 몸판은 세로로 이어지는 결(along)만 있고, 소매는 주름 그늘뿐이에요
+  const g = flatGarment()
+  for (let i = 0; i < GP_W * GP_H; i++) {
+    const [x, y] = [i % GP_W, Math.floor(i / GP_W)]
+    if (g.data[i * 4] === 30 || g.data[i * 4] === 20) g.data.set(RED, i * 4)
+    if (g.data[i * 4] !== 200) continue
+    if (x > 112 && x < 288) { if ([125, 158, 171, 214, 226, 263].some((v) => Math.abs(x - v) < 4)) g.data.set([240, 230, 210], i * 4) } else if (y % 30 < 9) g.data.set([150, 30, 38], i * 4)
+  }
+  const f = fabricOf(g)
+  assert.ok(f.sheets.body.period.length && f.sheets.body.period.every((v) => v.along), JSON.stringify(f.sheets.body.period))
+  for (const s of f.sheets.sleeves) assert.ok(s.period.every((v) => v.along), JSON.stringify(s.period))
+})
+
+test('무늬 크기 지키기(fabricSheet): 옆선 라벨·배색 줄은 큰 사이즈에서도 폭 그대로이고, 한 방향으로만 반복되는 점무늬도 끝까지 이어진다', () => {
+  const GREEN = [20, 160, 60]
+  const draw = (paint) => {
+    const g = flatGarment()
+    for (let i = 0; i < GP_W * GP_H; i++) {
+      if (g.data[i * 4] === 30 || g.data[i * 4] === 20) g.data.set([200, 40, 50], i * 4)
+      const [x, y] = [i % GP_W, Math.floor(i / GP_W)]
+      if (g.data[i * 4] === 200 && x >= 112 && x <= 288 && paint(x, y)) g.data.set(GREEN, i * 4)
+    }
+    return g
+  }
+  const big = { shoulder: 54, chest: 134, topLength: 80, arm: 24 } // 긴 소매는 옆선을 가려요
+  const make = (g) => pasteOf(big, { name: '반팔 티셔츠', paste: { garment: g, fabric: fabricOf(g), person: null } })
+  const row = (r, y) => {
+    let n = 0
+    for (let x = 0; x < 500; x++) if (gpNear(r, x, y, GREEN)) n++
+    return n * FIT_CM_PER_PX
+  }
+  const cm = 69 / 370 // 옷 그림 1px
+  const widest = (r) => Math.max(...[-250, -150, -90, -30].map((k) => row(r, Math.floor(fitOf(big).parts.hemY) + k)))
+  const [label, both] = [make(draw((x) => x >= 270)), make(draw((x) => x < 124 || x > 276))]
+  assert.ok(widest(label) > 1 && widest(label) < 19 * cm * 1.15, `라벨 폭 ${widest(label)}`)
+  assert.ok(widest(both) > 1 && widest(both) < 25 * cm * 1.15, `옆줄 폭 ${widest(both)}`)
+  // 옆선에 붙어 있어요
+  const { hemY, hemR } = fitOf(big).parts
+  assert.ok(gpNear(label, hemR.x - 6, hemY - 60, GREEN), '옆선에서 떨어진 라벨')
+  // 옷을 가로지르는 띠는 옆으로 그대로 이어요
+  const band = make(draw((x, y) => y >= 240 && y < 270))
+  assert.ok(Math.max(...Array.from({ length: 200 }, (_, i) => row(band, 330 + i))) > 29, '가슴 띠')
+  // 가로로만 반복되는 점(줄 간격은 불규칙)
+  const rows = [90, 118, 171, 196, 243, 262, 311, 338, 389]
+  const dots = draw((x, y) => rows.some((v) => Math.hypot((((x - 120) % 40) + 40) % 40 - 20, y - v) < 7))
+  const f = fabricOf(dots).sheets.body
+  assert.equal(f.period.length, 1, JSON.stringify(f.period))
+  const d = make(dots)
+  let n = 0
+  const hem = Math.floor(fitOf(big).parts.hemY)
+  for (let y = hem - 50; y < hem - 4; y++) n += row(d, y)
+  assert.ok(n / 46 > 2, `이어 채운 곳의 점 ${n / 46}`)
+})
+
+// 밑단 띠·초록 소매 끝을 바탕색으로 지운 옷에 그림을 그려요
+const gpPainted = (base, paint) => {
+  const g = flatGarment()
+  for (let i = 0; i < GP_W * GP_H; i++) {
+    if (g.data[i * 4] === 255 || g.data[i * 4] === 90) continue
+    g.data.set(paint(i % GP_W, Math.floor(i / GP_W)) || base, i * 4)
+  }
+  return g
+}
+const gpExact = (r, x, y, c) => Math.hypot(...c.map((v, k) => r.data[(y * 500 + x) * 4 + k] - v)) < 14
+
+test('무늬 크기 지키기(fabricSheet): 바탕과 색이 비슷하거나 줄무늬·체크 위에 있는 밑단 로고도 큰 사이즈에서 한 번만 나오고, 작은 사이즈에서 잘리지 않는다', () => {
+  const [WHITE, GRAY, NAVY, SKY, CREAM] = [[240, 240, 238], [176, 176, 178], [31, 58, 104], [58, 92, 150], [236, 236, 228]]
+  const box = (x, y, y0, y1, r = 16) => Math.abs(x - 200) < r && y >= y0 && y < y1
+  const long = { ...GP_XXL, topLength: 82 }
+  const wrong = []
+  const check = (name, garment, color, sizes, cm) => {
+    const fabric = fabricOf(garment)
+    for (const m of sizes) {
+      const r = pasteOf(m, { paste: { garment, fabric, person: null } })
+      assert.ok(r.ok, r.reason)
+      const runs = []
+      for (let y = 300; y < Math.floor(fitOf(m).parts.hemY) - 2; y++) {
+        const on = gpExact(r, 250, y, color)
+        if (on && !gpExact(r, 250, y - 1, color)) runs.push(0)
+        if (on) runs[runs.length - 1]++
+      }
+      const got = runs.map((n) => n * FIT_CM_PER_PX)
+      if (got.length !== 1 || Math.abs(got[0] - cm * fabric.srcCm) >= 0.8) wrong.push(`${name} 총장 ${m.topLength}: ${got.length}번 [${got.map((v) => v.toFixed(1))}]cm`)
+    }
+  }
+  check('흰 옷의 회색 로고', gpPainted(WHITE, (x, y) => box(x, y, 372, 404) && GRAY), GRAY, [FIT_CHART.S, long], 32)
+  check('남색 옷의 하늘색 로고', gpPainted(NAVY, (x, y) => box(x, y, 372, 404) && SKY), SKY, [FIT_CHART.S, long], 32)
+  check('줄무늬 위 큰 그림', gpPainted(NAVY, (x, y) => (box(x, y, 330, 412, 40) ? [240, 206, 96] : y % 12 < 4 && CREAM)), [240, 206, 96], [long], 82)
+  check('체크 위 비슷한 색 그림', gpPainted(SKY, (x, y) => (box(x, y, 330, 412, 40) ? [96, 128, 184] : x % 32 < 10 && y % 32 < 10 && NAVY)), [96, 128, 184], [long], 82)
+  assert.deepEqual(wrong, [])
+})
+
+test('무늬 크기 지키기(fabricSheet): 진동선에 닿은 덧댄 천은 어깨가 넓어져도 폭이 그대로다', () => {
+  const [NAVY, ORANGE] = [[31, 58, 104], [222, 84, 56]]
+  const garment = gpPainted(NAVY, (x, y) => y >= 125 && y < 165 && (x < 142 || x > 258) && x >= 105 && x <= 295 && ORANGE)
+  const fabric = fabricOf(garment)
+  const width = (m) => {
+    const r = pasteOf(m, { paste: { garment, fabric, person: null } })
+    assert.ok(r.ok, r.reason)
+    const rows = []
+    for (let y = 230; y < 330; y++) {
+      let n = 0
+      for (let x = 60; x < 250; x++) if (gpNear(r, x, y, ORANGE)) n++
+      if (n > 3) rows.push(n * FIT_CM_PER_PX)
+    }
+    assert.ok(rows.length > 10, '덧댄 천이 보여요')
+    return rows.sort((a, b) => a - b)[rows.length >> 1]
+  }
+  const [s, xxl] = [width(FIT_CHART.S), width({ ...GP_XXL, shoulder: 58 })]
+  assert.ok(xxl / s < 1.25 && xxl / s > 0.8, `덧댄 천 폭 S ${s.toFixed(1)} XXL ${xxl.toFixed(1)}`)
+})
+
+test('무늬 크기 지키기(fabricSheet): 9cm보다 넓은 밑단 배색은 사이즈가 달라도 폭이 그대로다', () => {
+  const [NAVY, ORANGE] = [[31, 58, 104], [222, 84, 56]]
+  const garment = gpPainted(NAVY, (x, y) => y >= 355 && x >= 112 && x <= 288 && ORANGE)
+  const fabric = fabricOf(garment)
+  for (const m of [FIT_CHART.S, GP_XXL]) {
+    const r = pasteOf(m, { paste: { garment, fabric, person: null } })
+    let n = 0
+    for (let y = 300; y < fitOf(m).parts.hemY; y++) if (gpNear(r, 250, y, ORANGE)) n++
+    assert.ok(Math.abs(n * FIT_CM_PER_PX - 75 * fabric.srcCm) < 1, `배색 총장 ${m.topLength}: ${(n * FIT_CM_PER_PX).toFixed(1)}cm, 원래 ${(75 * fabric.srcCm).toFixed(1)}cm`)
+  }
+})
+
+test('무늬 크기 지키기(fabricSheet): 가운데에서 벗어난 로고가 휘지 않고, 가는 테두리 그림·시보리 위 줄도 크기를 지키며, 빈 곳이 모자란 사이즈에서도 밑단 라벨이 잘리지 않는다', () => {
+  const [NAVY, ORANGE] = [[31, 58, 104], [222, 84, 56]]
+  const wrong = []
+  const spans = (garment, m, horizontal, at, from, to, c = ORANGE, fabric = fabricOf(garment)) => {
+    const r = pasteOf(m, { name: '반팔 티셔츠', paste: { garment, fabric, person: null } })
+    assert.ok(r.ok, r.reason)
+    const hit = []
+    for (let i = from; i < to; i++) if (Math.hypot(...c.map((v, k) => r.data[(horizontal ? at * 500 + i : i * 500 + at) * 4 + k] - v)) < 90) hit.push(i)
+    return { a: hit[0], b: hit.at(-1) + 1, n: hit.length, cm: (hit.at(-1) + 1 - hit[0]) * FIT_CM_PER_PX }
+  }
+  const tee = (m) => ({ ...m, arm: 20 })
+  // 가슴에서 겨드랑이 아래까지 이어진 세로 로고: 줄마다 같은 자리
+  const side = gpPainted(NAVY, (x, y) => x >= 240 && x < 262 && y >= 130 && y < 240 && ORANGE)
+  for (const m of [FIT_CHART.S, GP_XXL]) {
+    const xs = [285, 300, 315, 330, 345].map((y) => spans(side, tee(m), true, y, 255, 400)).filter((v) => v.n > 5).map((v) => v.a)
+    if (xs.length < 3 || Math.max(...xs) - Math.min(...xs) > 1) wrong.push(`휜 로고 ${m.topLength}: ${xs}`)
+  }
+  // 1px 테두리 그림
+  const outline = gpPainted(NAVY, (x, y) => x >= 175 && x < 225 && y >= 200 && y < 260 && !(x > 175 && x < 224 && y > 200 && y < 259) && ORANGE)
+  const f = fabricOf(outline)
+  for (const topLength of [66, 84]) {
+    const cm = spans(outline, tee({ ...GP_XXL, topLength }), false, 250, 300, 560, ORANGE, f).cm
+    if (Math.abs(cm - 60 * f.srcCm) > 0.8) wrong.push(`테두리 그림 ${topLength}: ${cm.toFixed(1)}cm, 원래 ${(60 * f.srcCm).toFixed(1)}cm`)
+  }
+  // 시보리 바로 위의 줄
+  const rib = gpPainted(NAVY, (x, y) => (y >= 410 ? [120, 130, 160] : y >= 398 && y < 407 && ORANGE))
+  const g = fabricOf(rib)
+  assert.ok(g.trimCm.hem > 3, `시보리 ${g.trimCm.hem}`)
+  for (const topLength of [66, 84]) {
+    const cm = spans(rib, tee({ ...GP_XXL, topLength }), false, 250, 400, 690, ORANGE, g).n * FIT_CM_PER_PX
+    if (Math.abs(cm - 9 * g.srcCm) > 0.45) wrong.push(`시보리 위 줄 ${topLength}: ${cm.toFixed(1)}cm, 원래 ${(9 * g.srcCm).toFixed(1)}cm`)
+  }
+  // 긴 앞면 그림과 밑단 라벨 사이에 빈 줄이 조금뿐인 옷을 10cm 짧게
+  const full = gpPainted(NAVY, (x, y) => Math.abs(x - 200) < 20 && ((y >= 150 && y < 350) ? [240, 206, 96] : y >= 408 && y < 422 && ORANGE))
+  const label = spans(full, tee({ ...FIT_CHART.S, topLength: 59 }), false, 250, 300, 700)
+  if (!(label.cm > 1.5)) wrong.push(`밑단 라벨 ${label.cm}cm`)
+  assert.deepEqual(wrong, [])
+})
+
+test('무늬 크기 지키기(fabricSheet): 체크 옷의 결이 있는 지퍼는 이어 채운 곳에서도 끊기지 않고, 간격이 좁은 무늬도 반복 그대로 채운다', () => {
+  // 지퍼 이의 밝기가 조금씩 달라요(차이 60)
+  const zip = gpPainted([96, 140, 190], (x, y) => (Math.abs(x - 200) <= 3 ? (y % 5 < 2 ? [30, 30, 34] : [66, 66, 70]) : x % 32 < 10 && y % 32 < 10 && [236, 236, 228]))
+  const long = { ...GP_XXL, topLength: 84 }
+  const hem = Math.floor(fitOf(long).parts.hemY) - 3
+  const r = pasteOf(long, { paste: { garment: zip, fabric: fabricOf(zip), person: null } })
+  let cut = 0
+  for (let y = 300; y < hem; y++) if (![248, 249, 250, 251, 252].some((x) => r.data[(y * 500 + x) * 4] < 85)) cut++
+  assert.equal(cut, 0, `지퍼가 끊긴 줄 ${cut}`)
+  // 1.1cm 간격 점무늬: 이어 채운 밑단에서도 점의 넓이 비율이 위쪽과 같아요
+  const dots = gpPainted([31, 58, 104], (x, y) => x % 6 < 3 && y % 6 < 3 && [236, 236, 228])
+  const d = pasteOf(long, { paste: { garment: dots, fabric: fabricOf(dots), person: null } })
+  const pale = (y0, y1) => {
+    let s = 0
+    for (let y = y0; y < y1; y++) for (let x = 190; x < 310; x++) s += d.data[(y * 500 + x) * 4]
+    return s / (y1 - y0) / 120
+  }
+  assert.ok(Math.abs(pale(hem - 40, hem - 4) - pale(340, 376)) < 6, `${pale(hem - 40, hem - 4)} ${pale(340, 376)}`)
+})
+
+test('무늬 크기 지키기(fabricSheet): 잡티가 있는 무늬도 오래 걸리지 않고, 밑단이 둥근 옷의 라벨이 기울지 않는다', () => {
+  let seed = 7
+  const rand = () => (seed = (Math.imul(seed, 1664525) + 1013904223) >>> 0) / 2 ** 32
+  const noisy = gpPainted([31, 58, 104], (x, y) => (x % 6 < 3 && y % 6 < 3 ? [200, 200, 190] : [90, 110, 150]).map((v) => v + Math.round(rand() * 80 - 40)))
+  // 시간은 컴퓨터가 바쁘면 흔들려서, 빈칸 하나를 채우며 색을 몇 번 읽는지 세요 (칸끼리 모두 견주면 30초 넘게 멈춰요)
+  const noisyFabric = fabricOf(noisy)
+  const sheet = noisyFabric.sheets.body
+  assert.ok(sheet.period.length, '반복 무늬')
+  sheet.known.forEach((k, p) => { if (!k && p % 20) sheet.known[p] = 2 }) // 세는 데 오래 걸리지 않게 빈칸 20개 중 1개만 채우게 해요
+  let reads = 0
+  sheet.rgb = new Proxy(sheet.rgb, { get: (t, k) => { reads++; const v = t[k]; return typeof v === 'function' ? v.bind(t) : v } })
+  const filled = () => sheet.known.reduce((n, k) => n + (k === 2), 0)
+  const before = filled()
+  pasteOf({ ...GP_XXL, topLength: 72 }, { paste: { garment: noisy, fabric: noisyFabric, person: null } })
+  const cells = filled() - before
+  assert.ok(cells > 100, `채운 칸 ${cells}`)
+  assert.ok(reads / cells < 10000, `한 칸에 색 읽기 ${Math.round(reads / cells)}번`)
+  // 옆으로 갈수록 올라가는 밑단 + 오른쪽 끝의 곧은 라벨
+  const g = gpPainted([31, 58, 104], (x, y) => x >= 262 && x < 276 && y >= 370 && y < 402 && [222, 84, 56])
+  for (let y = 380; y < 432; y++) for (let x = 105; x < 296; x++) if (y > 430 - 45 * Math.max(0, (Math.abs(x - 200) - 40) / 48) ** 2) g.data.set([255, 255, 255], (y * GP_W + x) * 4)
+  const curved = fabricOf(g)
+  for (const topLength of [62, 84]) {
+    const m = { ...GP_XXL, topLength, arm: 20 }
+    const r = pasteOf(m, { name: '반팔 티셔츠', paste: { garment: g, fabric: curved, person: null } })
+    const left = []
+    for (let y = 440; y < Math.floor(fitOf(m).parts.hemY) - 3; y++) {
+      let x = 270
+      while (x < 400 && !gpNear(r, x, y, [222, 84, 56])) x++
+      if (x < 400) left.push(x)
+    }
+    const mid = left.slice(3, -3)
+    assert.ok(mid.length > 12 && Math.max(...mid) - Math.min(...mid) <= 6, `기운 라벨 ${topLength}: ${mid}`)
+  }
+})
+
+test('무늬 크기 지키기(fabricSheet): 빈 줄이 거의 없는 비슷한 색 큰 그림과 가장자리가 흐린 그림도 늘어나지 않고, 어깨 경사·둥근 밑단의 작은 그림이 옆으로 밀리지 않는다', () => {
+  const [WHITE, GRAY, NAVY, ORANGE] = [[245, 245, 245], [150, 150, 150], [31, 58, 104], [222, 84, 56]]
+  const wrong = []
+  const draw = (garment, fabric, topLength) => pasteOf({ ...GP_XXL, topLength, arm: 20 }, { name: '반팔 티셔츠', paste: { garment, fabric, person: null } })
+  // [가운데 세로줄에서 그림 길이 cm]
+  const tall = (garment, fabric, L, on) => {
+    const r = draw(garment, fabric, L)
+    let n = 0
+    for (let y = 300; y < Math.floor(fitOf({ ...GP_XXL, topLength: L }).parts.hemY) - 3; y++) if (on(r.data.subarray((y * 500 + 250) * 4, (y * 500 + 250) * 4 + 3))) n++
+    return n * FIT_CM_PER_PX
+  }
+  // 겨드랑이 아래를 거의 다 채운 회색 그림(빈 줄 10cm 미만): 가운데 흰 창(60px)의 길이로 재요
+  const big = gpPainted(WHITE, (x, y) => Math.abs(x - 200) < 60 && y >= 190 && y < 410 && !(Math.abs(x - 200) < 20 && y >= 240 && y < 300) && GRAY)
+  // 위아래 15px에 걸쳐 흐려지는 주황 그림. 진한 곳은 60px
+  const soft = gpPainted(WHITE, (x, y) => {
+    const t = Math.min(1, Math.max(0, 1 - Math.max(Math.abs(x - 200) - 25, Math.abs(y - 270) - 30) / 15))
+    return t > 0 && WHITE.map((v, k) => v + (ORANGE[k] - v) * t)
+  })
+  for (const [name, g, px, on] of [['회색 큰 그림의 창', big, 60, null], ['흐린 그림', soft, 60, (c) => c[2] < 75]]) {
+    const f = fabricOf(g)
+    for (const L of [66, 76]) {
+      let cm
+      if (on) cm = tall(g, f, L, on)
+      else {
+        const r = draw(g, f, L)
+        const runs = []
+        for (let y = 290; y < 540; y++) {
+          const white = r.data[(y * 500 + 250) * 4] > 200
+          if (white && !(r.data[((y - 1) * 500 + 250) * 4] > 200)) runs.push(0)
+          if (white && runs.length) runs[runs.length - 1]++
+        }
+        cm = (runs.find((n) => n > 30) || 0) * FIT_CM_PER_PX
+      }
+      if (Math.abs(cm - px * f.srcCm) > 1) wrong.push(`${name} ${L}: ${cm.toFixed(1)}cm, 원래 ${(px * f.srcCm).toFixed(1)}cm`)
+    }
+  }
+  // 가운데에서 옆으로 cm. 어깨 경사 위의 견장과 둥근 밑단에 닿은 라벨
+  const at = (garment, x0, x1, y0, y1, L, chest) => {
+    const r = pasteOf({ ...GP_XXL, chest, topLength: L, arm: 20 }, { name: '반팔 티셔츠', paste: { garment, fabric: fabricOf(garment), person: null } })
+    let [s, n] = [0, 0]
+    for (let y = y0; y < y1; y++) for (let x = x0; x < x1; x++) if (gpNear(r, x, y, ORANGE)) { s += x; n++ }
+    return n > 20 ? (s / n - 250) * FIT_CM_PER_PX : NaN
+  }
+  const slope = gpPainted(NAVY, (x, y) => x >= 252 && x < 264 && y >= 68 && y < 86 && ORANGE)
+  const round = gpPainted(NAVY, (x, y) => x >= 238 && x < 250 && y >= 395 && ORANGE)
+  for (let y = 380; y < 432; y++) for (let x = 105; x < 296; x++) if (y > 430 - 45 * Math.max(0, (Math.abs(x - 200) - 40) / 48) ** 2) round.data.set([255, 255, 255], (y * GP_W + x) * 4)
+  const cm = fabricOf(slope).srcCm
+  const [a, b] = [at(slope, 255, 400, 180, 300, 70, 124), at(round, 255, 400, 450, 640, 76, 140)]
+  if (!(Math.abs(a - 58 * cm) < 1.5)) wrong.push(`견장 ${a.toFixed(1)}cm, 원래 ${(58 * cm).toFixed(1)}cm`)
+  if (!(Math.abs(b - 44 * cm) < 1.5)) wrong.push(`밑단 라벨 ${b.toFixed(1)}cm, 원래 ${(44 * cm).toFixed(1)}cm`)
+  assert.deepEqual(wrong, [])
+})
+
+test('무늬 크기 지키기(fabricSheet): 어깨가 평평한 옷의 그림이 어깨선에서 어긋나지 않고, 색이 다른 목 띠가 아래로 번지지 않는다', () => {
+  const [WHITE, NAVY, ORANGE] = [[245, 245, 245], [31, 58, 104], [222, 84, 56]]
+  const wrong = []
+  const tee = (garment, fabric, m) => pasteOf({ ...GP_XXL, arm: 20, ...m }, { name: '반팔 티셔츠', paste: { garment, fabric, person: null } })
+  // 어깨가 평평한 옷 + 어깨선을 지나는 세로 그림(옷 끝에는 닿지 않아요)
+  const print = (x, y) => x >= 246 && x < 258 && y >= 66 && y < 130
+  const boxy = gpPainted(NAVY, (x, y) => print(x, y) && ORANGE)
+  for (let y = 63; y < 82; y++) for (let x = 110; x < 291; x++) {
+    const i = (y * GP_W + x) * 4
+    if (boxy.data[i] === 255) boxy.data.set(print(x, y) ? ORANGE : NAVY, i)
+  }
+  const flat = fabricOf(boxy)
+  assert.ok(flat.sheets.body.flex, '빈 줄로 나누는 옷')
+  const r = tee(boxy, flat, {})
+  const { edge } = flat.sheets.body.flex
+  const seam = Math.round(GP.garmentFeatures(boxy).lm.seamR.y - flat.sheets.body.y0)
+  for (const e of edge) if (Math.abs(e[seam] - e[seam + 12]) > 3) wrong.push(`어깨선의 옷 끝 ${e[seam]}px, 조금 아래 ${e[seam + 12]}px`)
+  const left = []
+  for (let y = 185; y < 330; y++) {
+    let x = 255
+    while (x < 400 && !gpExact(r, x, y, ORANGE)) x++
+    if (x < 400) left.push(x)
+  }
+  const mid = left.slice(1, -4)
+  if (!(mid.length > 40 && Math.max(...mid) - Math.min(...mid) <= 3)) wrong.push(`평평한 어깨의 그림 왼쪽 끝: ${mid}`)
+
+  // 남색 목 띠(경계 2px은 섞인 색)
+  const ring = gpPainted(WHITE, () => null)
+  const neck = []
+  for (let i = 0; i < GP_W * GP_H; i++) if (ring.data[i * 4] === 90) neck.push([i % GP_W, Math.floor(i / GP_W)])
+  for (let y = 55; y < 130; y++) for (let x = 130; x < 270; x++) {
+    const i = (y * GP_W + x) * 4
+    if (ring.data[i] !== 245) continue
+    const d = Math.min(...neck.map(([a, b]) => Math.hypot(a - x, b - y)))
+    const t = Math.min(1, Math.max(0, (11 - d) / 2))
+    ring.data.set(WHITE.map((v, k) => Math.round(v + (NAVY[k] - v) * t)), i)
+  }
+  const collar = fabricOf(ring)
+  assert.ok(collar.sheets.body.flex, '빈 줄로 나누는 옷')
+  for (const m of [FIT_CHART.S, { shoulder: 36, chest: 80, topLength: 54 }]) tee(ring, collar, { ...m, arm: 20 })
+  const s = collar.sheets.body
+  let dirty = 0 // 깎을 때 못 뺀 칸이 전부터 45칸 있어요. 깎아 낸 칸까지 쓰면 160칸이 넘어요
+  for (let p = 0; p < s.known.length; p++) if (s.known[p] === 2 && Math.hypot(...WHITE.map((v, k) => s.rgb[p * 3 + k] - v)) > 12) dirty++
+  if (dirty > 60) wrong.push(`목 띠 색이 섞인 원단 ${dirty}칸`)
+  assert.deepEqual(wrong, [])
+})
+
+test('무늬 크기 지키기(fabricSheet): 바탕과 색이 아주 가까운 큰 그림도 cm 크기를 지키며 한 번만 나오고, 앞단추의 간격이 겨드랑이 위아래에서 같고, 가슴의 글자 줄은 벌어지지 않는다', () => {
+  const NAVY = [31, 58, 104]
+  const wrong = []
+  // 색 차이 40의 큰 그림(빈 줄 10cm 미만)과 그 가운데 뚫린 창 60px
+  const tone = gpPainted(NAVY, (x, y) => Math.abs(x - 200) < 60 && y >= 190 && y < 410 && !(Math.abs(x - 200) < 20 && y >= 240 && y < 300) && [45, 80, 135])
+  const toneFabric = fabricOf(tone)
+  // 앞단 색이 따로 없는 단추 7개
+  const dots = gpPainted(NAVY, (x, y) => [100, 150, 200, 250, 300, 350, 400].some((c) => Math.hypot(x - 200, y - c) < 5) && [240, 240, 235])
+  const dotFabric = fabricOf(dots)
+  const panel = gpPainted(NAVY, (x, y) => x >= 140 && x < 260 && y >= 160 && y < 390 && [45, 80, 135])
+  const panelFabric = fabricOf(panel)
+  // 같은 간격의 넓은 글자 줄 5개(간격 30px, 마지막 두 줄은 겨드랑이 아래)
+  const text = gpPainted(NAVY, (x, y) => Math.abs(x - 200) < 40 && [110, 140, 170, 200, 230].some((c) => y >= c && y < c + 15) && [240, 240, 235])
+  const textFabric = fabricOf(text)
+  // 가운데 세로줄에서 조건에 맞는 구간들 [시작, 끝]
+  const runs = (r, hem, ok) => {
+    const out = []
+    for (let y = 245; y < hem - 3; y++) { // 목 아래부터
+      if (!ok(r.data.subarray((y * 500 + 250) * 4, (y * 500 + 250) * 4 + 3))) continue
+      if (out.length && out.at(-1)[1] === y - 1) out.at(-1)[1] = y
+      else out.push([y, y])
+    }
+    return out
+  }
+  for (const topLength of [58, 88]) {
+    const m = { ...GP_XXL, topLength }
+    const { hemY } = fitOf(m).parts
+    const paste = (garment, fabric) => pasteOf(m, { paste: { garment, fabric, person: null } })
+    const print = runs(paste(tone, toneFabric), hemY, (c) => c[2] > 120)
+    const hole = (print[1][0] - print[0][1] - 1) * FIT_CM_PER_PX
+    if (Math.abs(hole - 60 * toneFabric.srcCm) > 1) wrong.push(`창 ${topLength}: ${hole.toFixed(1)}cm, 원래 ${(60 * toneFabric.srcCm).toFixed(1)}cm`)
+    const panels = runs(paste(panel, panelFabric), hemY, (v) => v[2] > 120)
+    if (panels.length !== 1) wrong.push(`비슷한 색 그림 ${topLength}: ${panels.length}번`)
+    const lines = runs(paste(text, textFabric), hemY, (v) => v[0] > 150).map(([a]) => a)
+    const rise = (lines[2] - lines[0]) * FIT_CM_PER_PX
+    if (Math.abs(rise - 60 * textFabric.srcCm) > 0.6) wrong.push(`겨드랑이 위 글자 줄 ${topLength}: ${rise.toFixed(1)}cm, 원래 ${(60 * textFabric.srcCm).toFixed(1)}cm`)
+    const c = runs(paste(dots, dotFabric), hemY, (v) => v[0] > 150).map(([a, b]) => (a + b) / 2)
+    const gaps = c.slice(1).map((v, i) => (v - c[i]) * FIT_CM_PER_PX)
+    if (!(gaps.length >= 4 && Math.max(...gaps) - Math.min(...gaps) < 0.8)) wrong.push(`단추 간격 ${topLength}: ${gaps.map((v) => v.toFixed(1))}`)
+  }
+  assert.deepEqual(wrong, [])
+})
+
+test('무늬 크기 지키기(fabricSheet): 또렷하고 가는 주름은 그림으로 보지 않고, 아래로 갈수록 그늘진 체크는 가까운 원단의 밝기로 채운다', () => {
+  const folds = fabricOf(gpPainted([200, 200, 205], (x, y) => {
+    for (let k = 0; k < 9; k++) {
+      const c = 195 + k * 24 + ((k * 37) % 11) + (x - 200) * (0.15 + 0.05 * (k % 4))
+      if (Math.abs(y - c) < 3 && x > 125 + k * 3 && x < 270 - k * 2) return [180, 180, 185]
+    }
+  }))
+  assert.ok(folds.sheets.body.flex, '주름이 많아도 빈 줄로 나눠요')
+  const check = (x, y) => (x % 20 < 8 || y % 20 < 8 ? [210, 150, 90] : [110, 130, 190]).map((v) => v * (1 - 0.45 * clamp01((y - 150) / 280)))
+  const clamp01 = (v) => Math.max(0, Math.min(1.25, v))
+  const garment = gpPainted([1, 2, 3], check)
+  const fabric = fabricOf(garment)
+  pasteOf({ ...GP_XXL, topLength: 80 }, { paste: { garment, fabric, person: null } })
+  const s = fabric.sheets.body
+  let [n, bad] = [0, 0]
+  for (let p = 0; p < s.known.length; p++) if (s.known[p] === 2) {
+    const [x, y] = [(p % s.w) + s.x0, Math.floor(p / s.w) + s.y0]
+    if (x < 100 || x > 300 || y < 200 || y > 460) continue
+    n++
+    if (Math.hypot(...check(x, y).map((v, k) => v - s.rgb[p * 3 + k])) > 60) bad++
+  }
+  // 무늬 자리마다 옷 전체에서 한 번만 고르면 10%가 넘어요
+  assert.ok(n > 5000 && bad < n * 0.06, `크게 다른 칸 ${bad}/${n}`)
+})
+
+test('무늬 크기 지키기(fabricSheet): 큰 사진에서 칸에 걸친 그림도 지키고, 옆선의 가는 그늘·획이 가는 글자 줄을 잘못 보지 않고, 옆이 좁은 비슷한 색 그림이 옆에 또 나오지 않는다', () => {
+  const NAVY = [31, 58, 104]
+  const TONE = [45, 80, 135]
+  const wrong = []
+  const column = (r, x, y0, y1, ok) => {
+    const out = []
+    for (let y = y0; y < y1; y++) if (ok(r.data.subarray((y * 500 + x) * 4, (y * 500 + x) * 4 + 3))) out.push(y)
+    return out
+  }
+  // 두 배 큰 사진(원단을 줄여서 보는 해상도). 그림의 가장자리를 1px씩 밀어 봐요
+  const double = (shift) => {
+    const g = gpPainted(NAVY, () => null)
+    const [W, H] = [GP_W * 2, GP_H * 2]
+    const data = new Uint8ClampedArray(W * H * 4)
+    for (let y = 0; y < H; y++) for (let x = 0; x < W; x++) {
+      const p = ((y >> 1) * GP_W + (x >> 1)) * 4
+      const [X, Y] = [x - shift, y - shift]
+      const on = g.data[p] === NAVY[0] && Math.abs(X - 400) < 120 && Y >= 380 && Y < 820 && !(Math.abs(X - 400) < 40 && Y >= 480 && Y < 600)
+      data.set(on ? [...TONE, 255] : g.data.subarray(p, p + 4), (y * W + x) * 4)
+    }
+    return { ...g, data, width: W, height: H }
+  }
+  const long = { ...GP_XXL, topLength: 88 }
+  for (const shift of [0, 1]) {
+    const garment = double(shift)
+    const fabric = fabricOf(garment)
+    const r = pasteOf(long, { paste: { garment, fabric, person: null } })
+    const on = column(r, 250, 300, 600, (c) => c[2] > 120)
+    const hole = Math.max(...on.slice(1).map((y, i) => y - on[i] - 1)) * FIT_CM_PER_PX
+    if (Math.abs(hole - 120 * fabric.srcCm) > 1) wrong.push(`큰 사진 ${shift}px: 창 ${hole.toFixed(1)}cm, 원래 ${(120 * fabric.srcCm).toFixed(1)}cm`)
+  }
+  // 기운 옆선을 따라가는 1.2cm 그늘
+  const shade = gpPainted([200, 200, 205], (x, y) => y > 190 && x < 119 + (y - 190) * 0.03 && [180, 180, 185])
+  for (let y = 190; y < 432; y++) for (let x = 105; x < 112 + (y - 190) * 0.03; x++) shade.data.set([255, 255, 255], (y * GP_W + x) * 4)
+  if (!fabricOf(shade).sheets.body.flex) wrong.push('옆선 그늘 때문에 빈 줄로 나누지 못해요')
+  // 획이 가는 글자 5줄: 폭은 80px이고 한 줄에 칠한 칸은 16px뿐
+  const text = gpPainted(NAVY, (x, y) => Math.abs(x - 200) < 40 && (x - 160) % 20 < 4 && [110, 140, 170, 200, 230].some((c) => y >= c && y < c + 15) && [240, 240, 235])
+  const textFabric = fabricOf(text)
+  const t = pasteOf(long, { paste: { garment: text, fabric: textFabric, person: null } })
+  let lines = []
+  for (let x = 240; x < 262; x++) {
+    const on = column(t, x, 245, 600, (c) => c[0] > 150)
+    const top = on.filter((y, i) => y - 1 !== on[i - 1])
+    if (top.length > lines.length) lines = top
+  }
+  const rise = (lines[2] - lines[0]) * FIT_CM_PER_PX
+  if (!(Math.abs(rise - 60 * textFabric.srcCm) < 0.6)) wrong.push(`가는 글자 줄 ${rise.toFixed(1)}cm, 원래 ${(60 * textFabric.srcCm).toFixed(1)}cm`)
+  // 옆선까지 1.5cm만 남은 비슷한 색 그림(아래는 넉넉히 비어 있음)
+  const panel = gpPainted(NAVY, (x, y) => Math.abs(x - 200) < 80 && y >= 200 && y < 270 && TONE)
+  const wide = { shoulder: 60, chest: 150, topLength: 76, arm: 20 }
+  const r = pasteOf(wide, { name: '반팔 티셔츠', paste: { garment: panel, fabric: fabricOf(panel), person: null } })
+  const y = Math.round(fitOf(wide, { name: '반팔 티셔츠' }).parts.armpitR.y) + 22
+  let pieces = 0
+  for (let x = 60, last = false; x < 440; x++) {
+    const now = gpExact(r, x, y, TONE)
+    if (now && !last) pieces++
+    last = now
+  }
+  if (pieces !== 1) wrong.push(`옆이 좁은 그림 ${pieces}조각`)
+  assert.deepEqual(wrong, [])
+})
+
+test('무늬 크기 지키기(fabricSheet): 간격이 넓은 무늬의 밑단 로고가 또 나오지 않고, 대각선 줄이 깨끗하고, 큰 비슷한 색 그림이 있어도 옆선 라벨이 붙어 있고, 넓고 부드러운 주름은 그림으로 보지 않는다', () => {
+  const wrong = []
+  // 채운 원단 칸마다 fn(색, 옷 그림 x, y)
+  const filled = (garment, topLength, fn) => {
+    const fabric = fabricOf(garment)
+    pasteOf({ ...GP_XXL, topLength }, { paste: { garment, fabric, person: null } })
+    const s = fabric.sheets.body
+    for (let p = 0; p < s.known.length; p++) if (s.known[p] === 2) fn(s.rgb.subarray(p * 3, p * 3 + 3), (p % s.w) + s.x0, Math.floor(p / s.w) + s.y0)
+  }
+  const far = (c, d) => Math.hypot(c[0] - d[0], c[1] - d[1], c[2] - d[2])
+  // 11cm 간격 체크와 밑단 로고
+  const LOGO = [240, 200, 30]
+  let copies = 0
+  filled(gpPainted([60, 80, 140], (x, y) => (x >= 160 && x < 240 && y >= 331 && y < 412 ? LOGO : (x % 60 < 24 || y % 60 < 24) && [225, 225, 215])), 82, (c) => { if (far(c, LOGO) < 30) copies++ })
+  if (copies) wrong.push(`로고 색으로 채운 칸 ${copies}`)
+  // 간격이 정수가 아닌 대각선 줄
+  const stripe = (x, y) => ((x + y) % 9.5 < 4.75 ? [225, 225, 215] : [60, 80, 140])
+  let [n, bad] = [0, 0]
+  filled(gpPainted([1, 2, 3], stripe), 76, (c, x, y) => {
+    if (x < 80 || x > 320 || y > 470) return
+    n++
+    if (far(c, stripe(x, y)) > 60) bad++
+  })
+  if (!(n > 5000 && bad < n * 0.01)) wrong.push(`대각선 줄이 어긋난 칸 ${bad}/${n}`)
+  // 세로로 긴 비슷한 색 그림과 옆선 라벨
+  const [NAVY, RED] = [[31, 58, 104], [200, 30, 30]]
+  const label = gpPainted(NAVY, (x, y) => (x >= 112 && x < 124 && y >= 300 && y < 320 ? RED : Math.abs(x - 200) < 50 && y >= 190 && y < 405 && [45, 80, 135]))
+  const r = pasteOf({ ...GP_XXL, arm: 22 }, { name: '반팔 티셔츠', paste: { garment: label, fabric: fabricOf(label), person: null } })
+  const inside = []
+  for (let y = 380; y < 520; y++) {
+    const xs = Array.from({ length: 190 }, (_, i) => i + 60)
+    const at = xs.find((x) => gpExact(r, x, y, RED))
+    const from = xs.find((x) => gpExact(r, x, y, NAVY))
+    if (at) inside.push(Math.max(0, at - from) * FIT_CM_PER_PX)
+  }
+  if (!(inside.length > 10 && inside.sort((p, q) => p - q)[inside.length >> 1] < 1.5)) wrong.push(`옆선 라벨이 안쪽으로 ${inside[inside.length >> 1]?.toFixed(1)}cm`)
+  // 두께 3~5cm, 가장자리가 0.6cm에 걸쳐 바뀌는 주름
+  const folds = gpPainted([200, 200, 205], (x, y) => {
+    if (y < 150) return null
+    let d = 0
+    for (let k = 0; k < 6; k++) {
+      const c = 175 + k * 46 + ((k * 7) % 5) * 3 + (x - 200) * (k - 3) * 0.09
+      d = Math.max(d, (30 + ((k * 7) % 25)) * Math.max(0, Math.min(1, (8 + (k % 3) * 2.5 - Math.abs(y - c)) / 3 + 0.5)))
+    }
+    return d > 0 && [200 - d, 200 - d, 205 - d]
+  })
+  if (!fabricOf(folds).sheets.body.flex) wrong.push('부드러운 주름 때문에 빈 줄로 나누지 못해요')
+  assert.deepEqual(wrong, [])
+})
+
+test('크기 비교용 그림: 얼굴과 팔이 함께 보일 때만 모델 착용 사진으로 본다 (펼친 옷도 얼굴·어깨가 잡힐 때가 있다)', () => {
+  const lm = (v) => Array.from({ length: 33 }, (_, i) => ({ visibility: v[i] ?? 0 }))
+  assert.equal(SCI.wornByPerson(null), false)
+  assert.equal(SCI.wornByPerson(lm({ 0: 0.98, 11: 1, 12: 1, 13: 0.21, 14: 0.07, 15: 0.06, 16: 0.07 })), false, '펼친 맨투맨(실측값)')
+  assert.equal(SCI.wornByPerson(lm({ 0: 1, 13: 0.53, 14: 0.03, 15: 0.93, 16: 0.08 })), true, '모델 상반신(실측값)')
+})
+
+test('크기 비교용 그림: 이름에 반팔이 없는 티셔츠도 사이즈표의 짧은 소매 길이로 소매를 그리고, 핏 윤곽은 바꾸지 않는다', () => {
+  const measures = { shoulder: 52, chest: 112, topLength: 72, sleeveLength: 27 }
+  const pose = { joints: fitJoints(), cmPerPx: FIT_CM_PER_PX }
+  const name = 'Three-Stripe Over T-Shirt (Orange)'
+  const fit = fitOf(measures, { name })
+  assert.ok(fit.missing.includes('arm'))
+  const drawn = SCI.fitForCompare({ fit, measures, body: FIT_BODY, pose, category: 'top', name })
+  assert.equal(drawn.paths.filter((p) => p.part === 'sleeve').length, 2)
+  assert.deepEqual([drawn.parts.hemY, drawn.parts.seamL, drawn.parts.armpitL], [fit.parts.hemY, fit.parts.seamL, fit.parts.armpitL])
+  assert.ok(pasteOf(measures, { paste: { fit: drawn } }).ok)
+  // 소매 정보가 있거나, 아예 없거나, 민소매면 그대로예요
+  for (const [m, n] of [[FIT_CHART.M, '긴팔 티셔츠'], [{ topLength: 70, chest: 100 }, '티셔츠'], [measures, '코튼 슬리브리스']]) {
+    const f = fitOf(m, { name: n })
+    assert.equal(SCI.fitForCompare({ fit: f, measures: m, body: FIT_BODY, pose, category: 'top', name: n }), f)
+  }
+})
+
+await atest('크기 비교용 그림 스위치: 기본은 꺼져 있어 웹 입어 보기 묶음에 코드·문구가 없고, 켜면 안내 문구와 함께 들어간다', async () => {
+  assert.equal(FM.SHOW_SIZE_COMPARE, false)
+  // 실제 웹 빌드(vite)와 같은 방식으로 묶어요. 켬은 스위치 한 줄만 바꾼 것이에요
+  const bundle = async (on) => {
+    const flip = { name: 'flip', enforce: 'pre', transform: (c, id) => (on && id.endsWith('/lib/fitMask.js') ? c.replace('SHOW_SIZE_COMPARE = false', 'SHOW_SIZE_COMPARE = true') : null) }
+    const r = await viteBuild({
+      configFile: false, logLevel: 'silent', esbuild: { jsx: 'automatic', charset: 'utf8' }, plugins: [flip],
+      build: { write: false, minify: false, lib: { entry: resolvePath('src/components/TryOnPanel.jsx'), formats: ['es'] }, rollupOptions: { external: [/^react/] } },
+    })
+    return [].concat(r)[0].output[0].code.replace(/^\s*\/\/.*$/gm, '')
+  }
+  const [off, on] = await Promise.all([bundle(false), bundle(true)])
+  for (const t of ['크기 비교용', '실제로 입은 모습과 다를 수 있어요', 'AI 합성 아님', 'garmentFeatures', 'pasteGarment', 'buildFabric']) {
+    assert.ok(!off.includes(t), `꺼짐: ${t} 없음`)
+    assert.ok(on.includes(t), `켜짐: ${t}`)
+  }
+  // 켜도 AI 합성 요청은 하나 그대로이고, 비교 그림은 서버를 부르지 않아요
+  const count = (s) => s.match(/apiUrl\("\/api\//g).length
+  assert.ok(count(off) >= 2)
+  assert.equal(count(on), count(off))
+  // 옷장에 담는 사진은 AI 결과뿐이에요(비교 그림을 입은 모습으로 저장하지 않음)
+  assert.ok(readFileSync('src/components/TryOnPanel.jsx', 'utf8').includes("captureRef.current = async () => (ai.image ? { image: ai.image, kind: 'ai' } : { image: null, kind: null })"))
+  // 모바일은 아직 쓰지 않아요
+  for (const f of ['mobile/tryon.js', 'scripts/buildMobile.mjs']) assert.ok(!/garmentPaste|sizeCompareImage|SHOW_SIZE_COMPARE|fabricSheet|KEEP_FABRIC_SCALE/.test(readFileSync(f, 'utf8')), f)
+})
+
+test('크기 비교용 그림(SizeCompare): 그리는 동안은 로딩, 못 그리면 이유, 민소매는 미리 이유를 보여주고 늘 AI 합성이 아니라고 적는다', () => {
+  const base = { sizes: ['S', 'M'], size: 'M', setSize() {}, note: '', fit: fitOf(FIT_CHART.M), pose: { joints: fitJoints(), cmPerPx: FIT_CM_PER_PX, person: null } }
+  const show = (outline) => render(WEB.SizeCompare, { photo: PNG_1PX, garmentImage: PNG_1PX, category: 'top', outline: { ...base, ...outline } })
+  const loading = show({})
+  assert.match(textOf(loading), /크기 비교용 그림 M 사이즈 AI 합성 아님/)
+  assert.match(textOf(loading), /M 사이즈 크기로 그리는 중/)
+  assert.match(textOf(loading), /크기 비교용 그림이에요\. 실제로 입은 모습과 다를 수 있어요/)
+  const noPose = show({ fit: null, pose: null, note: '어깨와 골반이 보이는 정면 사진이 필요해요.' })
+  assert.match(textOf(noPose), /정면 사진이 필요해요/)
+  assert.ok(!noPose.includes('<img'), '그림 없음')
+  const vest = show({ fit: fitOf(FIT_CHART.M, { name: '코튼 슬리브리스' }) })
+  assert.match(textOf(vest), /민소매·조끼는 아직/)
+  assert.ok(!vest.includes('<img'))
+})
+
 test('사진 추정값 반영: 직접 잰 값 > 사진 추정 > 키·몸무게 공식 순서로 쓰고 비교 표에 (사진 추정)으로 표시한다 (가짜 데이터)', () => {
   const base = { gender: 'male', height: 175, weight: 70, preferredFit: 'regular', usual: { top: '', bottom: '' }, measurements: {} }
   const plain = estimateBody(base)
@@ -6684,6 +8470,50 @@ test('모바일 앱 소스: 쇼핑몰 화면은 전신 사진(fitcheckPhoto)을 
   const content = readFileSync(new URL('../extension/content.js', import.meta.url), 'utf8')
   assert.ok(/MOBILE && typeof chrome\.fitcheckTryOn === 'function'/.test(content), '확장(데스크톱)에서는 입어 보기 버튼이 없어요')
 })
+
+test('모바일 앱 소스: 저장소는 처음 한 번만 읽는다 (그릴 때마다 읽으면 체형을 저장한 뒤 끝없이 다시 그려요)', () => {
+  const app = readFileSync(new URL('../mobile/App.js', import.meta.url), 'utf8')
+  assert.ok(!/useRef\(\s*AsyncStorage/.test(app))
+  assert.ok(/if \(!ready\.current\) \{\s*ready\.current = AsyncStorage\.getItem\(STORE_KEY\)/.test(app))
+})
+
+// ---- 모바일 상품 주소 칸: 공유 글에서 주소 골라내기 ----
+{
+  // mobile/package.json 에는 type 이 없어 Node 20 이 바로 import 하지 못해요. 글로 읽어 모듈로 불러와요.
+  const src = readFileSync(new URL('../mobile/toUrl.js', import.meta.url), 'utf8')
+  const { toUrl } = await import(`data:text/javascript,${encodeURIComponent(src)}`)
+  test('모바일 상품 주소: 주소만 넣거나 http 없이 넣으면 지금처럼 연다', () => {
+    for (const [input, want] of [
+      ['https://www.musinsa.com/products/1642903', 'https://www.musinsa.com/products/1642903'],
+      ['  https://kream.co.kr/products/1?a=b#c \n', 'https://kream.co.kr/products/1?a=b#c'],
+      ['HTTP://example.com', 'HTTP://example.com'],
+      ['https://fruitsfamily.com/product/7989b/일본-빈티지-셔츠', 'https://fruitsfamily.com/product/7989b/일본-빈티지-셔츠'],
+      ['musinsa.com/products/1', 'https://musinsa.com/products/1'],
+      ['m.bunjang.co.kr', 'https://m.bunjang.co.kr'],
+      ['musinsa.com?q=후드', 'https://musinsa.com?q=후드'],
+    ]) assert.equal(toUrl(input), want, input)
+  })
+  test('모바일 상품 주소: 쇼핑 앱의 공유 글이면 글 안의 첫 http(s) 주소를 연다', () => {
+    const u = 'https://www.musinsa.com/products/1642903'
+    for (const input of [
+      `후디드 스웨트셔츠 [블랙] ${u}`,
+      `[무신사] 후드 티셔츠\n${u}\n앱에서 보기`,
+      `${u} 이거 어때?`,
+      `상품명:${u}`,
+      `이거 봐 (${u})`,
+      `"${u}".`,
+      `${u}을 확인해 보세요`,
+      `이 옷(${u})에서 봤어`,
+      `${u} https://kream.co.kr/products/2`,
+    ]) assert.equal(toUrl(input), u, input)
+    assert.equal(toUrl('이거 https://fruitsfamily.com/product/7989b/일본-빈티지-셔츠 어때?'), 'https://fruitsfamily.com/product/7989b/일본-빈티지-셔츠', '구분 기호 뒤의 한글은 남겨요')
+    assert.equal(toUrl('https://a.com/p/빈티지-L사이즈 봐'), 'https://a.com/p/빈티지-L사이즈', '조사가 아닌 한글은 남겨요')
+    assert.equal(toUrl('위키 https://ko.wikipedia.org/wiki/셔츠_(옷) 참고'), 'https://ko.wikipedia.org/wiki/셔츠_(옷)', '주소에 원래 있던 괄호는 남겨요')
+  })
+  test('모바일 상품 주소: 주소로 볼 수 없는 글은 null', () => {
+    for (const input of ['', '   ', '후드티', '검은색 후드 티셔츠', 'https://', 'https:// 후드', 'javascript:alert(1)', 'file:///etc/passwd', 'me@musinsa.com', '1.5']) assert.equal(toUrl(input), null, input)
+  })
+}
 
 // ---- 카메라 자동 측정 자세 판정 (가짜 관절) ----
 {
@@ -6970,6 +8800,769 @@ test('착용 사진: 피부가 조금 보이면 착용, 없거나 화면 대부�
   assert.equal(wornFromPixels(px(100, 10)), true)
   assert.equal(wornFromPixels(px(100, 0)), false)
   assert.equal(wornFromPixels(px(100, 80)), false)
+})
+
+test('후기의 산 사이즈: 평소 입는 \'95 (100)\'이 아니라 산 사이즈를 고르고, \'046 (95)\'처럼 표 이름을 그대로 적은 것도 읽는다', () => {
+  const mixed = ['95(100)', '100', '105']
+  assert.equal(parseReviewText('95 (100) 입는 편인데 100 샀어요', mixed).size, '100')
+  assert.equal(parseReviewText('95 (100) 입는데 XL 구매', [...mixed, 'XL']).size, 'XL')
+  assert.equal(parseReviewText('100 샀어요. 95 (100)은 작아 보여요', mixed).size, '100')
+  assert.equal(parseReviewText('구매 옵션 100. 95 (100)은 작을 것 같아요', mixed).size, null, '구매 옵션에 적은 사이즈가 먼저예요')
+  assert.equal(parseReviewText('구매 옵션 블랙 / 95 (100). 100 살걸', mixed).size, '95(100)')
+  assert.equal(parseReviewText('95 (100) 샀어요 딱 맞아요', mixed).size, '95(100)')
+  const w = ['046(95)', '95', '048(100)', '100']
+  assert.equal(parseReviewText('046 (95) 딱 맞아요', w).size, '046(95)')
+  assert.equal(parseReviewText('046 (95) 입는데 048 (100) 샀어요', w).size, '048(100)')
+  assert.equal(parseReviewText('95 사이즈 구매했는데 딱 맞아요', w).size, '95')
+  assert.equal(parseReviewText('046 (95)는 작을 것 같아서 한 치수 큰 걸로 했어요', w).size, null, '고민만 한 이름은 산 사이즈가 아니에요')
+  // 흔한 표기는 그대로
+  assert.equal(parseReviewText('M 샀어요', ['S', 'M', 'L']).size, 'M')
+  assert.equal(parseReviewText('구매 옵션 블랙 / 1(M)', ['0(S)', '1(M)', 'M']).size, 'M')
+  assert.equal(parseReviewText('평소 L 입는데 M 샀어요', ['M', 'L']).size, 'M')
+  assert.equal(parseReviewText('28 사이즈 구매', ['28', '30']).size, '28')
+  assert.equal(parseReviewText('265 샀어요 발볼 편해요', ['265', '270']).size, '265')
+  assert.equal(parseReviewText('100(L) 샀어요', ['95(M)', '100(L)']).size, null, '글자 섞인 이름은 이 규칙으로 읽지 않아요(전과 같음)')
+})
+
+await atest('\'95 (100)\'과 \'100\'이 섞인 표: 이름이 정확히 같은 사이즈를 먼저 고른다 (표 줄 이름·판매글·화면 이름)', async () => {
+  const { analyzeUsedListing } = await import('../src/lib/usedAnalyze.js')
+  // 사이즈표 DB 근거: 판매글 '100'은 '95(100)'이 아니라 '100' 줄
+  const entry = { brand: '', model: 'x', category: 'top', sizeChart: { measures: { '95(100)': { chest: 100, shoulder: 44 }, '100': { chest: 110, shoulder: 47 } } } }
+  const out = analyzeUsedListing({ title: '셔츠 100 사이즈', text: '셔츠 100 사이즈' }, usedProfile, { chartMatches: [{ score: 95, reasons: ['테스트'], entry }] })
+  assert.equal(out.listingSize, '100')
+  // 구매 옵션 '95 (100)', '100' 이 있는 표: '100' 줄은 옵션 '100'과 이어진다
+  const table = '<table><tr><th>사이즈</th><th>가슴단면</th><th>총장</th></tr><tr><td>95 (100)</td><td>55</td><td>68</td></tr><tr><td>100</td><td>57</td><td>70</td></tr></table>'
+  const opts = '<select><option>95 (100)</option><option>100</option></select>'
+  const chart = parsePage(fakeDocument(wrapBody(opts + table)), '').sizeChart
+  assert.equal(chart.display?.['100'] ?? '100', '100')
+  assert.equal(chart.display?.['95(100)'], '95 (100)')
+})
+
+test('W컨셉: 첫 h1이 \'상품 상세 설명\' 같은 칸 제목이면 상품명으로 쓰지 않는다', () => {
+  const head = '<head><title>[티아이포맨]니트 배색 티셔츠_M224MTS771M</title><meta property="og:title" content="[W CONCEPT]"></head>'
+  const p = parsePage(fakeDocument(`<html>${head}<body><h1>상품 상세 설명</h1><h2>실측 사이즈</h2></body></html>`), '')
+  assert.equal(p.name, '[티아이포맨]니트 배색 티셔츠_M224MTS771M')
+  // 다른 쇼핑몰의 상품명은 그대로
+  assert.equal(parsePage(fakeDocument('<html><head><meta property="og:title" content="오버핏 셔츠"></head><body><h1>상품 상세 설명</h1></body></html>'), '').name, '오버핏 셔츠')
+  assert.equal(parsePage(fakeDocument('<html><body><h1>울 코트</h1></body></html>'), '').name, '울 코트')
+  assert.equal(parsePage(fakeDocument('<html><body><h1>상품 정보 고시 셔츠</h1></body></html>'), '').name, '상품 정보 고시 셔츠')
+})
+
+test('사이즈표: 소매단 둘레(소매 끝)를 소매 길이로 읽지 않는다 (W컨셉 반팔 니트 표)', () => {
+  const table = '<table><tr><th>사이즈</th><th>가슴둘레</th><th>어깨너비</th><th>소매길이</th><th>화장</th><th>총길이</th><th>소매통둘레</th><th>소매단둘레</th></tr><tr><td>046 (95)</td><td>119cm</td><td>59cm</td><td>24.5cm</td><td>-</td><td>74cm</td><td>48cm</td><td>40 cm</td></tr><tr><td>048 (100)</td><td>124cm</td><td>60.5cm</td><td>25.5cm</td><td>-</td><td>76cm</td><td>50cm</td><td>42 cm</td></tr></table>'
+  const m = parsePage(fakeDocument(`<html><head><meta property="og:title" content="니트 배색 티셔츠"></head><body>${table}</body></html>`), '').sizeChart.measures['046(95)']
+  assert.equal(m.arm, undefined, '소매단 둘레 40cm는 소매 길이가 아니에요')
+  assert.equal(m.sleeveHem, 40)
+  assert.equal(m.sleeveWidth, 48)
+  assert.equal(mapHeader('소매길이', 'top').key, 'arm')
+  assert.equal(mapHeader('소매단면', 'top').key, 'sleeveWidth')
+  assert.equal(mapHeader('소매단', 'top').key, 'sleeveHem')
+  // 소매 끝까지 잰 '길이'는 소매 길이 그대로예요
+  assert.notEqual(mapHeader('소매길이(어깨~소매끝)', 'top').key, 'sleeveHem')
+  assert.notEqual(mapHeader('화장(뒷목~소매끝)', 'top').key, 'sleeveHem')
+  assert.notEqual(mapHeader('Sleeve length (to cuff)', 'top').key, 'sleeveHem')
+  // '둘레'라고 적은 작은 값(22cm)은 단면으로 보고 두 배 하지 않아요
+  const cuff = '<table><tr><th>사이즈</th><th>가슴단면</th><th>총장</th><th>소매단둘레</th></tr><tr><td>M</td><td>55</td><td>70</td><td>22</td></tr><tr><td>L</td><td>57</td><td>72</td><td>23</td></tr></table>'
+  assert.equal(parsePage(fakeDocument(`<html><head><meta property="og:title" content="셔츠"></head><body>${cuff}</body></html>`), '').sizeChart.measures.M.sleeveHem, 22)
+})
+
+await atest('반팔·민소매는 팔길이와 비교하지 않고, 긴팔의 짧은 소매는 그대로 작다고 알린다', async () => {
+  const { noLongSleeve } = await import('../src/lib/garmentKind.js')
+  assert.equal(noLongSleeve('반팔 티셔츠', 'top'), true)
+  assert.equal(noLongSleeve('나시 원피스', 'dress'), true)
+  assert.equal(noLongSleeve('오버핏 티셔츠', 'top'), false, '이름에 반팔이라고 적힌 것만 봐요')
+  assert.equal(noLongSleeve('반팔 셔츠', 'bottom'), false)
+  // 긴팔인데 이름에 비슷한 말이 든 경우: 소매 판정을 그대로 해요
+  for (const n of ['[베스트] 옥스포드 긴팔 셔츠', '베스트셀러 맨투맨', '1/2 집업 맨투맨', 'harvest 셔츠', '반팔 긴팔 레이어드 티']) assert.equal(noLongSleeve(n, 'top'), false, n)
+  for (const n of ['패딩 베스트', '니트베스트', 'down vest', '코튼 반소매 셔츠']) assert.equal(noLongSleeve(n, 'top'), true, n)
+  const p = { gender: 'male', height: 175, weight: 70 }
+  const m = { shoulder: 46, chest: 108, arm: 50 }
+  const short = bodyValuesForProfile(p, { name: '코튼 반팔 티셔츠', category: 'top' }).values
+  assert.ok(!partVerdicts(short, m, 'top').some((v) => v.part === 'arm'))
+  const rows = compareSizes({ chart: { measures: { M: m }, category: 'top' }, bodyValues: short, category: 'top' }).sizes[0].rows
+  assert.match(rows.find((r) => r.part === 'arm').note, /반팔/)
+  const long = bodyValuesForProfile(p, { name: '긴팔 티셔츠', category: 'top' }).values
+  assert.equal(partVerdicts(long, m, 'top').find((v) => v.part === 'arm').level, 0, '긴팔인데 소매 50cm면 작을 수 있어요')
+})
+
+test('번개장터: og 태그가 사이트 기본값(제목 \'번개장터\', 로고 그림)이면 판매글 제목이 대체 글에 든 사진을 쓴다', () => {
+  const html = `<html><head><meta property="og:title" content="번개장터"><meta property="og:image" content="https://static.bunjang.co.kr/web/ui/og-image.webp"></head><body>
+    <img src="https://static.bunjang.co.kr/web/ui/logo-full-ko.svg" alt="번개장터"><h1>노스페이스 눕시 패딩</h1>
+    <img src="https://img.example.com/shop.jpg" alt="">
+    <img src="https://media.example.com/p1.jpg" alt="노스페이스 눕시 패딩 - 1번째 이미지"><img src="https://media.example.com/p2.jpg" alt="노스페이스 눕시 패딩 - 2번째 이미지"></body></html>`
+  const b = readListing(fakeDocument(html))
+  assert.equal(b.title, '노스페이스 눕시 패딩')
+  assert.deepEqual(b.photos.slice(0, 2), ['https://media.example.com/p1.jpg', 'https://media.example.com/p2.jpg'])
+  assert.ok(!b.photos.some((u) => u.includes('og-image')))
+  // og 태그가 판매글 것이면 og:image가 먼저예요
+  assert.equal(readListing(fakeDocument(BUNJANG_HTML)).photos[0], 'https://img.example.com/a.jpg')
+})
+
+test('모바일 앱: \'핏\' 글자는 버튼 가운데에 띄워 그려, 페이지가 막 열렸을 때도 밀리거나 잘리지 않는다', () => {
+  const content = readFileSync(new URL('../extension/content.js', import.meta.url), 'utf8')
+  assert.match(content, /\.wrap\.m \.fab::after\{content:'핏';position:absolute;inset:0;display:flex;align-items:center;justify-content:center/)
+})
+
+test('모바일 앱: 체형 시트는 키보드가 올라온 만큼 저장 버튼을 올린다', () => {
+  const build = readFileSync(new URL('./buildMobile.mjs', import.meta.url), 'utf8')
+  assert.match(build, /button\.secondary\{position:fixed;[^}]*bottom:calc\(16px \+ max\(env\(safe-area-inset-bottom\), var\(--kb, 0px\)\)\)/)
+  assert.ok(build.includes('visualViewport') && build.includes("setProperty('--kb'"))
+})
+
+// ---- develop에 있던 문제 5건 (붙이기 실험 코드 리뷰에서 나온 것) ----
+// '베스트'가 조끼(vest)인 이름과 홍보 문구(best)인 이름
+const VEST_NAMES = ['니트 베스트', '니트베스트', '패딩 베스트', '남성 눕시 온볼 베스트', '미니멀 브이넥 니트 베스트 블랙', '코튼 케이블 브이 넥 니트 베스트 [블랙]', '인기 니트 베스트', '[베스트] 울 니트 베스트', '경량 패딩 베스트 점퍼', '니트 베스트 (셔츠 별도)', 'down vest', '퀼팅 조끼', '패딩 베스트 후드', '경량 다운 베스트 후드 탈부착', '퀼팅 베스트 유틸리티']
+const PROMO_NAMES = ['인기 베스트 셔츠', '[베스트] 옥스포드 셔츠', '[인기 베스트] 옥스포드 셔츠', '베스트셀러 맨투맨', '니트 베스트셀러', '주간 베스트 후드티', '베스트 오버핏 맨투맨', 'MD추천 베스트 니트', '무신사 베스트 옥스포드 셔츠', '옥스포드 셔츠 (베스트)', 'harvest 셔츠', 'Harvest Moon Knit', '겨울 베스트 자켓', '니트 베스트 셔츠 세트']
+
+await atest('베스트 구분: 조끼만 민소매로 보고, 인기 베스트·[베스트]·베스트셀러·harvest는 긴팔 그대로 본다', async () => {
+  const { garmentKind: g, noLongSleeve } = await import('../src/lib/garmentKind.js')
+  const wrong = [
+    ...VEST_NAMES.filter((n) => !noLongSleeve(n, 'top')).map((n) => `판정: 조끼인데 긴팔 ${n}`),
+    ...VEST_NAMES.filter((n) => !g(n, 'top').sleeveless).map((n) => `그림: 조끼인데 긴팔 ${n}`),
+    ...PROMO_NAMES.filter((n) => noLongSleeve(n, 'top')).map((n) => `판정: 긴팔인데 조끼 ${n}`),
+    ...PROMO_NAMES.filter((n) => g(n, 'top').sleeveless).map((n) => `그림: 긴팔인데 조끼 ${n}`),
+  ]
+  assert.deepEqual(wrong, [])
+})
+
+test('옷 윤곽(fitGeometry): 이름에 홍보 문구 베스트나 harvest가 있는 긴팔도 소매를 그리고 팔길이를 비교한다', () => {
+  for (const name of ['[베스트] 옥스포드 긴팔 셔츠', 'harvest 셔츠', '인기 베스트 셔츠']) {
+    const f = fitOf(FIT_CHART.M, { name, body: bodyValuesForProfile({ gender: 'male', height: 175, weight: 70 }, { name, category: 'top' }).values })
+    assert.ok(f.paths.some((p) => p.part === 'sleeve'), `${name}: 소매를 그려요`)
+    assert.equal(typeof f.deltas.arm?.ease, 'number', `${name}: 팔길이를 비교해요`)
+  }
+  assert.ok(!fitOf(FIT_CHART.M, { name: '울 니트 베스트' }).paths.some((p) => p.part === 'sleeve'), '조끼는 소매가 없어요')
+})
+
+test('반팔 소매 길이(40cm 미만): 페이지에서 읽어 옷 윤곽에 그리되, 팔길이로 비교하지 않는다', () => {
+  const page = (name, head, rows) => parsePage(fakeDocument(`<html><head><meta property="og:title" content="${name}"></head><body><table><tr>${head.map((h) => `<th>${h}</th>`).join('')}</tr>${rows.map((r) => `<tr>${r.map((c) => `<td>${c}</td>`).join('')}</tr>`).join('')}</table></body></html>`), '').sizeChart.measures
+  const head = ['사이즈', '어깨너비', '가슴단면', '총장', '소매길이']
+  const m = page('오버핏 반팔 티셔츠', head, [['M', 50, 55, 70, 22], ['L', 52, 57, 72, 23.5]])
+  const f = fitOf(m.M, { name: '오버핏 반팔 티셔츠' })
+  assert.ok(f.labels.some((t) => t.text === '소매 22cm (반팔)'), f.labels.map((t) => t.text).join())
+  assert.ok(f.paths.some((p) => p.part === 'sleeve') && !f.missing.includes('arm'))
+  assert.equal(m.M.arm, undefined, '팔길이(arm) 칸에는 넣지 않아요')
+  assert.equal(m.L.sleeveLength, 23.5)
+  // 이름에 반팔이 없어도 '소매가 매우 짧음'으로 판정하지 않아요
+  assert.ok(!partVerdicts(bodyValuesForProfile({ gender: 'male', height: 175, weight: 70 }, { name: '오버핏 티셔츠', category: 'top' }).values, m.M, 'top').some((v) => /arm|sleeve/.test(v.part)))
+  const cmp = compareSizes({ chart: { measures: m }, bodyValues: FIT_BODY, category: 'top' }).sizes[0].rows.find((r) => r.part === 'sleeveLength')
+  assert.deepEqual([cmp.label, cmp.garment, cmp.verdict, cmp.note], ['소매길이', 22, null, MEASURE_ONLY_LABEL])
+  // 화장(목 뒤~소매 끝)으로 적힌 짧은 값은 어깨 절반을 빼요
+  assert.equal(page('크롭 반팔 티셔츠', ['사이즈', '어깨너비', '가슴단면', '총장', '화장'], [['S', 38, 45, 50, 36], ['M', 40, 47, 52, 38]]).S.sleeveLength, 17)
+  // 소매 폭·둘레 열은 소매 길이가 아니에요
+  assert.equal(page('반팔 티셔츠', [...head, '소매너비'], [['M', 50, 55, 70, 22, 19], ['L', 52, 57, 72, 23, 20]]).M.sleeveLength, 22)
+  for (const h of ['팔통', '소매둘레', '소매너비']) assert.equal(page('반팔 티셔츠', [...head.slice(0, 4), h], [['M', 50, 55, 70, 19], ['L', 52, 57, 72, 20]]).M.sleeveLength, undefined, h)
+  // 긴팔 값은 그대로 팔길이예요
+  const long = page('긴팔 셔츠', head, [['M', 46, 55, 70, 60], ['L', 48, 57, 72, 62]])
+  assert.deepEqual([long.M.arm, long.M.sleeveLength], [60, undefined])
+  // 앱이 쇼핑몰 값을 거를 때도 남아야 앱의 윤곽에 그려져요
+  assert.match(readFileSync(new URL('../mobile/App.js', import.meta.url), 'utf8'), /FIT_MEASURE_KEYS = \[[^\]]*'sleeveLength'/)
+})
+
+await atest('입어 보기 탭: 몸 치수를 고치면 넘겨받은 옷의 몸 값과 부위별 판정도 새 치수로 다시 계산한다', async () => {
+  const { refreshTryOn } = await import('../src/lib/tryOnCurrent.js').catch(() => ({ refreshTryOn: (c) => c }))
+  const product = { name: '긴팔 티셔츠', category: 'top', reviews: [], optionLabels: ['M', 'L'], sizeChart: { rows: [['M'], ['L']], measures: { M: FIT_CHART.M, L: FIT_CHART.L } } }
+  const before = buildProfile({ gender: 'male', height: '175', weight: '70', preferredFit: 'regular', measurements: {} }).profile
+  const after = { ...before, weight: 95, measurements: { chest: 115, shoulder: 50 } }
+  const old = generateFitComment(before, product)
+  const current = { product, size: 'M', verdicts: old.perSize.find((p) => p.size === 'M').verdicts, measures: FIT_CHART.M, bodyValues: old.bodyValues }
+  const now = refreshTryOn(current, { profile: after, calibration: {}, learningModel: null })
+  assert.equal(now.bodyValues.chest, 115)
+  assert.equal(now.bodyValues.shoulder, 50)
+  assert.equal(now.verdicts.find((v) => v.part === 'chest').body, 115, '옆의 부위별 칩도 같은 몸 값')
+  assert.deepEqual([now.size, now.measures, now.product], ['M', FIT_CHART.M, product], '고른 사이즈와 옷은 그대로')
+  // 치수를 안 고쳤으면 결과 화면과 같은 값
+  assert.deepEqual(refreshTryOn(current, { profile: before, calibration: {}, learningModel: null }).bodyValues, old.bodyValues)
+  assert.equal(refreshTryOn(null, { profile: after }), null)
+  const app = readFileSync(new URL('../src/App.jsx', import.meta.url), 'utf8')
+  assert.ok(app.includes('refreshTryOn(tryOnCurrent, { profile, calibration, learningModel })') && app.includes('current={tryOnNow}'), '탭은 다시 계산한 값을 받아요')
+})
+
+// mobile/tryon.js를 가짜 화면에서 그대로 실행해요. 사진 분석(poseRuntime)만 바꿔 끼우고, 외부로는 아무것도 보내지 않아요.
+// fakePose는 사람의 왼쪽 관절이 사진 왼쪽에 있어 뒷모습과 같아요. 사진 검사가 막지 않게 좌우를 바꿔 정면으로 넘겨요.
+async function openTryOnSheet(detect) {
+  const { build } = await import('esbuild')
+  const out = await build({
+    entryPoints: [resolvePath(import.meta.dirname, '../mobile/tryon.js')], bundle: true, write: false, format: 'iife', logLevel: 'silent',
+    plugins: [{ name: 'fake-pose', setup(b) {
+      b.onLoad({ filter: /poseRuntime\.js$/ }, () => ({ contents: 'export const loadImage = async (s) => s; export const detectPeople = async (i) => { const p = await globalThis.__detect(i); return { width: p.width, height: p.height, people: p.landmarks ? [{ ...p, landmarks: p.landmarks.map((q) => ({ ...q, x: 1 - q.x })) }] : [] } }' }))
+    } }],
+  })
+  const el = () => {
+    const on = {}
+    return { on, attrs: {}, children: [], textContent: '', classList: { toggle() {} }, setAttribute(k, v) { this.attrs[k] = v }, append(c) { this.children.push(c) }, replaceChildren() { this.children = [] }, addEventListener(t, f) { on[t] = f }, click() { return on.click?.() }, scrollIntoView() {} }
+  }
+  const nodes = new Map()
+  const $ = (s) => nodes.get(s) || nodes.set(s, el()).get(s)
+  const winOn = {}
+  const saved = { fitcheckPhoto: 'data:image/jpeg;base64,AA', fitcheckProfile: buildProfile({ gender: 'male', height: '175', weight: '70', preferredFit: 'regular', measurements: {} }).profile }
+  const ctx = {
+    console, URL, setTimeout, clearTimeout, __detect: detect,
+    document: { querySelector: $, createElement: el, createElementNS: el },
+    fetch: () => { throw new Error('외부로 보내면 안 돼요') },
+    addEventListener: (t, f) => { winOn[t] = f },
+    chrome: { storage: { local: { get: (_, cb) => cb(saved), set() {} } } },
+    __fcTryOn: { category: 'top', name: '긴팔 티셔츠', size: 'M', sizes: FIT_CHART, garment: 'https://img.example/a.jpg' },
+  }
+  ctx.window = ctx
+  ctx.globalThis = ctx
+  vm.runInNewContext(out.outputFiles[0].text, ctx)
+  const settle = () => new Promise((r) => setTimeout(r, 20))
+  await settle()
+  return { msg: () => $('.fitmsg').textContent, drawn: () => $('.fitfig svg').children.length > 0, tapSize: async (i) => { $('.sizes').children[i].click(); await settle() }, online: async () => { winOn.online?.(); await settle() } }
+}
+
+await atest('모바일 입어 보기: 인터넷 문제로 사진 분석이 실패하면 저장해 두지 않고, 다시 연결되거나 사이즈를 누르면 다시 분석한다', async () => {
+  let offline = true
+  let calls = 0
+  const good = fakePose({ armGap: 260 })
+  const detect = async () => {
+    calls += 1
+    if (offline) throw new TypeError('Failed to fetch dynamically imported module')
+    return good
+  }
+  const a = await openTryOnSheet(detect)
+  assert.equal(calls, 1)
+  assert.match(a.msg(), /인터넷 연결/)
+  await a.tapSize(0)
+  assert.equal(calls, 2, '사이즈를 누르면 다시 분석해요')
+  offline = false
+  await a.online()
+  assert.equal(calls, 3, '다시 연결되면 스스로 다시 분석해요')
+  assert.ok(a.drawn() && /어림 윤곽이에요/.test(a.msg()), a.msg())
+  await a.tapSize(2)
+  await a.online()
+  assert.equal(calls, 3, '성공한 분석은 다시 하지 않아요')
+  // 사람이 안 보이는 사진은 다시 해도 같으니 한 번만 분석해요
+  calls = 0
+  const b = await openTryOnSheet(async () => { calls += 1; return { ...good, landmarks: null } })
+  await b.tapSize(0)
+  await b.online()
+  assert.equal(calls, 1)
+  assert.ok(!b.drawn())
+})
+
+test('옷 윤곽(fitGeometry): 팔을 수평이나 그보다 높이 들어도 소매 윤곽이 꼬이지 않는다', () => {
+  const cross = (a, b, c) => (b.x - a.x) * (c.y - a.y) - (b.y - a.y) * (c.x - a.x)
+  const hits = (a, b, c, d) => cross(a, b, c) * cross(a, b, d) < 0 && cross(c, d, a) * cross(c, d, b) < 0
+  // 팔을 편 각도(도): 90 = 아래, 0 = 수평, -60 = 위
+  for (const deg of [90, 60, 30, 0, -20, -45, -60]) {
+    const J = fitJoints()
+    for (const [s, dir] of [['L', -1], ['R', 1]]) {
+      const at = (r) => ({ x: J[`shoulder${s}`].x + dir * Math.cos((deg * Math.PI) / 180) * r, y: J[`shoulder${s}`].y + Math.sin((deg * Math.PI) / 180) * r })
+      J[`elbow${s}`] = at(150)
+      J[`wrist${s}`] = at(280)
+    }
+    const f = fitOf(FIT_CHART.M, { joints: J })
+    const sleeves = f.paths.filter((p) => p.part === 'sleeve')
+    assert.equal(sleeves.length, 2)
+    for (const [i, { points: [seam, outer, inner, pit] }] of sleeves.entries()) {
+      assert.ok(!hits(seam, outer, inner, pit), `${deg}도 ${i ? '오른쪽' : '왼쪽'} 소매가 꼬임`)
+      // 팔을 들면 어깨 솔기에서 이어지는 쪽이 소매의 위쪽이에요
+      if (deg <= 0) assert.ok(outer.y < inner.y, `${deg}도 위쪽 모서리`)
+    }
+  }
+  // 팔꿈치를 굽힌 자세(가슴에 손, 휴대폰 들기, 만세)도 꼬이지 않아요
+  for (let up = -75; up <= 105; up += 15) for (let fore = -75; fore <= 255; fore += 15) for (const arm of [45, 52, 60]) {
+    const J = fitJoints()
+    for (const [s, dir] of [['L', -1], ['R', 1]]) {
+      const go = (p, deg, r) => ({ x: p.x + dir * Math.cos((deg * Math.PI) / 180) * r, y: p.y + Math.sin((deg * Math.PI) / 180) * r })
+      J[`elbow${s}`] = go(J[`shoulder${s}`], up, 150)
+      J[`wrist${s}`] = go(J[`elbow${s}`], fore, 130)
+    }
+    for (const { points: [seam, outer, inner, pit] } of fitOf({ ...FIT_CHART.M, arm }, { joints: J }).paths.filter((p) => p.part === 'sleeve')) assert.ok(!hits(seam, outer, inner, pit), `위팔 ${up}도 아래팔 ${fore}도 소매 ${arm}cm`)
+  }
+})
+
+// 웹의 useFitOutline(FitOverlay.jsx)을 화면 없이 그대로 실행해요. react와 사진 분석(poseRuntime)만 작은 가짜로 바꿔 끼워요.
+const TF_TAB = await import('../src/lib/tryOnCurrent.js')
+async function openFitOutline({ measures, selectedSize = null, detect = async () => fakePose({ armGap: 260 }), ...extra }) {
+  const { build } = await import('esbuild')
+  const fakes = {
+    react: 'export const { useState, useEffect, useMemo, useRef, useCallback } = globalThis.__hooks',
+    'react/jsx-runtime': 'export const jsx = () => null; export const jsxs = jsx; export const Fragment = null',
+  }
+  const out = await build({
+    entryPoints: [resolvePath(import.meta.dirname, '../src/components/FitOverlay.jsx')], bundle: true, write: false, format: 'iife', globalName: 'mod', jsx: 'automatic', logLevel: 'silent',
+    plugins: [{ name: 'fakes', setup(b) {
+      b.onResolve({ filter: /^react(\/jsx-runtime)?$/ }, (a) => ({ path: a.path, namespace: 'fake' }))
+      b.onLoad({ filter: /.*/, namespace: 'fake' }, (a) => ({ contents: fakes[a.path] }))
+      b.onLoad({ filter: /poseRuntime\.js$/ }, () => ({ contents: 'export const loadImage = async (s) => s; export const detectPeople = async (i) => { const p = await globalThis.__detect(i); return { width: p.width, height: p.height, people: p.landmarks ? [{ ...p, landmarks: p.landmarks.map((q) => ({ ...q, x: 1 - q.x })) }] : [] } }' }))
+    } }],
+  })
+  const cells = []
+  let at = 0
+  let dirty = false
+  let effects = []
+  const changed = (a, b) => !a || !b || a.length !== b.length || a.some((v, i) => !Object.is(v, b[i]))
+  const cell = (make) => (cells[at] ??= make(), cells[at++])
+  const useMemo = (fn, deps) => {
+    const c = cell(() => ({}))
+    if (changed(c.deps, deps)) Object.assign(c, { value: fn(), deps })
+    return c.value
+  }
+  const hooks = {
+    useMemo,
+    useCallback: (fn, deps) => useMemo(() => fn, deps),
+    useRef: (v) => cell(() => ({ current: v })),
+    useState: (init) => {
+      const c = cell(() => {
+        const s = { value: typeof init === 'function' ? init() : init }
+        s.set = (v) => {
+          const next = typeof v === 'function' ? v(s.value) : v
+          if (!Object.is(next, s.value)) dirty = true
+          s.value = next
+        }
+        return s
+      })
+      return [c.value, c.set]
+    },
+    useEffect: (fn, deps) => {
+      const c = cell(() => ({ effect: true }))
+      if (changed(c.deps, deps)) effects.push(() => { c.off?.(); c.off = fn() })
+      c.deps = deps
+    },
+  }
+  const on = new Set()
+  const ctx = { console, setTimeout, clearTimeout, __hooks: hooks, __detect: detect, addEventListener: (t, f) => t === 'online' && on.add(f), removeEventListener: (t, f) => on.delete(f) }
+  ctx.window = ctx
+  ctx.globalThis = ctx
+  vm.runInNewContext(`${out.outputFiles[0].text};globalThis.mod = mod`, ctx)
+  const props = { photo: 'data:image/jpeg;base64,AA', product: { name: '긴팔 티셔츠', category: 'top' }, profile: { gender: 'male', height: 175, weight: 70 }, measures, selectedSize, ...extra }
+  let value
+  const settle = async () => {
+    for (let i = 0; i < 10; i++) {
+      do {
+        dirty = false
+        at = 0
+        value = ctx.mod.useFitOutline(props)
+        const run = effects
+        effects = []
+        for (const f of run) f()
+      } while (dirty)
+      await new Promise((r) => setTimeout(r, 1))
+    }
+  }
+  await settle()
+  return {
+    now: () => value,
+    idle: settle,
+    tapSize: async (s) => { value.setSize(s); await settle() },
+    online: async () => { for (const f of [...on]) f(); await settle() },
+    close: () => { for (const c of cells) if (c.effect) c.off?.() },
+    listeners: () => on.size,
+  }
+}
+
+await atest('핏 윤곽: 저장한 사이즈 이름이 1 (M) 꼴이어도 그 사이즈로 연다', async () => {
+  const measures = { S: FIT_CHART.S, M: FIT_CHART.M, L: FIT_CHART.L }
+  const sizeFor = async (selectedSize, m = measures) => (await openFitOutline({ measures: m, selectedSize })).now().size
+  assert.equal(await sizeFor('1 (M)'), 'M')
+  assert.equal(await sizeFor('M'), 'M')
+  assert.equal(await sizeFor(' l '), 'L')
+  assert.equal(await sizeFor('046 (95)', { 90: FIT_CHART.S, 95: FIT_CHART.M }), '95')
+  // 거꾸로 표가 '1(M)'이고 저장한 이름이 'M'이어도 이어요
+  const paren = { '0(S)': FIT_CHART.S, '1(M)': FIT_CHART.M }
+  assert.equal(await sizeFor('M', paren), '1(M)')
+  assert.equal(await sizeFor('1 (M)', paren), '1(M)')
+  // 이름이 똑같은 사이즈가 먼저예요
+  assert.equal(await sizeFor('95 (100)', { 100: FIT_CHART.S, '95(100)': FIT_CHART.M }), '95(100)')
+  // 고른 사이즈가 없으면 첫 사이즈
+  assert.equal(await sizeFor(null), 'S')
+})
+
+await atest('입어 보기 탭: 담은 사이즈가 사이즈표에 없으면 누를 때까지 다른 사이즈로 그리지 않고 담을 때 판정을 둔다', async () => {
+  const saved = [{ part: 'chest', label: '가슴', verdict: '적당', key: 'regular', ease: 6 }]
+  const fit = TF_TAB.tryOnFit({ product: { name: '긴팔 티셔츠', category: 'top' }, size: 'M/95', verdicts: saved, sizeChart: { measures: { S: FIT_CHART.S, L: FIT_CHART.L } } }, { gender: 'male', height: 175, weight: 70 })
+  const o = await openFitOutline({ measures: fit.measures, selectedSize: 'M/95', pickFirst: false, verdictsBySize: fit.bySize })
+  assert.deepEqual([o.now().size, o.now().fit], [null, null])
+  assert.match(o.now().note, /사이즈표에 없어요/)
+  assert.deepEqual(TF_TAB.fitAt(fit, o.now().size), { size: 'M/95', rows: [], verdicts: saved })
+  await o.tapSize('L')
+  assert.equal(o.now().size, 'L')
+  assert.equal(o.now().fit.deltas.chest.ease, TF_TAB.fitAt(fit, 'L').rows.find((v) => v.part === 'chest').ease)
+  o.close()
+  const [studio, panel] = ['TryOnStudio', 'TryOnPanel'].map((n) => readFileSync(new URL(`../src/components/${n}.jsx`, import.meta.url), 'utf8'))
+  assert.ok(panel.includes('pickFirst: !compared'))
+  assert.match(studio, /function choose\(key\) \{\n\s*if \(key === pick\) return/, '같은 옷을 다시 눌러도 표만 담은 사이즈로 돌아가지 않아요')
+})
+
+await atest('핏 윤곽(웹): 인터넷 문제로 사진 분석이 실패하면 다시 연결되거나 사이즈를 누를 때 다시 분석한다', async () => {
+  let offline = true
+  let calls = 0
+  const good = fakePose({ armGap: 260 })
+  const detect = async () => {
+    calls += 1
+    if (offline) throw new TypeError('Failed to fetch dynamically imported module')
+    return good
+  }
+  const a = await openFitOutline({ measures: FIT_CHART, selectedSize: 'M', detect })
+  assert.equal(calls, 1)
+  assert.match(a.now().note, /인터넷 연결/)
+  await a.tapSize('S')
+  assert.equal(calls, 2, '사이즈를 누르면 다시 분석해요')
+  assert.match(a.now().note, /사이즈를 누르면 다시 찾아요/)
+  await a.tapSize('S')
+  assert.equal(calls, 3, '같은 사이즈를 눌러도 다시 분석해요')
+  offline = false
+  await a.online()
+  assert.equal(calls, 4, '다시 연결되면 스스로 다시 분석해요')
+  assert.ok(a.now().fit && !a.now().note, a.now().note)
+  assert.equal(a.now().size, 'S', '고른 사이즈는 그대로예요')
+  await a.tapSize('L')
+  await a.online()
+  assert.equal(calls, 4, '성공한 분석은 다시 하지 않아요')
+  // 사람이 안 보이는 사진은 다시 해도 같으니 한 번만 분석해요
+  calls = 0
+  const b = await openFitOutline({ measures: FIT_CHART, selectedSize: 'M', detect: async () => { calls += 1; return { ...good, landmarks: null } } })
+  await b.tapSize('S')
+  await b.online()
+  assert.equal(calls, 1)
+  assert.ok(!b.now().fit)
+  assert.deepEqual([b.now().check.level, b.now().check.issues[0].code], ['block', 'none'], '까닭은 사진 검사 안내가 말해요')
+  // 다시 분석하는 동안에도 지난 결과를 그대로 둬요(합성 버튼이 도로 꺼지지 않게)
+  calls = 0
+  const d = await openFitOutline({ measures: FIT_CHART, selectedSize: 'M', detect: () => { calls += 1; return calls === 1 ? Promise.reject(new TypeError('Failed to fetch')) : new Promise(() => {}) } })
+  await d.tapSize('S')
+  assert.equal(calls, 2)
+  assert.equal(d.now().check?.issues[0].code, 'unavailable')
+  // 합성도 윤곽도 못 하는 상품이면 분석하지 않아요
+  calls = 0
+  await openFitOutline({ measures: {}, selectedSize: 'M', inspect: false, detect: async () => { calls += 1; return good } })
+  assert.equal(calls, 0)
+  // 분석하는 동안 다시 연결됐는데 그 분석이 실패하면, 연결 알림이 또 오지 않으니 바로 한 번 더 해요
+  calls = 0
+  let fail
+  const c = await openFitOutline({ measures: FIT_CHART, selectedSize: 'M', detect: () => { calls += 1; return calls === 1 ? new Promise((_, no) => { fail = no }) : calls === 2 ? Promise.reject(new TypeError('Failed to fetch')) : good } })
+  await c.online()
+  assert.equal(calls, 1, '분석 중에는 겹쳐 시작하지 않아요')
+  fail(new TypeError('Failed to fetch'))
+  await c.idle()
+  assert.equal(calls, 2, '한 번만 더 해요')
+  assert.match(c.now().note, /인터넷 연결/)
+  await c.online()
+  assert.ok(calls === 3 && c.now().fit)
+  // 화면을 떠나면 듣기를 멈춰요
+  a.close()
+  assert.equal(a.listeners(), 0)
+})
+
+test('사이즈표: 소매밑단·Sleeve opening 같은 소매 끝 열을 옷 밑단이나 소매 길이로 읽지 않는다', () => {
+  const read = (name, head, rows) => sysPage(name, ['사이즈', ...head], rows).sizeChart.measures
+  for (const h of ['소매밑단', '소매 밑단', '소매밑단단면', '소매 밑단둘레', '소매헴', 'Sleeve opening', 'Sleeve Hem', 'Sleeve hem width']) assert.equal(mapHeader(h, 'top')?.key, 'sleeveHem', h)
+  // 옷 밑단이 함께 있어도 섞이지 않아요
+  const both = read('긴팔 셔츠', ['가슴단면', '총장', '소매길이', '밑단단면', '소매밑단'], [['M', 55, 70, 60, 52, 10], ['L', 57, 72, 62, 54, 11]])
+  assert.deepEqual([both.M.hem, both.M.sleeveHem, both.M.arm], [104, 20, 60])
+  const only = read('긴팔 셔츠', ['가슴단면', '총장', '소매길이', '소매밑단'], [['M', 55, 70, 60, 10], ['L', 57, 72, 62, 11]])
+  assert.deepEqual([only.M.hem, only.M.sleeveHem], [undefined, 20])
+  // 소매 길이보다 앞에 있어도 소매 길이를 뺏지 않아요
+  const en = read('반팔 티셔츠', ['Chest', 'Length', 'Sleeve opening', 'Sleeve length'], [['S', 50, 68, 18, 22], ['M', 52, 70, 19, 23]])
+  assert.deepEqual([en.S.sleeveLength, en.S.sleeveHem], [22, 36], '반팔 소매 끝 18cm는 단면이에요')
+  // 긴팔의 18cm와 '둘레'라고 적힌 값은 둘레 그대로예요
+  assert.equal(read('긴팔 셔츠', ['가슴단면', '총장', '소매길이', '소매밑단'], [['M', 55, 70, 60, 22], ['L', 57, 72, 62, 23]]).M.sleeveHem, 22)
+  assert.equal(read('반팔 셔츠', ['가슴단면', '총장', '소매길이', '소매밑단둘레'], [['M', 55, 70, 22, 24], ['L', 57, 72, 23, 25]]).M.sleeveHem, 24)
+  // 길이를 설명하는 이름은 소매 길이, 옷 밑단은 그대로예요
+  for (const h of ['소매길이(소매밑단까지)', 'Sleeve length (to hem)']) assert.equal(mapHeader(h, 'top')?.key, 'arm', h)
+  for (const h of ['밑단', '밑단단면', 'Hem', 'Hem width', '헴라인']) assert.equal(mapHeader(h, 'top')?.key, 'hem', h)
+  for (const h of ['소매통', '암홀', '소매단면']) assert.equal(mapHeader(h, 'top')?.key, 'sleeveWidth', h)
+})
+
+// mobile/App.js의 App을 화면 없이 그대로 실행해요. react·react-native·WebView만 작은 가짜로 바꿔 끼워요.
+async function openMobileApp() {
+  const { build } = await import('esbuild')
+  const names = (list) => list.map((n) => `export const ${n} = '${n}'`).join(';')
+  const fakes = {
+    react: 'export const { useState, useEffect, useRef } = globalThis.__hooks; export const createElement = (type, props) => ({ type, props })',
+    'react/jsx-runtime': 'export const jsx = (type, props) => ({ type, props }); export const jsxs = jsx; export const Fragment = "Fragment"',
+    'react-native': `${names(['Modal', 'Pressable', 'ScrollView', 'Text', 'TextInput', 'View'])}; export const AccessibilityInfo = {}; export const BackHandler = { addEventListener: () => ({ remove() {} }) }; export const Keyboard = { dismiss() {} }; export const StyleSheet = { create: (x) => x }`,
+    'expo-status-bar': names(['StatusBar']), 'expo-symbols': names(['SymbolView']),
+    'react-native-safe-area-context': names(['SafeAreaProvider', 'SafeAreaView']), 'react-native-webview': names(['WebView']),
+    '@react-native-async-storage/async-storage': 'export default { getItem: async () => null, setItem: async () => {} }',
+    './injected': names(['CONTENT_JS', 'PROFILE_HTML', 'TRYON_HTML']),
+  }
+  const out = await build({
+    entryPoints: [resolvePath(import.meta.dirname, '../mobile/App.js')], bundle: true, write: false, format: 'iife', globalName: 'mod', jsx: 'automatic', loader: { '.js': 'jsx' }, logLevel: 'silent',
+    plugins: [{ name: 'fakes', setup(b) {
+      b.onResolve({ filter: /.*/ }, (a) => (Object.hasOwn(fakes, a.path) ? { path: a.path, namespace: 'fake' } : undefined))
+      b.onLoad({ filter: /.*/, namespace: 'fake' }, (a) => ({ contents: fakes[a.path] }))
+    } }],
+  })
+  const cells = []
+  let at = 0
+  const cell = (make) => (cells[at] ??= make(), cells[at++])
+  const hooks = {
+    useRef: (v) => cell(() => ({ current: v })),
+    useEffect: () => {},
+    useState: (init) => {
+      const c = cell(() => ({ value: init }))
+      return [c.value, (v) => { c.value = typeof v === 'function' ? v(c.value) : v }]
+    },
+  }
+  const ctx = { console, URL, setTimeout, __hooks: hooks }
+  ctx.globalThis = ctx
+  vm.runInNewContext(`${out.outputFiles[0].text};globalThis.mod = mod`, ctx)
+  // 지금 그려진 요소를 모두 펼쳐요 (App 바로 아래까지만, 안쪽 컴포넌트는 실행하지 않아요)
+  const nodes = () => {
+    at = 0
+    const all = []
+    const walk = (n) => {
+      if (Array.isArray(n)) return n.forEach(walk)
+      if (!n || typeof n !== 'object') return
+      all.push(n)
+      walk(n.props?.children)
+    }
+    walk(ctx.mod.default())
+    return all
+  }
+  return { find: (f) => nodes().find((n) => f(n.props || {}, n.type)) }
+}
+
+await atest('모바일 다시 시도: 첫 페이지가 안 열렸으면 빈 WebView에 스크립트를 넣지 않고 주소를 새로 요청한다', async () => {
+  const URL1 = 'https://www.musinsa.com/products/1'
+  const openPage = async () => {
+    const app = await openMobileApp()
+    app.find((p) => p.onOpen).props.onOpen(URL1)
+    const calls = []
+    const web = () => app.find((p, t) => t === 'WebView')
+    web().props.ref.current = { reload: () => calls.push('reload'), injectJavaScript: (js) => calls.push(js) }
+    const go = (url) => { web().props.onLoadStart({ nativeEvent: { url } }); web().props.onNavigationStateChange({ url, canGoBack: false }) }
+    return {
+      calls, go,
+      source: () => web().props.source.uri,
+      // 화면은 떴지만 느린 스크립트·사진 때문에 로딩이 끝나지 않은 페이지(injectedJavaScript·onLoad 없음): 문서 시작 스크립트만 실행돼요
+      show: (url) => vm.runInNewContext(web().props.injectedJavaScriptBeforeContentLoaded, { window: { ReactNativeWebView: { postMessage: (data) => web().props.onMessage({ nativeEvent: { data, url } }) } } }),
+      fail: () => web().props.onError({ preventDefault() {}, nativeEvent: {} }),
+      crash: () => web().props.onContentProcessDidTerminate(),
+      trouble: () => app.find((p) => p.onRetry),
+      retry: () => app.find((p) => p.onRetry).props.onRetry(),
+      home: () => app.find((p) => p.label === '홈').props.onPress(),
+      open: (u) => app.find((p) => p.onOpen).props.onOpen(u),
+    }
+  }
+  // 열린 페이지가 없으면 WebView의 reload()가 처음 주소를 새로 요청해요(react-native-webview RNCWebViewImpl.m의 reload)
+  const a = await openPage()
+  a.go(URL1)
+  a.show('about:blank')
+  a.fail()
+  assert.ok(a.trouble())
+  a.retry()
+  assert.deepEqual(a.calls, ['reload'])
+  assert.ok(!a.trouble(), '누르면 안내가 사라져요')
+  // 다시 실패해도 또 누를 수 있어요
+  a.go(URL1)
+  a.fail()
+  a.retry()
+  assert.deepEqual(a.calls, ['reload', 'reload'])
+  // 넘어간 주소에서 실패했으면 그 주소를 새로 요청해요
+  const b = await openPage()
+  b.go('https://m.musinsa.com/products/1')
+  b.fail()
+  b.retry()
+  assert.deepEqual([b.calls, b.source()], [[], 'https://m.musinsa.com/products/1'])
+  // 열린 페이지에서 누른 링크가 실패했으면 지금처럼 페이지 안에서 그 주소로 옮겨 가요 (reload는 앞 페이지를 불러와요)
+  const c = await openPage()
+  c.go(URL1)
+  c.show(URL1)
+  c.go('https://www.musinsa.com/products/2')
+  c.fail()
+  c.retry()
+  c.fail()
+  c.retry()
+  assert.deepEqual(c.calls, Array(2).fill('location.href="https://www.musinsa.com/products/2";true;'), '두 번째도 앞 페이지가 아니라 누른 링크를 열어요')
+  // 열린 페이지가 멈춘 뒤(자동으로 다시 열기) 실패해도 새로 요청해요
+  const d = await openPage()
+  d.go(URL1)
+  d.show(URL1)
+  d.crash()
+  d.fail()
+  d.retry()
+  assert.deepEqual(d.calls, ['reload', 'reload'])
+  // 홈에 갔다가 새로 연 페이지는 다시 '열린 페이지 없음'이에요
+  c.home()
+  c.open(URL1)
+  c.go(URL1)
+  c.fail()
+  c.retry()
+  assert.equal(c.calls.at(-1), 'reload')
+})
+
+await atest('모바일 시트: 사진 메뉴가 열려 페이지가 포커스를 잃으면 키보드를 띄우지 않는 칸이 포커스를 받는다', async () => {
+  const app = await openMobileApp()
+  const sheet = app.find((p) => p.source?.html === 'PROFILE_HTML')
+  const kids = [sheet.type(sheet.props).props.children].flat(Infinity).filter(Boolean)
+  const web = kids.find((k) => k.type === 'WebView')
+  const sink = kids.find((k) => k.type === 'TextInput')
+  assert.ok(sink, '포커스를 받을 숨은 칸이 있어요')
+  assert.equal(sink.props.showSoftInputOnFocus, false)
+  let focused = 0
+  sink.props.ref.current = { focus: () => focused++ }
+  web.props.ref.current = { injectJavaScript() {} }
+  // 시트에 넣는 스크립트를 가짜 페이지에서 그대로 실행해요
+  const on = {}
+  const add = (type, fn) => { on[type] = fn }
+  const post = (data) => web.props.onMessage({ nativeEvent: { data, url: 'https://fitcheck.local/' } })
+  vm.runInNewContext(web.props.injectedJavaScript, { document: { addEventListener: add }, addEventListener: add, ReactNativeWebView: { postMessage: post } })
+  const click = (type) => on.click({ target: { type } })
+  // 버튼이 숨은 파일 입력을 대신 눌러요
+  click('button')
+  click('file')
+  on.blur()
+  assert.equal(focused, 1)
+  // 메뉴가 닫힌 뒤의 blur와 숫자 칸을 누른 뒤의 blur는 건드리지 않아요
+  on.blur()
+  click('file')
+  click('number')
+  on.blur()
+  assert.equal(focused, 1)
+  // 두 번째 사진 고르기도 같아요
+  click('file')
+  on.blur()
+  assert.equal(focused, 2)
+})
+
+// ---- 입어 보기 한 화면의 숫자: 핏 표·핏 윤곽·부위별 칩이 같은 계산을 써요 (2026-12-27) ----
+const TF = await import('../src/lib/tryOnCurrent.js')
+const { toSection } = await import('../src/data/measurements.js')
+const JACKET = PRODUCTS['https://shop-b.example.com/outer/77120']
+const SHORT_TEE = PRODUCTS['https://shop-a.example.com/goods/12345']
+const TRYON_PROFILE = { gender: 'male', height: 175, weight: 70, preferredFit: 'regular' }
+const studioHtml = (props) => render(WEB.TryOnStudio, { profile: TRYON_PROFILE, wardrobe: [], onBack: noop, onSaveImage: noop, ...props })
+const signedCm = (n) => `${n > 0 ? '+' : ''}${n}`
+// 화면에 그려진 표(부위 → 차이·판정)와 칩(부위 → 판정)
+const tableOf = (html) => Object.fromEntries([...html.matchAll(/<tr><th scope="row">(.*?)<\/th>(.*?)<\/tr>/g)].map(([, part, row]) => [part, { ease: textOf(row.match(/<td class="v-[^"]*">(.*?)<small>/)[1]), verdict: textOf(row.match(/fv-verdict[^>]*>(.*?)<\/span>/)[1]) }]))
+const chipsOf = (html) => [...html.matchAll(/class="vchip v-[^"]*">(.*?)<\/li>/g)].map((m) => textOf(m[1]))
+const currentOf = (product, size, profile = TRYON_PROFILE) => TF.refreshTryOn({ product, size, measures: product.sizeChart.measures[size] }, { profile })
+const outlineOf = (option, size, profile = TRYON_PROFILE) => {
+  const fit = TF.tryOnFit(option, profile)
+  return FG.fitOutline({ measures: fit.measures[size], body: fit.body, verdicts: fit.bySize[size], joints: fitJoints(), cmPerPx: FIT_CM_PER_PX, category: option.product.category, name: option.product.name })
+}
+function sameNumbers(html, option, size, rows) {
+  const table = tableOf(html)
+  assert.deepEqual(table, Object.fromEntries(rows.map((v) => [v.label, { ease: signedCm(toSection(v.part, v.ease)), verdict: v.verdict }])), `${size} 표`)
+  assert.deepEqual(chipsOf(html), rows.filter((v) => !v.isLength || v.level !== 2).map((v) => `${v.label} ${v.verdict}`), `${size} 칩`)
+  const o = outlineOf(option, size)
+  for (const v of rows) {
+    const text = o.labels.find((l) => l.text.startsWith(v.label)).text
+    assert.ok(text.startsWith(`${v.label} ${signedCm(toSection(v.part, v.ease)).replace('-', '−').replace(/^0$/, '±0')}cm`), `${size} 윤곽 ${text}`)
+  }
+}
+
+test('입어 보기(결과 화면에서 바로): 표·윤곽·칩이 결과 화면의 부위별 판정과 모든 사이즈에서 같다', () => {
+  const result = generateFitComment(TRYON_PROFILE, JACKET)
+  for (const { size, verdicts } of result.perSize) {
+    const current = currentOf(JACKET, size)
+    sameNumbers(studioHtml({ current }), current, size, verdicts)
+  }
+  const html = studioHtml({ current: currentOf(JACKET, 'M') })
+  assert.deepEqual(tableOf(html)['가슴'], { ease: '+3', verdict: '적당' })
+  assert.ok(html.includes('>후기</em>'), '비슷한 체형 후기로 어림한 내 치수라고 표시해요')
+  assert.ok(textOf(html).includes('차이는 옷 실측에서 내 치수를 뺀 값'), '숫자의 뜻')
+})
+
+test('입어 보기(옷장에서): 표·윤곽·칩이 지금 내 정보 하나로 계산되고, 결과 화면과 다를 수 있다고 알린다', () => {
+  const result = generateFitComment(TRYON_PROFILE, JACKET)
+  for (const { size, verdicts } of result.perSize) {
+    const item = makeWardrobeItem({ product: JACKET, size, verdicts, now: 1 })
+    const before = JSON.stringify(item)
+    const rows = partVerdicts(bodyValuesForProfile(TRYON_PROFILE, JACKET).values, JACKET.sizeChart.measures[size], 'outer')
+    const html = studioHtml({ wardrobe: [item] })
+    sameNumbers(html, item, size, rows)
+    assert.ok(textOf(html).includes('사이즈 추천 화면의 숫자와 다를 수 있어요'))
+    assert.ok(!html.includes('>후기</em>'))
+    assert.equal(JSON.stringify(item), before, '저장된 옷은 고쳐 쓰지 않아요')
+  }
+  // 체형을 고치면 세 곳이 함께 따라가요
+  const item = makeWardrobeItem({ product: JACKET, size: 'M', verdicts: result.perSize[0].verdicts, now: 1 })
+  const bigger = { ...TRYON_PROFILE, measurements: { chest: 110 } }
+  const html = studioHtml({ wardrobe: [item], profile: bigger })
+  assert.deepEqual(tableOf(html)['가슴'], { ease: '+3', verdict: '적당' })
+  assert.ok(chipsOf(html).includes('가슴 적당'))
+  assert.ok(outlineOf(item, 'M', bigger).labels.some((l) => l.text === '가슴 +3cm'))
+})
+
+test('입어 보기: 학습값으로 옮긴 판정 기준도 윤곽 색에 똑같이 쓴다', () => {
+  const m = { shoulder: 46, chest: 106, topLength: 69, arm: 60 }
+  const judged = partVerdicts(FIT_BODY, m, 'top').map((v) => (v.part === 'chest' ? { ...v, level: 4, key: 'oversize', verdict: '매우 넉넉' } : v))
+  const f = fitOf(m, { verdicts: judged })
+  assert.equal(f.labels.find((l) => l.part === 'chest').key, 'oversize')
+  assert.equal(f.deltas.chest.verdict, '매우 넉넉')
+})
+
+test('입어 보기: 사이즈표에 없는 담은 사이즈와 사이즈표가 없는 옷도 담은 실측으로 비교한다', () => {
+  const product = { name: '긴팔 티셔츠', category: 'top' }
+  const odd = TF.tryOnFit({ product, size: '95', measures: FIT_CHART.M, sizeChart: { measures: { L: FIT_CHART.L } } }, TRYON_PROFILE)
+  assert.equal(odd.size, '95')
+  assert.deepEqual(Object.keys(odd.measures).sort(), ['95', 'L'])
+  assert.equal(odd.bySize['95'].find((v) => v.part === 'chest').garment, 106)
+  const alone = TF.tryOnFit({ product, size: 'M', measures: FIT_CHART.M, sizeChart: { measures: {} } }, TRYON_PROFILE)
+  assert.deepEqual([alone.size, Object.keys(alone.measures)], ['M', ['M']])
+  assert.equal(TF.tryOnFit({ product, size: '1 (M)', sizeChart: { measures: { '1(M)': FIT_CHART.M } } }, TRYON_PROFILE).size, '1(M)', '화면 이름도 사이즈표 줄에 이어요')
+  // 실측이 전혀 없으면 담을 때 판정만 남아요
+  const saved = [{ part: 'chest', label: '가슴', verdict: '적당', key: 'regular', ease: 6 }]
+  const none = TF.tryOnFit({ product, size: 'M', verdicts: saved }, TRYON_PROFILE)
+  assert.deepEqual([none.measures, none.verdicts], [null, saved])
+})
+
+test('입어 보기: 비교할 실측이 없는 사이즈를 고르면 다른 사이즈의 판정을 대신 보여주지 않는다', () => {
+  const saved = [{ part: 'chest', label: '가슴', verdict: '적당', key: 'regular', ease: 6 }]
+  const fit = TF.tryOnFit({ product: { name: '긴팔 티셔츠', category: 'top' }, size: 'M', measures: FIT_CHART.M, verdicts: saved, sizeChart: { measures: { M: FIT_CHART.M, XL: { hem: 120 } } } }, TRYON_PROFILE)
+  assert.deepEqual(TF.fitAt(fit, 'XL'), { size: 'XL', rows: [], verdicts: [] })
+  assert.deepEqual(TF.fitAt(fit, null), { size: 'M', rows: fit.bySize.M, verdicts: fit.bySize.M })
+  assert.deepEqual(TF.fitAt(fit, '없는 사이즈').size, 'M')
+  // 담은 사이즈에 비교할 실측이 없으면 담을 때 판정이 남아요
+  const bare = TF.tryOnFit({ product: { name: '긴팔 티셔츠', category: 'top' }, size: 'M', verdicts: saved, sizeChart: { measures: { M: { hem: 110 } } } }, TRYON_PROFILE)
+  assert.deepEqual(TF.fitAt(bare, 'M'), { size: 'M', rows: [], verdicts: saved })
+  assert.deepEqual(TF.fitAt(null, 'M'), { size: null, rows: [], verdicts: [] })
+})
+
+test('예전에 담은 반팔·민소매: 저장된 팔길이 판정을 화면에서만 거르고, 긴팔은 그대로 보인다', () => {
+  const old = (name) => ({
+    id: name, savedAt: 1, size: 'M', product: { name, mall: 'A몰', category: 'top', url: `https://shop.example/${name}` }, measures: { shoulder: 44, chest: 102, arm: 58, topLength: 67 },
+    verdicts: [{ part: 'chest', label: '가슴', verdict: '적당', key: 'regular', ease: 6 }, { part: 'arm', label: '팔길이', verdict: '타이트', key: 'tight', ease: -2 }],
+  })
+  for (const name of ['베이식 코튼 반팔 티셔츠', '민소매 나시']) {
+    const item = old(name)
+    const before = JSON.stringify(item)
+    for (const it of [item, { ...item, measures: null }]) {
+      assert.ok(!textOf(studioHtml({ wardrobe: [it] })).includes('팔길이 타이트'), `${name} 입어 보기`)
+      assert.ok(!textOf(render(WEB.Wardrobe, { items: [it], profile: TRYON_PROFILE, onDelete: noop, onBack: noop })).includes('팔길이'), `${name} 옷장`)
+    }
+    assert.equal(JSON.stringify(item), before, '저장된 값은 그대로')
+  }
+  assert.ok(textOf(render(WEB.Wardrobe, { items: [old('긴팔 티셔츠')], profile: TRYON_PROFILE, onDelete: noop, onBack: noop })).includes('팔길이 타이트'))
+})
+
+test('데모 상품: 화면 사이즈표(rows)와 계산에 쓰는 실측(measures)이 같다', () => {
+  // 열 이름 → 실측 칸과 배수(단면은 둘레로 2배)
+  const COLS = { 어깨: ['shoulder'], 가슴단면: ['chest', 2], 허리단면: ['waist', 2], 허리둘레: ['waist'], 엉덩이둘레: ['hip'], 허벅지둘레: ['thigh'], 팔길이: ['arm', 1, 'sleeveLength'], 총장: ['length'], 발길이: ['footLength'], '권장 발볼': ['footWidth'] }
+  const LENGTH = { top: 'topLength', outer: 'outerLength', dress: 'dressLength', bottom: 'inseam' }
+  const WIDTH = { 보통: 2, 넓음: 3 }
+  for (const p of Object.values(PRODUCTS)) {
+    const { headers, rows, measures } = p.sizeChart
+    assert.deepEqual(rows.map((r) => String(r[0])).sort(), Object.keys(measures).sort(), p.name)
+    for (const row of rows) {
+      const m = measures[row[0]]
+      headers.slice(1).forEach((h, i) => {
+        const [part, k = 1, alt] = COLS[h]
+        const key = part === 'length' ? LENGTH[p.category] : part
+        const cell = row[i + 1]
+        assert.equal(m[key] ?? m[alt], typeof cell === 'number' ? cell * k : WIDTH[cell], `${p.name} ${row[0]} ${h}`)
+      })
+      assert.equal(Object.keys(m).length, headers.length - 1, `${p.name} ${row[0]}: 표에 없는 실측`)
+    }
+  }
+  const txt = textOf(render(WEB.ResultView, { product: { ...SHORT_TEE, source: 'demo' }, profile: TRYON_PROFILE, calibration: {}, feedbackCount: 0, onFeedback: noop, onRestart: noop, wardrobe: [], onSaveWardrobe: noop }))
+  assert.ok(txt.includes('옷 실측 20cm') && !txt.includes('58cm'))
+})
+
+test('모바일 입어 보기: 시트의 윤곽 숫자가 카드(결과)의 부위별 판정과 같다', () => {
+  const r = generateFitComment(TRYON_PROFILE, JACKET)
+  const pick = Object.fromEntries(['shoulder', 'chest', 'arm', 'topLength', 'outerLength', 'layer'].map((k) => [k, r.bodyValues[k]]))
+  const body = { ...bodyValuesForProfile(TRYON_PROFILE, { name: JACKET.name, category: 'outer' }).values, ...pick }
+  for (const { size, verdicts } of r.perSize) {
+    const f = FG.fitOutline({ measures: JACKET.sizeChart.measures[size], body, joints: fitJoints(), cmPerPx: FIT_CM_PER_PX, category: 'outer', name: JACKET.name })
+    for (const v of verdicts) assert.equal(f.deltas[v.isLength ? 'length' : v.part].ease, v.ease, `${size} ${v.part}`)
+  }
 })
 
 console.log(`\n${passed}개 통과`)

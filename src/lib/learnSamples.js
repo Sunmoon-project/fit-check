@@ -18,7 +18,7 @@ const MAX_PER_PRODUCT = 60
 
 const isNum = (v) => typeof v === 'number' && Number.isFinite(v)
 const normKey = (s) => String(s ?? '').replace(/\s/g, '').toUpperCase()
-const tokenOf = (k) => (k.match(/^\d{1,2}\(([^)]+)\)$/) || [])[1] || null
+const tokenOf = (k) => (k.match(/^\d{1,3}\(([^)]+)\)$/) || [])[1] || null
 
 function hash(s) {
   let a = 5381

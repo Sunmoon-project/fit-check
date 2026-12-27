@@ -10,6 +10,7 @@ import { classifyBrandRegion, regionInputOf, regionLine } from './brandRegion.js
 import { sizeSystemHint, estimateLetterSize } from './sizeSystems.js'
 import { reviewBodyEstimate } from './reviewBodyEstimate.js'
 import { outerKindOf } from './outerKind.js'
+import { noLongSleeve } from './garmentKind.js'
 
 // ---------- 신발 허용 구간 (휴리스틱) ----------
 // d = 신발 사이즈(mm) - 발길이(mm). 브랜드/라스트마다 달라서 정확한 값이 아니라 일반적인 착용감을 바탕으로 한 기준이에요.
@@ -84,6 +85,8 @@ export function bodyValuesForProfile(profile, product = null) {
   const outer = product ? outerKindOf(product.name, product.category) : null
   if (outer) out.outerLength = round1(profile.height * outer.ratio)
   if (product?.category === 'outer') out.layer = LAYER_ALLOWANCE[LAYER_GROUP[outer?.kind]] || LAYER_ALLOWANCE.jacket
+  // 반팔·민소매는 소매가 팔을 덮지 않아서 팔길이와 비교하지 않아요 (partVerdicts가 소매 판정을 건너뛰어요).
+  if (product && noLongSleeve(product.name, product.category)) out.noSleeve = true
   // 다리길이를 직접 쟀으면 바지 총장 기준을 키 대신 다리길이 비율로 잡아요 (평균 다리길이 = 키 × LEG_RATIO).
   if (measured.has('leg') || photo.has('leg')) out.inseam = round1(values.leg * (LENGTH_RATIO.inseam / LEG_RATIO))
   return { values: out, measured, photo }
@@ -129,7 +132,7 @@ const SKIP_PARTS = { top: ['waist', 'hip', 'thigh'], outer: ['waist', 'hip', 'th
 
 export function partVerdicts(bodyValues, measuresForSize, category, calibration = {}, learned = null) {
   if (!measuresForSize) return []
-  const skip = SKIP_PARTS[category] || []
+  const skip = [...(SKIP_PARTS[category] || []), ...(bodyValues?.noSleeve ? ['arm'] : [])]
   const order = [...new Set([...(CATEGORY_PARTS[category] || []), ...Object.keys(measuresForSize)])].filter((p) => !skip.includes(p))
   const out = []
   for (const part of order) {
@@ -290,7 +293,7 @@ function chartSizes(sizeChart) {
 }
 
 const normKey = (s) => String(s ?? '').replace(/\s/g, '').toUpperCase()
-const tokenOf = (k) => (k.match(/^\d{1,2}\(([^)]+)\)$/) || [])[1] || null
+const tokenOf = (k) => (k.match(/^\d{1,3}\(([^)]+)\)$/) || [])[1] || null
 
 // 후기에 적힌 'M'을 사이즈표의 '1(M)'로 잇는 등, 사이즈 이름을 표/옵션에 있는 이름으로 맞춰요. 못 맞추면 그대로.
 function canonicalSize(size, keys) {
@@ -301,6 +304,18 @@ function canonicalSize(size, keys) {
   return hit || size
 }
 
+/**
+ * 화면에 보인 사이즈 이름('1 (M)')이나 줄 이름('M')을 사이즈표의 키로 바꿔요. 똑같은 이름이 먼저고, 없으면 괄호 안 글자끼리 비교해요.
+ * 옷장에 담은 옷은 화면 이름만 있고 사이즈표의 display가 없을 수 있어요. 못 찾으면 null.
+ */
+export function chartKeyOf(keys, size) {
+  const k = normKey(size)
+  if (!k) return null
+  const t = tokenOf(k)
+  const find = (f) => keys.find((c) => f(normKey(c)))
+  return find((c) => c === k) ?? find((c) => c === t || tokenOf(c) === k) ?? null
+}
+
 // 화면에 보여줄 이름: 사이즈표의 display → 구매 옵션 원문 → 키 그대로 ('1(M)' → '1 (M)')
 function makeDisplay(product) {
   const map = product.sizeChart?.display || {}
@@ -309,7 +324,7 @@ function makeDisplay(product) {
     if (size == null) return size
     const k = normKey(size)
     if (map[k]) return map[k]
-    const o = opts.find((x) => normKey(x) === k || tokenOf(normKey(x)) === k)
+    const o = opts.find((x) => normKey(x) === k) ?? opts.find((x) => tokenOf(normKey(x)) === k)
     return o || k
   }
 }

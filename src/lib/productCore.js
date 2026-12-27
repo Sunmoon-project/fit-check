@@ -14,14 +14,20 @@ export const CATEGORY_EMOJI = { top: '👕', outer: '🧥', bottom: '👖', dres
 const LENGTH_KEY = { top: 'topLength', outer: 'outerLength', bottom: 'inseam', dress: 'dressLength' }
 
 // ---------- 사이즈표 ----------
+const MIN_SLEEVE_CM = 5 // 이보다 짧은 값은 소매 길이로 보지 않아요
 // 표 헤더 이름 → 핏 엔진이 쓰는 치수 키. 단면 값은 둘레(×2)로 바꿔 비교합니다.
 export function mapHeader(header, category) {
   const h = header.replace(/\s/g, '')
   const flat = /단면/.test(h)
   // 더 구체적인 이름(소매통·밑위·밑단 등)을 먼저 보고, 그다음 일반 이름을 봅니다. 단면은 둘레(×2), 길이는 그대로예요.
   if (/소매통|암홀|소매단면|소매폭|armhole/i.test(h)) return { key: 'sleeveWidth', flat, flatBelow: 30 }
+  // 소매단(소매 끝 둘레·커프스)은 소매 길이가 아니에요. '소매'로 읽으면 소매단 둘레 40cm를 소매 길이로 써요.
+  // '소매밑단', 'Sleeve opening'도 소매 끝이에요(옷 밑단이 아니에요).
+  // '소매길이(어깨~소매끝)'처럼 길이를 설명하는 이름은 소매 길이 그대로 읽어요. '둘레'라고 적었으면 값이 작아도 단면으로 보지 않아요.
+  const sleeve = /소매|sleeve/i.test(h)
+  if ((/소매단|소매끝|소매부리|커프스?|cuff/i.test(h) || (sleeve && /밑단|헴|hem|opening/i.test(h))) && !/길이|기장|화장|length/i.test(h)) return { key: 'sleeveHem', flat, flatBelow: /둘레/.test(h) ? 0 : 16 }
   if (/밑위|rise/i.test(h)) return { key: 'rise' }
-  if (/밑단|헴|hem/i.test(h)) return { key: 'hem', flat, flatBelow: 30 }
+  if (/밑단|헴|hem/i.test(h) && !sleeve) return { key: 'hem', flat, flatBelow: 30 }
   if (/무릎|knee/i.test(h)) return { key: 'knee', flat, flatBelow: 30 }
   // 신발 표(무신사 모양): '신발 길이'는 신발 바깥 길이(cm→mm)라 참고용 shoeLength로만 두고 발길이로 쓰지 않아요.
   // '신발 너비'는 cm→mm로 바꿔 발볼(footWidth)로 써요. '발 길이'는 권장 발길이(mm), '굽/솔 높이'는 cm예요.
@@ -34,7 +40,7 @@ export function mapHeader(header, category) {
   if (/엉덩이|힙|hip/i.test(h)) return { key: 'hip', flat, flatBelow: 70 }
   if (/허리|waist/i.test(h)) return { key: 'waist', flat, flatBelow: 55 }
   if (/화장/.test(h)) return { key: 'arm', minValue: 40, fromNeck: true }
-  if (/소매|팔|sleeve/i.test(h)) return { key: 'arm', minValue: 40 }
+  if (/소매|팔|sleeve/i.test(h)) return { key: 'arm', minValue: 40, width: /너비|둘레|통|폭|width/i.test(h) }
   if (/발길이|발사이즈|footlength|footsize/i.test(h)) return { key: 'footLength', scaleBelow: 40 }
   // 총장·총기장·총길이·전체길이·상의/하의/옷 길이처럼 쇼핑몰마다 다르게 적는 '옷 길이' 이름들 (소매·발·신발 길이는 위에서 먼저 걸러요)
   if (/총장|기장|총기장|총길이|전체길이|전장|상의길이|하의길이|아우터길이|원피스길이|스커트길이|옷길이|^길이$|length/i.test(h)) return LENGTH_KEY[category] ? { key: LENGTH_KEY[category] } : null
@@ -58,9 +64,9 @@ export function toNumber(cell) {
 }
 
 const ALPHA_SIZES = 'XXS|XS|S|M|L|XL|XXL|[2-5]XL|XXXL|FREE|F|프리|ONE ?SIZE'
-// '0 (S)', '1(M)', '4 (2XL)' 같은 "번호 (글자)" 표기, 글자 사이즈, 숫자 사이즈(95/100/105 등)를 모두 받아요.
+// '0 (S)', '1(M)', '4 (2XL)' 같은 "번호 (글자)" 표기, 글자 사이즈, 숫자 사이즈(95/100/105 등), '046 (95)' 같은 "호칭 (숫자)" 표기를 모두 받아요.
 export const SIZE_LABEL_RE = new RegExp(
-  `^(?:${ALPHA_SIZES}|\\d{1,2}\\(?(?:${ALPHA_SIZES})\\)|(?:${ALPHA_SIZES})\\(\\d{1,3}\\)|\\d{1,3}(?:\\.\\d)?|[0-9]{2,3}\\(?[A-Z]*\\)?)$`,
+  `^(?:${ALPHA_SIZES}|\\d{1,2}\\(?(?:${ALPHA_SIZES})\\)|(?:${ALPHA_SIZES})\\(\\d{1,3}\\)|\\d{2,3}\\(\\d{2,3}\\)|\\d{1,3}(?:\\.\\d)?|[0-9]{2,3}\\(?[A-Z]*\\)?)$`,
   'i',
 )
 // 영문 헤더(Length, Chest 등)도 읽어요. 공백은 지우고 비교합니다('발 길이' → '발길이').
@@ -69,10 +75,11 @@ const ALPHA_ONLY_RE = new RegExp(`^(?:${ALPHA_SIZES})$`, 'i')
 const PAREN_RE = new RegExp(`^\\d{1,2}\\((?:${ALPHA_SIZES})\\)$`, 'i')
 
 /** 공백을 없애고 대문자로 맞춘 비교용 이름. '1 (M)' → '1(M)' */
+const SHORT_SLEEVE_HEM_FLAT_CM = 26 // 반팔 소매 끝: 이보다 작으면 단면으로 봐요
 export const normLabel = (s) => String(s || '').replace(/\s/g, '').toUpperCase()
 const displayText = (s) => String(s || '').replace(/\s+/g, ' ').trim()
-// '1(M)' 안의 글자 'M' (없으면 null)
-const innerToken = (n) => (n.match(/^\d{1,2}\(([^)]+)\)$/) || [])[1] || null
+// '1(M)' 안의 글자 'M', '046(95)' 안의 '95' (없으면 null)
+const innerToken = (n) => (n.match(/^\d{1,3}\(([^)]+)\)$/) || [])[1] || null
 
 /** 라벨 모양: paren('1(M)'), alpha('M'), numeric('95'), mixed */
 export function labelClassOf(labels) {
@@ -80,7 +87,8 @@ export function labelClassOf(labels) {
   return classes.size === 1 ? [...classes][0] : classes.size === 0 ? 'none' : 'mixed'
 }
 const CLASS_RANK = { paren: 3, alpha: 3, mixed: 2, numeric: 1, none: 0 }
-const numOf = (l) => Number(String(l).replace(/[^\d.]/g, ''))
+// '95(100)'은 괄호 앞 숫자로 비교해요 (숫자를 이어 붙이면 95100이 돼요).
+const numOf = (l) => Number(String(l).replace(/^(\d+)\(\d+\)$/, '$1').replace(/[^\d.]/g, ''))
 const isIncreasing = (labels) => labels.every((l, i) => i === 0 || numOf(l) > numOf(labels[i - 1]))
 
 // 구매 옵션 이름과 표 라벨이 겹치는지: 이름이 같거나, 표 라벨이 옵션 안의 글자('S' vs '0 (S)')와 같으면 겹쳐요.
@@ -102,6 +110,9 @@ function matchOption(label, optionList) {
   const n = normLabel(label)
   const t = innerToken(n) || headToken(n)
   const numeric = /^\d{1,2}$/.test(n)
+  // 이름이 정확히 같은 옵션이 먼저예요 (표 '100'이 옵션 '95 (100)'에 먼저 걸리지 않게).
+  const same = optionList.find((o) => normLabel(o) === n)
+  if (same) return same
   for (const o of optionList) {
     const keys = optionKeys(o)
     if (keys.includes(n) || (t && keys.includes(t))) return o
@@ -450,11 +461,18 @@ export function analyzeSizeCharts(rowsListIn, category, optionLabels = []) {
   const bodyChart = cat !== 'dress' && cat !== 'shoes' && ['chest', 'waist', 'hip'].every((k) => mappedKeys.has(k))
   if (bodyChart) mapping = mapping.map((m) => (m?.key === 'arm' ? null : m))
   // 단면/둘레는 값마다가 아니라 열 전체로 정해요(가운데 값 기준). 값마다 보면 큰 사이즈만 둘레로 읽혀 같은 표에서 오락가락해요.
+  const midOf = (i) => {
+    const vals = best.body.map((r) => toNumber(r[i])).filter((v) => v != null).sort((a, b) => a - b)
+    return vals.length ? vals[Math.floor((vals.length - 1) / 2)] : null
+  }
+  // 반팔은 소매 끝이 넓어 단면이 16~24cm쯤이에요(긴팔 소매 끝은 둘레가 그 정도). 소매 길이 열이 반팔이면 기준을 올려요.
+  const shortTable = mapping.some((m, i) => m?.key === 'arm' && !m.fromNeck && !m.width && midOf(i) != null && midOf(i) < m.minValue)
   mapping = mapping.map((m, i) => {
     if (!m?.flatBelow || m.flat) return m
-    const vals = best.body.map((r) => toNumber(r[i])).filter((v) => v != null).sort((a, b) => a - b)
-    if (!vals.length) return m
-    return { ...m, flat: vals[Math.floor((vals.length - 1) / 2)] < m.flatBelow, flatBelow: 0 }
+    const mid = midOf(i)
+    if (mid == null) return m
+    const below = m.key === 'sleeveHem' && shortTable ? SHORT_SLEEVE_HEM_FLAT_CM : m.flatBelow
+    return { ...m, flat: mid < below, flatBelow: 0 }
   })
   const measures = {}
   const widthLevels = {}
@@ -473,6 +491,7 @@ export function analyzeSizeCharts(rowsListIn, category, optionLabels = []) {
     if (shown !== label) display[label] = shown
     const m = {}
     const cells = []
+    let shortSleeve = null
     r.forEach((cell, i) => {
       const map = mapping[i]
       if (i > 0) cells.push({ raw: displayText(cell), value: null, converted: false })
@@ -495,7 +514,11 @@ export function analyzeSizeCharts(rowsListIn, category, optionLabels = []) {
         cells[i - 1].converted = true
         return
       }
-      if (map.minValue && v < map.minValue) return
+      if (map.minValue && v < map.minValue) {
+        // 40cm 미만은 반팔 소매예요. 팔길이(arm)와 비교하면 '매우 짧음'이 되니 따로 두고 실측으로만 써요.
+        if (v >= MIN_SLEEVE_CM && !map.width && (!shortSleeve || shortSleeve.fromNeck)) shortSleeve = { v, fromNeck: !!map.fromNeck }
+        return
+      }
       // 단면 → 둘레(×2). 발볼처럼 cm로 적힌 값(30 미만)은 mm로 바꿔요.
       const raw = map.divideFrom && v >= map.divideFrom ? v / 10 : v // 굽높이가 mm(50)로 적힌 표는 cm(5)로
       const converted = map.divideFrom ? raw : map.scaleBelow && v < map.scaleBelow ? v * 10 : map.flat || (map.flatBelow && v < map.flatBelow) ? v * 2 : v
@@ -511,6 +534,11 @@ export function analyzeSizeCharts(rowsListIn, category, optionLabels = []) {
       const sh = m.shoulder != null ? m.shoulder : m.chest != null ? (m.chest / 2) * 0.9 : null
       if (sh != null) m.arm = Math.round((m.arm - sh / 2) * 10) / 10
       else delete m.arm
+    }
+    if (shortSleeve && m.arm == null) {
+      const half = m.shoulder != null ? m.shoulder / 2 : m.chest != null ? (m.chest / 4) * 0.9 : null
+      const len = !shortSleeve.fromNeck ? shortSleeve.v : half != null ? Math.round((shortSleeve.v - half) * 10) / 10 : 0
+      if (len >= MIN_SLEEVE_CM) m.sleeveLength = len
     }
     if (Object.keys(m).length) measures[label] = m
     viewRows.push({ label, shown, cells: cells.slice(0, 10) })
@@ -578,8 +606,9 @@ const FIT_WORDS = {
 // 2) 없으면 '평소/보통 L 입는데' 같은 평소 사이즈 표현을 뺀 본문에서 'M 샀어요/구매/주문' 표현만 봅니다.
 // 서로 다른 사이즈가 둘 이상 나오면 어느 쪽인지 알 수 없어 비워 둬요.
 const SIZE_TOK = 'XXS|XS|S|M|L|XL|XXL|2XL|3XL|FREE|프리'
-const USUAL_RE = new RegExp(`(?:평소|보통|원래|항상|주로|평상시|늘)\\s*(?:에는|엔|는|은)?\\s*(?:사이즈\\s*(?:는|가)?\\s*)?(?:${SIZE_TOK}|\\d{2,3})(?![A-Za-z0-9])\\s*(?:사이즈|로|으로)?`, 'gi')
-const HABIT_RE = new RegExp(`(?<![A-Za-z0-9])(?:${SIZE_TOK}|\\d{2,3})\\s*(?:mm|㎜)?\\s*(?:사이즈)?\\s*(?:입는|신는)`, 'gi')
+const NAMED_TOK = '\\d{2,3}\\s*\\(\\s*\\d{2,3}\\s*\\)' // '046 (95)'
+const USUAL_RE = new RegExp(`(?:평소|보통|원래|항상|주로|평상시|늘)\\s*(?:에는|엔|는|은)?\\s*(?:사이즈\\s*(?:는|가)?\\s*)?(?:${NAMED_TOK}|${SIZE_TOK}|\\d{2,3})(?![A-Za-z0-9])\\s*(?:사이즈|로|으로)?`, 'gi')
+const HABIT_RE = new RegExp(`(?<![A-Za-z0-9])(?:${NAMED_TOK}|${SIZE_TOK}|\\d{2,3})\\s*(?:mm|㎜)?\\s*(?:사이즈)?\\s*(?:입는|신는)`, 'gi')
 const OPTION_CUT_RE = /평소|보통|원래|항상|주로|평상시|입는|키\s*\d|몸무게|\d{2,3}\s*(?:cm|kg)|[.!?。]/i
 const normTok = (x) => x.toUpperCase().replace('프리', 'FREE')
 
@@ -591,11 +620,16 @@ function uniqueSize(found, labels) {
 
 function pickReviewSize(t, sizeLabels) {
   const labels = sizeLabels.map((s) => String(s).toUpperCase())
+  const body = t.replace(USUAL_RE, ' ').replace(HABIT_RE, ' ')
+  // '046 (95)'처럼 표의 이름을 그대로 적은 것 (표에 있는 이름만). after: 바로 뒤에 와야 하는 말
+  const namedIn = (s, after = '') => [...s.matchAll(new RegExp(`(?<!\\d)(${NAMED_TOK})${after}`, 'g'))].map((m) => m[1].replace(/\s/g, '')).filter((l) => labels.includes(l))
   const opt = t.match(/구매\s*옵션/)
   if (opt) {
     let seg = t.slice(opt.index + opt[0].length, opt.index + opt[0].length + 40)
     const cut = seg.search(OPTION_CUT_RE)
     if (cut >= 0) seg = seg.slice(0, cut)
+    const named = namedIn(seg)
+    if (named.length) return uniqueSize(named, labels)
     const re = new RegExp(`(?<![A-Za-z0-9가-힣])(?:\\d{1,2}\\s*\\(\\s*)?(${SIZE_TOK})(?![A-Za-z0-9가-힣])`, 'gi')
     const found = [...seg.matchAll(re)].map((m) => m[1])
     if (found.length) return uniqueSize(found, labels)
@@ -609,18 +643,21 @@ function pickReviewSize(t, sizeLabels) {
       if (last) return last
     }
   }
-  const body = t.replace(USUAL_RE, ' ').replace(HABIT_RE, ' ')
   const patterns = [
     new RegExp(`(?:^|[^A-Za-z0-9])(${SIZE_TOK})\\s*(?:사이즈|로|으로|구매|샀|입|주문|사)`, 'gi'),
     new RegExp(`(?<![A-Za-z0-9])\\d{1,2}\\s*\\(\\s*(${SIZE_TOK})\\s*\\)`, 'gi'),
     /(?<![\d.,])(\d{2,3})\s*(?:mm|㎜)?\s*(?:사이즈|인치|로 구매|으로 구매|샀|구매|주문|신어|신었|신고)/g,
     /(?<![\d.])(2[0-9]\d|3[01]\d)\s*(?:mm|㎜)(?![A-Za-z])/g, // 신발 '265mm'
   ]
+  const bought = namedIn(body, '\\s*(?:사이즈)?\\s*(?:를|로|으로)?\\s*(?:샀|구매|주문)')
   for (const re of patterns) {
-    const found = [...body.matchAll(re)].map((m) => m[1])
+    const found = [...body.matchAll(re)].map((m) => m[1]).concat(bought)
     if (found.length) return uniqueSize(found, labels)
   }
-  return null
+  // 산 사이즈라고 적은 다른 이름이 없을 때만, 표에 있는 이름을 그대로 적은 글을 써요.
+  // '046 (95)는 작을 것 같아서 큰 걸로 했어요'처럼 고민하거나 바꾼 이름이면 산 사이즈로 치지 않아요.
+  if (opt || /것\s*같|대신|말고|걸로|보다|바꿨|바꿔|교환/.test(body)) return null
+  return uniqueSize(namedIn(body), labels)
 }
 
 export function parseReviewText(text, sizeLabels = []) {

@@ -1,6 +1,7 @@
 import { shoeWardrobeFields } from './shoeFit.js'
 import { bodyValuesForProfile, partVerdicts } from './fitEngine.js'
 import { PHOTO_PARTS } from './bodyEstimate.js'
+import { noLongSleeve } from './garmentKind.js'
 
 // 옷장 순수 로직 (저장은 storage.js). 프로토타입의 "내 옷장 속 비슷한 옷과 비교"를 옮겼어요.
 
@@ -54,6 +55,15 @@ export function makeWardrobeItem({ product, size, verdicts = [], image = null, i
     ...(product.sizeChart?.rows?.length ? { sizeChart: product.sizeChart } : {}),
     ...(shoe?.status || shoe?.note ? { verdictStatus: shoe.status, verdictNote: shoe.note } : {}),
   }
+}
+
+/**
+ * 화면에 보여줄 저장된 판정. 예전에 담은 반팔·민소매 옷에는 팔길이 판정이 남아 있어서 보여줄 때만 걸러요(저장된 값은 그대로).
+ * item: 옷장 항목 { product: { name, category }, verdicts }
+ */
+export function shownVerdicts(item) {
+  const list = item?.verdicts || []
+  return noLongSleeve(item?.product?.name, item?.product?.category) ? list.filter((v) => v.part !== 'arm') : list
 }
 
 // target: { id?, category, measures } → 같은 그룹에서 치수 차이가 가장 작은 옷과 부위별 차이

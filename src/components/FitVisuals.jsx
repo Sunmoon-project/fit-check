@@ -64,11 +64,11 @@ export function EaseGauge({ verdicts }) {
 
 const unitOf = (part) => (part === 'footLength' || part === 'footWidth' ? 'mm' : 'cm')
 const signed = (n) => `${n > 0 ? '+' : ''}${n}`
-const SOURCE = { measured: '직접', photo: '사진' }
+const SOURCE = { measured: '직접', photo: '사진', review: '후기' }
 
 /**
  * 내 반영값(직접 잰 값·사진 추정·공식 추정)과 고른 사이즈 실측을 나란히 놓고 부위별 여유와 판정을 보여줘요.
- * rows: partVerdicts 결과(part·label·body·garment·ease·verdict·key·level), source: 부위별 'measured'|'photo'
+ * rows: partVerdicts 결과(part·label·body·garment·ease·verdict·key·level), source: 부위별 'measured'|'photo'|'review'(비슷한 체형 후기로 어림)
  */
 export function SizeCompareTable({ rows, size, source = {} }) {
   const list = (rows || []).filter((r) => r && typeof r.body === 'number' && typeof r.garment === 'number')
@@ -83,7 +83,7 @@ export function SizeCompareTable({ rows, size, source = {} }) {
           {list.map((r) => {
             const u = unitOf(r.part)
             const ease = Math.round((r.garment - r.body) * 10) / 10
-            const src = r.isLength ? '표준' : SOURCE[source[r.part]] || '추정'
+            const src = r.isLength && source[r.part] !== 'review' ? '표준' : SOURCE[source[r.part]] || '추정'
             return (
               <tr key={r.part}>
                 <th scope="row">{r.label}</th>

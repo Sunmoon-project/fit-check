@@ -152,7 +152,7 @@ export default function ResultView({ product: parsedProduct, profile, calibratio
 
       {onTryOn && !isShoes ? (
         // 가상 피팅은 별도 탭에서 해요. 이 옷과 고른 사이즈를 그대로 넘겨요.
-        <button type="button" className="card tryon-link" onClick={() => onTryOn({ product, size: selectedSize, verdicts, measures: product.sizeChart?.measures?.[selectedSize] || null })}>
+        <button type="button" className="card tryon-link" onClick={() => onTryOn({ product, size: selectedSize, verdicts, measures: product.sizeChart?.measures?.[selectedSize] || null, bodyValues: result.bodyValues || null })}>
           <span>
             <strong>가상 피팅</strong>
             <span className="muted small">내 사진에 이 옷({selectedSize || '-'})을 입혀 보기</span>
@@ -160,7 +160,7 @@ export default function ResultView({ product: parsedProduct, profile, calibratio
           <span aria-hidden>→</span>
         </button>
       ) : (
-        <TryOnPanel product={product} profile={profile} selectedSize={selectedSize} verdicts={verdicts} captureRef={captureRef} />
+        <TryOnPanel product={product} profile={profile} selectedSize={selectedSize} verdicts={verdicts} captureRef={captureRef} bodyValues={result.bodyValues || null} />
       )}
 
       {!isShoes && <BestFitCard pick={bestPick} hasWardrobe={wardrobe.length > 0} recommended={result.recommendedSize} labelOf={labelOf} onSelect={setPicked} />}

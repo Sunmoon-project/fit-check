@@ -112,7 +112,7 @@ export default function UrlInput({ onProduct, recent = [] }) {
                 <span className="recent-meta">
                   <strong>{w.product.name}</strong>
                   <span className="muted small">{[w.product.mall, CATEGORY_LABEL[w.product.category], w.size].filter(Boolean).join(' · ')}</span>
-                  <VerdictLine verdicts={w.verdicts} item={w} />
+                  <VerdictLine item={w} />
                 </span>
               </button>
             ))}

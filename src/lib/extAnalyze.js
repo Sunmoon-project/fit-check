@@ -101,6 +101,14 @@ function exportData(product, pageUrl, result) {
   }
 }
 
+const FIT_BODY_KEYS = ['shoulder', 'chest', 'arm', 'topLength', 'outerLength']
+function fitBodyOf(v) {
+  const out = {}
+  for (const k of FIT_BODY_KEYS) if (Number.isFinite(v?.[k])) out[k] = v[k]
+  if (v?.layer) out.layer = { chest: Number(v.layer.chest) || 0, shoulder: Number(v.layer.shoulder) || 0 }
+  return out
+}
+
 // 사이즈 탭별 비교 표용 값: 내 치수(직접 입력/추정) vs 옷 실측 vs 여유 → 판정. 실측만 있는 부위는 그대로 표시해요.
 function compareView(product, profile, result, learned = null) {
   if (!product.sizeChart) return { view: null, failed: false }
@@ -218,6 +226,8 @@ export function analyzePage(root, pageUrl, profile, extVersion = '', opts = {}) 
       excludedTotal: (result.excludedReviews || []).length,
     },
     exportData: exportData(product, pageUrl, result),
+    // 모바일 입어 보기 시트의 핏 윤곽이 카드의 부위별 판정과 같은 몸 값을 쓰게 넘겨요(상의·아우터만, 숫자만).
+    fitBody: product.category === 'top' || product.category === 'outer' ? fitBodyOf(result.bodyValues || bodyValuesForProfile(profile, product).values) : null,
     // 학습값 사용 상태({ used, total, categorySamples, text })와, 요청했을 때만 이 상품 후기에서 만든 학습 샘플(개인 식별 정보 없음)
     learning: result.learning || null,
     // 사이즈표를 읽은 경우에만 사이즈표 모음에 저장할 입력(후기·체형 없음). 요청했을 때만 만들어요.
