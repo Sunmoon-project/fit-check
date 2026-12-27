@@ -65,10 +65,11 @@ export const PRODUCTS = {
         ['L', 46, 54, 21, 70],
       ],
       // 둘레형 치수는 단면*2로 환산해 비교(가슴둘레 등). 어깨/팔/기장은 그대로.
+      // 반팔 소매는 실제 페이지를 읽을 때처럼 팔길이(arm)가 아니라 sleeveLength에 넣어요.
       measures: {
-        S: { shoulder: 42, chest: 96, arm: 57, topLength: 64 },
-        M: { shoulder: 44, chest: 102, arm: 58, topLength: 67 },
-        L: { shoulder: 46, chest: 108, arm: 59, topLength: 70 },
+        S: { shoulder: 42, chest: 96, sleeveLength: 19, topLength: 64 },
+        M: { shoulder: 44, chest: 102, sleeveLength: 20, topLength: 67 },
+        L: { shoulder: 46, chest: 108, sleeveLength: 21, topLength: 70 },
       },
     },
     reviews: reviews['https://shop-a.example.com/goods/12345'],

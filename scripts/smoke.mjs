@@ -6670,8 +6670,7 @@ test('모바일 입어 보기: 카드가 사이즈표 실측·추천 사이즈·
 
 
 test('핏 윤곽(리뷰 반영): 옷장 사이즈표 measures가 비면 담은 사이즈 실측으로 그리고, 모바일은 분석 중 칩을 눌러도 다시 분석하지 않는다', () => {
-  const studio = readFileSync(new URL('../src/components/TryOnStudio.jsx', import.meta.url), 'utf8')
-  assert.ok(studio.includes('Object.keys(chosen?.sizeChart?.measures || {}).length ? chosen.sizeChart :'), '빈 measures({})는 사이즈표가 없는 것으로')
+  // 옷장 사이즈표 measures가 빈 경우는 아래 '사이즈표에 없는 담은 사이즈' 테스트가 tryOnFit으로 확인해요
   const tryon = readFileSync(new URL('../mobile/tryon.js', import.meta.url), 'utf8')
   assert.ok(tryon.includes('if (posing?.for !== target)') && tryon.includes('await posing.promise'), '같은 사진은 한 번만 분석')
   assert.ok(!/\bposeRun\b/.test(tryon))
@@ -9075,7 +9074,8 @@ test('옷 윤곽(fitGeometry): 팔을 수평이나 그보다 높이 들어도 �
 })
 
 // 웹의 useFitOutline(FitOverlay.jsx)을 화면 없이 그대로 실행해요. react와 사진 분석(poseRuntime)만 작은 가짜로 바꿔 끼워요.
-async function openFitOutline({ measures, selectedSize = null, detect = async () => fakePose({ armGap: 260 }) }) {
+const TF_TAB = await import('../src/lib/tryOnCurrent.js')
+async function openFitOutline({ measures, selectedSize = null, detect = async () => fakePose({ armGap: 260 }), ...extra }) {
   const { build } = await import('esbuild')
   const fakes = {
     react: 'export const { useState, useEffect, useMemo, useRef, useCallback } = globalThis.__hooks',
@@ -9127,7 +9127,7 @@ async function openFitOutline({ measures, selectedSize = null, detect = async ()
   ctx.window = ctx
   ctx.globalThis = ctx
   vm.runInNewContext(`${out.outputFiles[0].text};globalThis.mod = mod`, ctx)
-  const props = { photo: 'data:image/jpeg;base64,AA', product: { name: '긴팔 티셔츠', category: 'top' }, profile: { gender: 'male', height: 175, weight: 70 }, measures, selectedSize }
+  const props = { photo: 'data:image/jpeg;base64,AA', product: { name: '긴팔 티셔츠', category: 'top' }, profile: { gender: 'male', height: 175, weight: 70 }, measures, selectedSize, ...extra }
   let value
   const settle = async () => {
     for (let i = 0; i < 10; i++) {
@@ -9168,6 +9168,22 @@ await atest('핏 윤곽: 저장한 사이즈 이름이 1 (M) 꼴이어도 그 �
   assert.equal(await sizeFor('95 (100)', { 100: FIT_CHART.S, '95(100)': FIT_CHART.M }), '95(100)')
   // 고른 사이즈가 없으면 첫 사이즈
   assert.equal(await sizeFor(null), 'S')
+})
+
+await atest('입어 보기 탭: 담은 사이즈가 사이즈표에 없으면 누를 때까지 다른 사이즈로 그리지 않고 담을 때 판정을 둔다', async () => {
+  const saved = [{ part: 'chest', label: '가슴', verdict: '적당', key: 'regular', ease: 6 }]
+  const fit = TF_TAB.tryOnFit({ product: { name: '긴팔 티셔츠', category: 'top' }, size: 'M/95', verdicts: saved, sizeChart: { measures: { S: FIT_CHART.S, L: FIT_CHART.L } } }, { gender: 'male', height: 175, weight: 70 })
+  const o = await openFitOutline({ measures: fit.measures, selectedSize: 'M/95', pickFirst: false, verdictsBySize: fit.bySize })
+  assert.deepEqual([o.now().size, o.now().fit], [null, null])
+  assert.match(o.now().note, /사이즈표에 없어요/)
+  assert.deepEqual(TF_TAB.fitAt(fit, o.now().size), { size: 'M/95', rows: [], verdicts: saved })
+  await o.tapSize('L')
+  assert.equal(o.now().size, 'L')
+  assert.equal(o.now().fit.deltas.chest.ease, TF_TAB.fitAt(fit, 'L').rows.find((v) => v.part === 'chest').ease)
+  o.close()
+  const [studio, panel] = ['TryOnStudio', 'TryOnPanel'].map((n) => readFileSync(new URL(`../src/components/${n}.jsx`, import.meta.url), 'utf8'))
+  assert.ok(panel.includes('pickFirst: !compared'))
+  assert.match(studio, /function choose\(key\) \{\n\s*if \(key === pick\) return/, '같은 옷을 다시 눌러도 표만 담은 사이즈로 돌아가지 않아요')
 })
 
 await atest('핏 윤곽(웹): 인터넷 문제로 사진 분석이 실패하면 다시 연결되거나 사이즈를 누를 때 다시 분석한다', async () => {
@@ -9390,6 +9406,151 @@ await atest('모바일 시트: 사진 메뉴가 열려 페이지가 포커스를
   click('file')
   on.blur()
   assert.equal(focused, 2)
+})
+
+// ---- 입어 보기 한 화면의 숫자: 핏 표·핏 윤곽·부위별 칩이 같은 계산을 써요 (2026-12-27) ----
+const TF = await import('../src/lib/tryOnCurrent.js')
+const { toSection } = await import('../src/data/measurements.js')
+const JACKET = PRODUCTS['https://shop-b.example.com/outer/77120']
+const SHORT_TEE = PRODUCTS['https://shop-a.example.com/goods/12345']
+const TRYON_PROFILE = { gender: 'male', height: 175, weight: 70, preferredFit: 'regular' }
+const studioHtml = (props) => render(WEB.TryOnStudio, { profile: TRYON_PROFILE, wardrobe: [], onBack: noop, onSaveImage: noop, ...props })
+const signedCm = (n) => `${n > 0 ? '+' : ''}${n}`
+// 화면에 그려진 표(부위 → 차이·판정)와 칩(부위 → 판정)
+const tableOf = (html) => Object.fromEntries([...html.matchAll(/<tr><th scope="row">(.*?)<\/th>(.*?)<\/tr>/g)].map(([, part, row]) => [part, { ease: textOf(row.match(/<td class="v-[^"]*">(.*?)<small>/)[1]), verdict: textOf(row.match(/fv-verdict[^>]*>(.*?)<\/span>/)[1]) }]))
+const chipsOf = (html) => [...html.matchAll(/class="vchip v-[^"]*">(.*?)<\/li>/g)].map((m) => textOf(m[1]))
+const currentOf = (product, size, profile = TRYON_PROFILE) => TF.refreshTryOn({ product, size, measures: product.sizeChart.measures[size] }, { profile })
+const outlineOf = (option, size, profile = TRYON_PROFILE) => {
+  const fit = TF.tryOnFit(option, profile)
+  return FG.fitOutline({ measures: fit.measures[size], body: fit.body, verdicts: fit.bySize[size], joints: fitJoints(), cmPerPx: FIT_CM_PER_PX, category: option.product.category, name: option.product.name })
+}
+function sameNumbers(html, option, size, rows) {
+  const table = tableOf(html)
+  assert.deepEqual(table, Object.fromEntries(rows.map((v) => [v.label, { ease: signedCm(toSection(v.part, v.ease)), verdict: v.verdict }])), `${size} 표`)
+  assert.deepEqual(chipsOf(html), rows.filter((v) => !v.isLength || v.level !== 2).map((v) => `${v.label} ${v.verdict}`), `${size} 칩`)
+  const o = outlineOf(option, size)
+  for (const v of rows) {
+    const text = o.labels.find((l) => l.text.startsWith(v.label)).text
+    assert.ok(text.startsWith(`${v.label} ${signedCm(toSection(v.part, v.ease)).replace('-', '−').replace(/^0$/, '±0')}cm`), `${size} 윤곽 ${text}`)
+  }
+}
+
+test('입어 보기(결과 화면에서 바로): 표·윤곽·칩이 결과 화면의 부위별 판정과 모든 사이즈에서 같다', () => {
+  const result = generateFitComment(TRYON_PROFILE, JACKET)
+  for (const { size, verdicts } of result.perSize) {
+    const current = currentOf(JACKET, size)
+    sameNumbers(studioHtml({ current }), current, size, verdicts)
+  }
+  const html = studioHtml({ current: currentOf(JACKET, 'M') })
+  assert.deepEqual(tableOf(html)['가슴'], { ease: '+3', verdict: '적당' })
+  assert.ok(html.includes('>후기</em>'), '비슷한 체형 후기로 어림한 내 치수라고 표시해요')
+  assert.ok(textOf(html).includes('차이는 옷 실측에서 내 치수를 뺀 값'), '숫자의 뜻')
+})
+
+test('입어 보기(옷장에서): 표·윤곽·칩이 지금 내 정보 하나로 계산되고, 결과 화면과 다를 수 있다고 알린다', () => {
+  const result = generateFitComment(TRYON_PROFILE, JACKET)
+  for (const { size, verdicts } of result.perSize) {
+    const item = makeWardrobeItem({ product: JACKET, size, verdicts, now: 1 })
+    const before = JSON.stringify(item)
+    const rows = partVerdicts(bodyValuesForProfile(TRYON_PROFILE, JACKET).values, JACKET.sizeChart.measures[size], 'outer')
+    const html = studioHtml({ wardrobe: [item] })
+    sameNumbers(html, item, size, rows)
+    assert.ok(textOf(html).includes('사이즈 추천 화면의 숫자와 다를 수 있어요'))
+    assert.ok(!html.includes('>후기</em>'))
+    assert.equal(JSON.stringify(item), before, '저장된 옷은 고쳐 쓰지 않아요')
+  }
+  // 체형을 고치면 세 곳이 함께 따라가요
+  const item = makeWardrobeItem({ product: JACKET, size: 'M', verdicts: result.perSize[0].verdicts, now: 1 })
+  const bigger = { ...TRYON_PROFILE, measurements: { chest: 110 } }
+  const html = studioHtml({ wardrobe: [item], profile: bigger })
+  assert.deepEqual(tableOf(html)['가슴'], { ease: '+3', verdict: '적당' })
+  assert.ok(chipsOf(html).includes('가슴 적당'))
+  assert.ok(outlineOf(item, 'M', bigger).labels.some((l) => l.text === '가슴 +3cm'))
+})
+
+test('입어 보기: 학습값으로 옮긴 판정 기준도 윤곽 색에 똑같이 쓴다', () => {
+  const m = { shoulder: 46, chest: 106, topLength: 69, arm: 60 }
+  const judged = partVerdicts(FIT_BODY, m, 'top').map((v) => (v.part === 'chest' ? { ...v, level: 4, key: 'oversize', verdict: '매우 넉넉' } : v))
+  const f = fitOf(m, { verdicts: judged })
+  assert.equal(f.labels.find((l) => l.part === 'chest').key, 'oversize')
+  assert.equal(f.deltas.chest.verdict, '매우 넉넉')
+})
+
+test('입어 보기: 사이즈표에 없는 담은 사이즈와 사이즈표가 없는 옷도 담은 실측으로 비교한다', () => {
+  const product = { name: '긴팔 티셔츠', category: 'top' }
+  const odd = TF.tryOnFit({ product, size: '95', measures: FIT_CHART.M, sizeChart: { measures: { L: FIT_CHART.L } } }, TRYON_PROFILE)
+  assert.equal(odd.size, '95')
+  assert.deepEqual(Object.keys(odd.measures).sort(), ['95', 'L'])
+  assert.equal(odd.bySize['95'].find((v) => v.part === 'chest').garment, 106)
+  const alone = TF.tryOnFit({ product, size: 'M', measures: FIT_CHART.M, sizeChart: { measures: {} } }, TRYON_PROFILE)
+  assert.deepEqual([alone.size, Object.keys(alone.measures)], ['M', ['M']])
+  assert.equal(TF.tryOnFit({ product, size: '1 (M)', sizeChart: { measures: { '1(M)': FIT_CHART.M } } }, TRYON_PROFILE).size, '1(M)', '화면 이름도 사이즈표 줄에 이어요')
+  // 실측이 전혀 없으면 담을 때 판정만 남아요
+  const saved = [{ part: 'chest', label: '가슴', verdict: '적당', key: 'regular', ease: 6 }]
+  const none = TF.tryOnFit({ product, size: 'M', verdicts: saved }, TRYON_PROFILE)
+  assert.deepEqual([none.measures, none.verdicts], [null, saved])
+})
+
+test('입어 보기: 비교할 실측이 없는 사이즈를 고르면 다른 사이즈의 판정을 대신 보여주지 않는다', () => {
+  const saved = [{ part: 'chest', label: '가슴', verdict: '적당', key: 'regular', ease: 6 }]
+  const fit = TF.tryOnFit({ product: { name: '긴팔 티셔츠', category: 'top' }, size: 'M', measures: FIT_CHART.M, verdicts: saved, sizeChart: { measures: { M: FIT_CHART.M, XL: { hem: 120 } } } }, TRYON_PROFILE)
+  assert.deepEqual(TF.fitAt(fit, 'XL'), { size: 'XL', rows: [], verdicts: [] })
+  assert.deepEqual(TF.fitAt(fit, null), { size: 'M', rows: fit.bySize.M, verdicts: fit.bySize.M })
+  assert.deepEqual(TF.fitAt(fit, '없는 사이즈').size, 'M')
+  // 담은 사이즈에 비교할 실측이 없으면 담을 때 판정이 남아요
+  const bare = TF.tryOnFit({ product: { name: '긴팔 티셔츠', category: 'top' }, size: 'M', verdicts: saved, sizeChart: { measures: { M: { hem: 110 } } } }, TRYON_PROFILE)
+  assert.deepEqual(TF.fitAt(bare, 'M'), { size: 'M', rows: [], verdicts: saved })
+  assert.deepEqual(TF.fitAt(null, 'M'), { size: null, rows: [], verdicts: [] })
+})
+
+test('예전에 담은 반팔·민소매: 저장된 팔길이 판정을 화면에서만 거르고, 긴팔은 그대로 보인다', () => {
+  const old = (name) => ({
+    id: name, savedAt: 1, size: 'M', product: { name, mall: 'A몰', category: 'top', url: `https://shop.example/${name}` }, measures: { shoulder: 44, chest: 102, arm: 58, topLength: 67 },
+    verdicts: [{ part: 'chest', label: '가슴', verdict: '적당', key: 'regular', ease: 6 }, { part: 'arm', label: '팔길이', verdict: '타이트', key: 'tight', ease: -2 }],
+  })
+  for (const name of ['베이식 코튼 반팔 티셔츠', '민소매 나시']) {
+    const item = old(name)
+    const before = JSON.stringify(item)
+    for (const it of [item, { ...item, measures: null }]) {
+      assert.ok(!textOf(studioHtml({ wardrobe: [it] })).includes('팔길이 타이트'), `${name} 입어 보기`)
+      assert.ok(!textOf(render(WEB.Wardrobe, { items: [it], profile: TRYON_PROFILE, onDelete: noop, onBack: noop })).includes('팔길이'), `${name} 옷장`)
+    }
+    assert.equal(JSON.stringify(item), before, '저장된 값은 그대로')
+  }
+  assert.ok(textOf(render(WEB.Wardrobe, { items: [old('긴팔 티셔츠')], profile: TRYON_PROFILE, onDelete: noop, onBack: noop })).includes('팔길이 타이트'))
+})
+
+test('데모 상품: 화면 사이즈표(rows)와 계산에 쓰는 실측(measures)이 같다', () => {
+  // 열 이름 → 실측 칸과 배수(단면은 둘레로 2배)
+  const COLS = { 어깨: ['shoulder'], 가슴단면: ['chest', 2], 허리단면: ['waist', 2], 허리둘레: ['waist'], 엉덩이둘레: ['hip'], 허벅지둘레: ['thigh'], 팔길이: ['arm', 1, 'sleeveLength'], 총장: ['length'], 발길이: ['footLength'], '권장 발볼': ['footWidth'] }
+  const LENGTH = { top: 'topLength', outer: 'outerLength', dress: 'dressLength', bottom: 'inseam' }
+  const WIDTH = { 보통: 2, 넓음: 3 }
+  for (const p of Object.values(PRODUCTS)) {
+    const { headers, rows, measures } = p.sizeChart
+    assert.deepEqual(rows.map((r) => String(r[0])).sort(), Object.keys(measures).sort(), p.name)
+    for (const row of rows) {
+      const m = measures[row[0]]
+      headers.slice(1).forEach((h, i) => {
+        const [part, k = 1, alt] = COLS[h]
+        const key = part === 'length' ? LENGTH[p.category] : part
+        const cell = row[i + 1]
+        assert.equal(m[key] ?? m[alt], typeof cell === 'number' ? cell * k : WIDTH[cell], `${p.name} ${row[0]} ${h}`)
+      })
+      assert.equal(Object.keys(m).length, headers.length - 1, `${p.name} ${row[0]}: 표에 없는 실측`)
+    }
+  }
+  const txt = textOf(render(WEB.ResultView, { product: { ...SHORT_TEE, source: 'demo' }, profile: TRYON_PROFILE, calibration: {}, feedbackCount: 0, onFeedback: noop, onRestart: noop, wardrobe: [], onSaveWardrobe: noop }))
+  assert.ok(txt.includes('옷 실측 20cm') && !txt.includes('58cm'))
+})
+
+test('모바일 입어 보기: 시트의 윤곽 숫자가 카드(결과)의 부위별 판정과 같다', () => {
+  const r = generateFitComment(TRYON_PROFILE, JACKET)
+  const pick = Object.fromEntries(['shoulder', 'chest', 'arm', 'topLength', 'outerLength', 'layer'].map((k) => [k, r.bodyValues[k]]))
+  const body = { ...bodyValuesForProfile(TRYON_PROFILE, { name: JACKET.name, category: 'outer' }).values, ...pick }
+  for (const { size, verdicts } of r.perSize) {
+    const f = FG.fitOutline({ measures: JACKET.sizeChart.measures[size], body, joints: fitJoints(), cmPerPx: FIT_CM_PER_PX, category: 'outer', name: JACKET.name })
+    for (const v of verdicts) assert.equal(f.deltas[v.isLength ? 'length' : v.part].ease, v.ease, `${size} ${v.part}`)
+  }
 })
 
 console.log(`\n${passed}개 통과`)

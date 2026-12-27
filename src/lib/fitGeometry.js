@@ -72,10 +72,11 @@ function pointAlong(poly, dist) {
 /**
  * measures: 한 사이즈의 실측 (sizeChart.measures[사이즈], cm. 가슴은 둘레)
  * body: 내 몸 값 (bodyValuesForProfile(...).values: 어깨 너비·가슴 둘레·팔길이·표준 기장, 아우터면 layer)
+ * verdicts: 이 사이즈의 부위별 판정(partVerdicts 결과). 주면 라벨의 숫자·색이 옆의 표·칩과 같은 판정을 써요. 안 주면 여기서 계산해요
  * joints: photoBody.measureFromPose의 joints (사진 픽셀), cmPerPx: 같은 결과의 cmPerPx
  * @returns {{ ok: true, outline, paths, parts, deltas, labels, missing, approx, kind, shortSleeve } | { ok: false, reason }}
  */
-export function fitOutline({ measures, body = {}, joints, cmPerPx, category = 'top', name = '' } = {}) {
+export function fitOutline({ measures, body = {}, verdicts: judged = null, joints, cmPerPx, category = 'top', name = '' } = {}) {
   if (!FIT_CATEGORIES.includes(category)) return fail('핏 윤곽은 상의·아우터만 그려요.')
   if (!(isNum(cmPerPx) && cmPerPx > 0)) return fail('사진 축척을 몰라 윤곽을 그리지 못했어요.')
   const j = joints || {}
@@ -93,7 +94,7 @@ export function fitOutline({ measures, body = {}, joints, cmPerPx, category = 't
 
   // 부위별 판정은 기존 핏 엔진(partVerdicts)과 같은 기준·색을 써요.
   const bodyV = { ...body, ...(noSleeveCompare ? { noSleeve: true } : {}) }
-  const verdicts = Object.fromEntries(partVerdicts(bodyV, m, category).map((v) => [v.part, v]))
+  const verdicts = Object.fromEntries((judged || partVerdicts(bodyV, m, category)).map((v) => [v.part, v]))
   const layer = category === 'outer' ? body.layer || LAYER_ALLOWANCE.jacket : {}
 
   const px = (cm) => cm / cmPerPx

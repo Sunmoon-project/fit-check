@@ -1,6 +1,6 @@
 import { useMemo, useRef, useState } from 'react'
 import { CATEGORY_LABEL } from '../data/measurements.js'
-import { findSimilar, describeDiff, compareRowsFor } from '../lib/wardrobe.js'
+import { findSimilar, describeDiff, compareRowsFor, shownVerdicts } from '../lib/wardrobe.js'
 import { parseImportText, LIMITS } from '../lib/wardrobeImport.js'
 import { trimNote } from '../lib/storage.js'
 import { SHOE_UNSUPPORTED_NOTE } from '../lib/shoeFit.js'
@@ -16,7 +16,8 @@ export function Thumb({ item }) {
   return <img src={src} alt="" referrerPolicy="no-referrer" />
 }
 
-export function VerdictLine({ verdicts, item }) {
+export function VerdictLine({ item }) {
+  const verdicts = shownVerdicts(item)
   if (!verdicts?.length) {
     // 신발은 사이즈 이름을 mm로 읽지 못하면 이유를 같이 보여줘요 (S/M/L·FREE 등)
     const why = item?.verdictStatus === 'unsupported' ? (item.verdictNote || '판정 없음(사이즈 체계 미지원)') : item?.verdictNote
@@ -55,7 +56,7 @@ function ItemDetail({ item, onClear, profile }) {
           <p className="muted small">내 치수는 ‘내 정보’의 반영값이에요. 가슴·허리·엉덩이·허벅지는 단면(둘레의 절반)이에요.</p>
         </>
       ) : (
-        <EaseGauge verdicts={item.verdicts} />
+        <EaseGauge verdicts={shownVerdicts(item)} />
       )}
       {!cmp && measures.length > 0 && (
         <div className="wd-measures">
@@ -82,7 +83,7 @@ export function SimilarInWardrobe({ target, wardrobe }) {
           <strong>{cmp.item.product.name}</strong>
           <span className="muted small"> · {cmp.item.size}</span>
           <p className="small">이 옷({target.size})은 {cmp.diffs.map(describeDiff).join(' · ')}</p>
-          <VerdictLine verdicts={cmp.item.verdicts} item={cmp.item} />
+          <VerdictLine item={cmp.item} />
         </div>
       </div>
     </div>
@@ -206,7 +207,7 @@ export default function Wardrobe({ items, profile = null, onToggleBest, onToggle
                   <div className="wd-info">
                     <strong className="wd-name"><span className={`wd-own ${w.owned ? 'on' : ''}`}>{w.owned ? '보유' : '미보유'}</span>{w.product.name}</strong>
                     <span className="muted small">{w.product.mall} · {CATEGORY_LABEL[w.product.category]} · {w.size || '-'}</span>
-                    <VerdictLine verdicts={w.verdicts} item={w} />
+                    <VerdictLine item={w} />
                     {peer && (
                       <span className="small wd-peer">‘{peer.item.product.name}’ 대비 {peer.diffs.map(describeDiff).join(' · ')}</span>
                     )}
@@ -243,7 +244,7 @@ export default function Wardrobe({ items, profile = null, onToggleBest, onToggle
                     <figcaption>
                       <strong className="small">{w.product.name}</strong>
                       <span className="muted small"> · {w.size || '-'}</span>
-                      <VerdictLine verdicts={w.verdicts} item={w} />
+                      <VerdictLine item={w} />
                     </figcaption>
                   </figure>
                 ))}
