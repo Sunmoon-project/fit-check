@@ -6662,7 +6662,7 @@ test('모바일 입어 보기: 카드가 사이즈표 실측·추천 사이즈·
   const tryon = readFileSync(new URL('../mobile/tryon.js', import.meta.url), 'utf8')
   assert.ok(tryon.includes("from '../src/lib/fitGeometry.js'") && tryon.includes('fitOutline(') && tryon.includes('overlayShapes('))
   // 윤곽은 '입혀 보기'(외부 AI)를 누르기 전에 그려요: 사진을 보여줄 때 updateFit, runHfTryOn은 버튼에서만
-  assert.ok(/\$\('\.go'\)\.disabled = !photo\n  updateFit\(\)/.test(tryon))
+  assert.ok(/  check\(\)\n\}/.test(tryon) && /  showCheck\(\)\n  updateFit\(\)/.test(tryon))
   assert.equal(tryon.match(/runHfTryOn\(/g).length, 1)
   const build = readFileSync(new URL('./buildMobile.mjs', import.meta.url), 'utf8')
   assert.ok(build.includes('<section class="fit" hidden><h2>핏 윤곽 미리보기</h2>') && build.includes('--v-tooTight:#d23b3b'))
@@ -6672,7 +6672,7 @@ test('모바일 입어 보기: 카드가 사이즈표 실측·추천 사이즈·
 test('핏 윤곽(리뷰 반영): 옷장 사이즈표 measures가 비면 담은 사이즈 실측으로 그리고, 모바일은 분석 중 칩을 눌러도 다시 분석하지 않는다', () => {
   // 옷장 사이즈표 measures가 빈 경우는 아래 '사이즈표에 없는 담은 사이즈' 테스트가 tryOnFit으로 확인해요
   const tryon = readFileSync(new URL('../mobile/tryon.js', import.meta.url), 'utf8')
-  assert.ok(tryon.includes('if (posing?.for !== target)') && tryon.includes('await posing.promise'), '같은 사진은 한 번만 분석')
+  assert.ok(tryon.includes('if (posing?.for !== target) posing =') && tryon.includes('await posing.promise'), '같은 사진은 한 번만 분석')
   assert.ok(!/\bposeRun\b/.test(tryon))
   assert.match(tryon, /try \{\n    const body = \{ \.\.\.bodyValuesForProfile/, '윤곽 계산 오류는 문장으로 알려요')
 })
@@ -8979,12 +8979,13 @@ await atest('입어 보기 탭: 몸 치수를 고치면 넘겨받은 옷의 몸 
 })
 
 // mobile/tryon.js를 가짜 화면에서 그대로 실행해요. 사진 분석(poseRuntime)만 바꿔 끼우고, 외부로는 아무것도 보내지 않아요.
+// fakePose는 사람의 왼쪽 관절이 사진 왼쪽에 있어 뒷모습과 같아요. 사진 검사가 막지 않게 좌우를 바꿔 정면으로 넘겨요.
 async function openTryOnSheet(detect) {
   const { build } = await import('esbuild')
   const out = await build({
     entryPoints: [resolvePath(import.meta.dirname, '../mobile/tryon.js')], bundle: true, write: false, format: 'iife', logLevel: 'silent',
     plugins: [{ name: 'fake-pose', setup(b) {
-      b.onLoad({ filter: /poseRuntime\.js$/ }, () => ({ contents: 'export const loadImage = async (s) => s; export const detectPose = (i) => globalThis.__detect(i)' }))
+      b.onLoad({ filter: /poseRuntime\.js$/ }, () => ({ contents: 'export const loadImage = async (s) => s; export const detectPeople = async (i) => { const p = await globalThis.__detect(i); return { width: p.width, height: p.height, people: p.landmarks ? [{ ...p, landmarks: p.landmarks.map((q) => ({ ...q, x: 1 - q.x })) }] : [] } }' }))
     } }],
   })
   const el = () => {
@@ -8996,7 +8997,7 @@ async function openTryOnSheet(detect) {
   const winOn = {}
   const saved = { fitcheckPhoto: 'data:image/jpeg;base64,AA', fitcheckProfile: buildProfile({ gender: 'male', height: '175', weight: '70', preferredFit: 'regular', measurements: {} }).profile }
   const ctx = {
-    console, URL, setTimeout, __detect: detect,
+    console, URL, setTimeout, clearTimeout, __detect: detect,
     document: { querySelector: $, createElement: el, createElementNS: el },
     fetch: () => { throw new Error('외부로 보내면 안 돼요') },
     addEventListener: (t, f) => { winOn[t] = f },
@@ -9086,7 +9087,7 @@ async function openFitOutline({ measures, selectedSize = null, detect = async ()
     plugins: [{ name: 'fakes', setup(b) {
       b.onResolve({ filter: /^react(\/jsx-runtime)?$/ }, (a) => ({ path: a.path, namespace: 'fake' }))
       b.onLoad({ filter: /.*/, namespace: 'fake' }, (a) => ({ contents: fakes[a.path] }))
-      b.onLoad({ filter: /poseRuntime\.js$/ }, () => ({ contents: 'export const loadImage = async (s) => s; export const detectPose = (i) => globalThis.__detect(i)' }))
+      b.onLoad({ filter: /poseRuntime\.js$/ }, () => ({ contents: 'export const loadImage = async (s) => s; export const detectPeople = async (i) => { const p = await globalThis.__detect(i); return { width: p.width, height: p.height, people: p.landmarks ? [{ ...p, landmarks: p.landmarks.map((q) => ({ ...q, x: 1 - q.x })) }] : [] } }' }))
     } }],
   })
   const cells = []
@@ -9123,7 +9124,7 @@ async function openFitOutline({ measures, selectedSize = null, detect = async ()
     },
   }
   const on = new Set()
-  const ctx = { console, setTimeout, __hooks: hooks, __detect: detect, addEventListener: (t, f) => t === 'online' && on.add(f), removeEventListener: (t, f) => on.delete(f) }
+  const ctx = { console, setTimeout, clearTimeout, __hooks: hooks, __detect: detect, addEventListener: (t, f) => t === 'online' && on.add(f), removeEventListener: (t, f) => on.delete(f) }
   ctx.window = ctx
   ctx.globalThis = ctx
   vm.runInNewContext(`${out.outputFiles[0].text};globalThis.mod = mod`, ctx)
@@ -9217,7 +9218,8 @@ await atest('핏 윤곽(웹): 인터넷 문제로 사진 분석이 실패하면 
   await b.tapSize('S')
   await b.online()
   assert.equal(calls, 1)
-  assert.ok(!b.now().fit && b.now().note)
+  assert.ok(!b.now().fit)
+  assert.deepEqual([b.now().check.level, b.now().check.issues[0].code], ['block', 'none'], '까닭은 사진 검사 안내가 말해요')
   // 분석하는 동안 다시 연결됐는데 그 분석이 실패하면, 연결 알림이 또 오지 않으니 바로 한 번 더 해요
   calls = 0
   let fail

@@ -5,8 +5,9 @@ import { CATEGORY_LABEL } from '../data/measurements.js'
 import { NO_SERVER, apiUrl } from '../lib/runtime.js'
 import { shoeWardrobeFields, SHOE_UNSUPPORTED_NOTE } from '../lib/shoeFit.js'
 import FitOverlay, { FitSizeChips, useFitOutline } from './FitOverlay.jsx'
-import { overlayShapes } from '../lib/fitGeometry.js'
-import { fitMaskPixels, fitMaskDataUrl, fitMaskNote, tryOnMask, NO_FIT_NOTE, SHOW_SIZE_COMPARE } from '../lib/fitMask.js'
+import { overlayShapes, hemNote } from '../lib/fitGeometry.js'
+import { photoMessage } from '../lib/photoCheck.js'
+import { fitMaskPixels, fitMaskDataUrl, fitMaskNote, tryOnMask, sizeNotice, NO_FIT_NOTE, SHOW_SIZE_COMPARE } from '../lib/fitMask.js'
 import SizeCompare from './SizeCompare.jsx'
 import { fitAt } from '../lib/tryOnCurrent.js'
 import { withLevels } from './FitVisuals.jsx'
@@ -54,6 +55,9 @@ export default function TryOnPanel({ product, profile, verdicts, selectedSize, c
   const garmentImage = source === 'upload' ? uploaded : canProductImage ? product.image : null
   // 핏 윤곽 미리보기: 사이즈표 치수 → 사진 위 점선 윤곽 (AI 없이, 입어 보기를 누르기 전에도)
   const outline = useFitOutline({ photo, product, profile, measures: chart, selectedSize, bodyValues: compared?.body || bodyValues, verdictsBySize: compared?.bySize, pickFirst: !compared })
+  // 사진 검사: 확인 중이거나 막힌 사진이면 합성 요청을 보내지 않아요
+  const blocked = outline.check?.level === 'block'
+  const photoOk = Boolean(outline.check) && !blocked
   const viewSize = outline.show ? outline.size : null
   useEffect(() => { if (viewSize) onViewSize?.(viewSize) }, [viewSize])
   const missingText = outline.fit ? overlayShapes(outline.fit, outline.width, outline.height)?.missingText : ''
@@ -142,6 +146,7 @@ export default function TryOnPanel({ product, profile, verdicts, selectedSize, c
   // 한 번 누르면 한 번만 불러요(사이즈를 바꿔도 자동으로 다시 부르지 않아요: 무료 GPU 사용량).
   async function runTryOn() {
     if (!photo) return setAi((a) => ({ ...a, error: '먼저 내 전신 사진을 올려 주세요.' }))
+    if (!photoOk) return
     if (!garmentImage) return setAi((a) => ({ ...a, error: '옷 사진을 올려 주세요.' }))
     setAi({ loading: true, image: null, error: '', fitNote: '', size: null })
     try {
@@ -185,7 +190,7 @@ export default function TryOnPanel({ product, profile, verdicts, selectedSize, c
   // 칩도 지금 윤곽을 보는 사이즈의 판정이에요
   const shown = compared ? withLevels(fitAt(compared, viewSize).verdicts) : verdicts
   const chips = shown.filter((v) => !v.isLength || v.level !== 2)
-  const ready = photo && garmentImage && supported && aiAvailable !== false
+  const ready = photo && photoOk && garmentImage && supported && aiAvailable !== false
 
   return (
     <div className="card tryon tone-tryon">
@@ -258,10 +263,14 @@ export default function TryOnPanel({ product, profile, verdicts, selectedSize, c
         </ul>
       </div>
 
+      {supported && photo && !ai.image && outline.check?.issues.length > 0 && (
+        <p className={blocked ? 'error' : 'small photo-check'} role="status">{photoMessage(outline.check)}</p>
+      )}
+
       {outline.show && photo && !ai.image && (outline.fit || outline.note) && (
         <p className="muted small fit-note" role="status">
           {outline.fit
-            ? `${outline.size} 사이즈표 치수로 그린 어림 윤곽이에요. AI 없이 계산했고 아직 실측으로 검증하지 않았어요.${missingText ? ` ${missingText}.` : ''}`
+            ? `${outline.size} 사이즈표 치수로 그린 어림 윤곽이에요. AI 없이 계산했고 아직 실측으로 검증하지 않았어요.${missingText ? ` ${missingText}.` : ''}${hemNote(outline.fit, outline.height)}`
             : outline.note}
         </p>
       )}
@@ -276,8 +285,9 @@ export default function TryOnPanel({ product, profile, verdicts, selectedSize, c
       ) : (
         <>
           <button type="button" className="btn primary block tryon-run" disabled={!ready || ai.loading} onClick={runTryOn}>
-            {ai.loading ? '입혀 보는 중…' : !ai.image ? '입어 보기' : ai.size && outline.size && outline.size !== ai.size ? `${outline.size} 사이즈로 다시 입혀 보기` : '다시 입혀 보기'}
+            {ai.loading ? '입혀 보는 중…' : photo && !outline.check ? '사진 확인 중…' : !ai.image ? '입어 보기' : ai.size && outline.size && outline.size !== ai.size ? `${outline.size} 사이즈로 다시 입혀 보기` : '다시 입혀 보기'}
           </button>
+          {outline.show && !blocked && sizeNotice() && <p className="muted small">{sizeNotice()}</p>}
           {ai.error && <p className="error">{ai.error}</p>}
           {aiAvailable === false && <p className="muted small">지금은 가상 피팅을 쓸 수 없어요. 잠시 후 다시 시도해 주세요.</p>}
           {ai.image && ai.fitNote && <p className="small fit-result-note" role="status">{ai.fitNote}</p>}

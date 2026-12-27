@@ -109,7 +109,7 @@ function mapUpstreamError(status, text, hasToken) {
       'Hugging Face Space가 지금 쉬고 있거나 준비 중이에요. 잠시 후 다시 시도하거나 .env의 HF_SPACE로 다른 Space를 지정해보세요.',
     )
   }
-  return hfError(502, 'TRYON_FAILED', 'AI 합성에 실패했어요. 다른 사진으로 시도해보세요.')
+  return hfError(502, 'TRYON_FAILED', 'AI가 이유를 알려 주지 않고 합성을 멈췄어요. 사진 문제가 아닐 수 있으니 잠시 뒤 다시 해 주세요.')
 }
 
 function parseDataUri(uri) {
