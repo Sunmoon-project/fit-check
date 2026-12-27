@@ -11,7 +11,7 @@ export const PHOTO_RULES = Object.freeze({
   YAW: { slight: 17, turned: 30, side: 60, back: 120 },
   // 몸통이 세로에서 기운 각도 (도)
   TILT: 35,
-  // 허벅지가 아래를 향한 정도(1 = 똑바로 섬). 무릎이 사진 안에 보일 때만 봐요. sat보다 작으면 틀림없이 앉은 자세라 팔보다 먼저 알려요
+  // 허벅지가 아래를 향한 정도(1 = 똑바로 섬). 무릎이 사진 안에 보일 때만 봐요. 한쪽이라도 sat보다, 또는 모두 bent보다 작으면 앉은 자세예요
   THIGH_DOWN: { sat: 0.5, bent: 0.7 },
   // 몸통(어깨~골반) 가운데 사진에 들어온 비율이 이보다 작으면 상의가 잘린 거예요
   TORSO_IN: 0.7,
@@ -74,20 +74,22 @@ function pickPerson(people, width, height) {
   const upright = list.filter(({ t }) => t.h.y > t.s.y)
   const from = (upright.length ? upright : list).sort((a, b) => b.t.len - a.t.len)
   const [main, ...rest] = from
-  const apart = ({ t }) => Math.hypot(t.s.x - main.t.s.x, t.s.y - main.t.s.y) > main.t.half + t.half * 0.5
+  const apart = ({ t }) => Math.hypot(t.s.x - main.t.s.x, t.s.y - main.t.s.y) > Math.max(main.t.half, t.half)
   return { main, others: rest.some((o) => o.t.len > main.t.len * PHOTO_RULES.OTHER_SIZE && apart(o)) }
 }
 
 const inFrame = (p, width, height) => p.x >= 0 && p.x <= width && p.y >= 0 && p.y <= height
 
-// 두 허벅지 가운데 덜 내려간 쪽이 아래를 향한 정도(1 = 똑바로 섬, 0 = 수평). 무릎이 사진 밖이면 알 수 없어 1로 봐요.
-function thighDown({ world }, t, height, seen) {
-  if (!world) return 1
-  return Math.min(...[[J.hipL, J.knL], [J.hipR, J.knR]].map(([hip, knee]) => {
-    if (!seen(knee) || t.at(knee).y > height) return 1
+// 앉은 자세: 한쪽 허벅지라도 거의 수평이면 'sat', 보이는 허벅지가 모두 굽었으면 'bent', 아니면 ''
+// 한 다리에 힘을 빼고 선 사람은 막지 않아요. 무릎이 사진 밖이면 알 수 없어요.
+function sitting({ world }, t, height, seen) {
+  if (!world) return ''
+  const down = [[J.hipL, J.knL], [J.hipR, J.knR]].filter(([, knee]) => seen(knee) && t.at(knee).y <= height).map(([hip, knee]) => {
     const [a, b] = [world[hip], world[knee]]
     return (b.y - a.y) / Math.hypot(b.x - a.x, b.y - a.y, b.z - a.z)
-  }))
+  })
+  if (down.some((d) => d < PHOTO_RULES.THIGH_DOWN.sat)) return 'sat'
+  return down.length && down.every((d) => d < PHOTO_RULES.THIGH_DOWN.bent) ? 'bent' : ''
 }
 
 // 손목이 몸통 앞에 있는지. u = 몸 가운데 선에서 그 팔의 어깨 쪽으로 간 비율(반대쪽으로 넘어가면 -), v = 어깨(0)~골반(1) 높이
@@ -140,10 +142,10 @@ export function checkPhoto({ broken = false, unavailable = false, width = 0, hei
   if (yaw > R.YAW.slight) warn.push('slight')
   const torso = category === 'bottom' ? null : { ...handsOf(t, axis, seen), shoulders: [J.shL, J.shR].every((k) => seen(k) && inFrame(t.at(k), width, height)) }
   if (torso && !torso.shoulders) return block('crop')
-  const down = thighDown(people[i], t, height, seen)
-  if (down < R.THIGH_DOWN.sat) return block('sitting')
+  const sit = sitting(people[i], t, height, seen)
+  if (sit === 'sat') return block('sitting')
   if (torso?.crossed) return block('arms')
-  if (down < R.THIGH_DOWN.bent) return block('sitting')
+  if (sit) return block('sitting')
   if (torso) {
     if ((height - t.s.y) / (t.h.y - t.s.y) < R.TORSO_IN) return block('crop')
     if (torso.front) warn.push('hand')

@@ -62,6 +62,9 @@ await test('사진 검사: 정면 전신·상체 사진은 통과하고, 손을 
   assert.equal(check(person({ scale: 1.7, top: 420 })).level, 'pass', '상체만')
   assert.notEqual(check(person({ set: { 15: [440, 560], 16: [330, 560] } })).level, 'block', '손을 앞으로 모아 내림')
   assert.notEqual(check(person({ set: { 13: [540, 200], 15: [560, 90] } })).level, 'block', '손을 듦')
+  const relaxed = person({ scale: 0.8, thigh: 50 })
+  relaxed.world[25] = person({ scale: 0.8 }).world[25]
+  assert.equal(check(relaxed).level, 'pass', '한 다리에 힘을 빼고 섬')
   assert.notEqual(check(person({ set: { 15: [400, 240] } })).level, 'block', '거울 셀카: 휴대폰을 얼굴 앞에')
 })
 
