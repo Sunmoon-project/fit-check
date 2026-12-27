@@ -72,10 +72,10 @@ function yawOf({ world }, t) {
 }
 
 // 가장 큰 사람(main)과, 그 사람과 비슷하게 큰 다른 사람이 있는지. 같은 사람을 두 번 찾은 것과,
-// 어깨가 보이지 않거나 뒤집힌 엉뚱한 관절(옷걸이·마네킹 등)은 세지 않아요.
+// 어깨도 골반도 보이지 않거나 뒤집힌 엉뚱한 관절(옷걸이·마네킹 등)은 세지 않아요.
 function pickPerson(people, width, height) {
   const list = people.map((p, i) => ({ i, t: torsoOf(p, width, height) }))
-  const upright = list.filter(({ t }) => t.h.y > t.s.y && [J.shL, J.shR].some((k) => t.at(k).v >= PHOTO_RULES.MIN_VIS))
+  const upright = list.filter(({ t }) => t.h.y > t.s.y && [J.shL, J.shR, J.hipL, J.hipR].some((k) => t.at(k).v >= PHOTO_RULES.MIN_VIS))
   const from = (upright.length ? upright : list).sort((a, b) => b.t.len - a.t.len)
   const [main, ...rest] = from
   const apart = ({ t }) => Math.hypot(t.s.x - main.t.s.x, t.s.y - main.t.s.y) > Math.max(main.t.half, t.half)

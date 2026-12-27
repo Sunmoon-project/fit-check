@@ -113,6 +113,8 @@ await test('사진 검사: 여러 사람은 비슷한 크기면 막고, 멀리 �
   assert.equal(far.level, 'pass')
   assert.equal(far.main, 1, '가장 큰 사람을 써요')
   assert.equal(check([person(), person({ at: 392, scale: 0.95 })]).level, 'pass')
+  const hidden = person({ at: 560, scale: 1.1, set: { 11: { v: 0.2 }, 12: { v: 0.2 } } })
+  assert.equal(check([hidden, person({ at: 200 })]).level, 'block', '어깨만 가려진 큰 사람은 사람으로 세요')
   const ghost = person({ at: 640, scale: 1.1 })
   for (const p of ghost.landmarks) p.visibility = 0.1
   const g = check([ghost, person({ at: 250 })])
