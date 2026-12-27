@@ -122,6 +122,7 @@ body{margin:0;padding:8px 24px calc(150px + env(safe-area-inset-bottom));font:16
 .pair figcaption{position:absolute;left:10px;top:10px;padding:3px 9px;border-radius:99px;background:rgba(255,255,255,.9);font-size:13px;font-weight:700}
 .empty{padding:0 14px;text-align:center;font-size:14px;color:var(--mute)}
 .pick{display:block;margin:12px auto 0;height:44px;padding:0 6px;border:0;background:none;color:var(--accent);font-size:16px;font-weight:700}
+.photomsg{margin:12px 0 0;font-size:15px;font-weight:600;line-height:1.5;text-align:center;color:var(--sub);text-wrap:pretty}.photomsg:empty{display:none}.photomsg.err{color:#e5484d}
 .msg{margin:12px 0 0;font-size:15px;font-weight:600;text-align:center;color:var(--accent)}.msg:empty{display:none}.msg.err{color:#e5484d}
 .out{margin-top:20px}.out img{width:100%;border-radius:16px;display:block}
 .out p{margin:8px 0 0;font-size:13px;color:var(--mute);text-align:center}
@@ -135,16 +136,17 @@ body{margin:0;padding:8px 24px calc(150px + env(safe-area-inset-bottom));font:16
 .fitfig{position:relative;margin:0;border-radius:16px;overflow:hidden;background:var(--soft)}
 .fitfig img{display:block;width:100%;height:auto}.fitfig svg{position:absolute;inset:0;width:100%;height:100%;overflow:visible}
 .fitmsg{margin:8px 0 0;font-size:13px;line-height:1.5;color:var(--mute)}.fitmsg:empty{display:none}
+.sizenote{margin:12px 0 0;font-size:13px;line-height:1.5;color:var(--mute)}
 .note{position:fixed;left:0;right:0;bottom:0;margin:0;padding:10px 24px calc(84px + env(safe-area-inset-bottom));font-size:12px;color:var(--mute);text-align:center;background:#fff}
 </style></head><body>
 <p class="name"></p>
 <div class="pair"><figure class="cloth"><img alt="옷 사진"><figcaption>옷</figcaption></figure>
-<figure class="me"><img alt="내 사진" hidden><span class="empty">머리부터 허리까지 정면으로 나온 사진이 필요해요</span><figcaption>나</figcaption></figure></div>
+<figure class="me"><img alt="내 사진" hidden><span class="empty">머리부터 골반까지 정면으로 나온 사진이 필요해요</span><figcaption>나</figcaption></figure></div>
 <button type="button" class="pick">전신 사진 고르기</button><input type="file" accept="image/*" hidden>
-<p class="msg" role="status" aria-live="polite"></p>
+<p class="photomsg" role="status" aria-live="polite"></p><p class="msg" role="status" aria-live="polite"></p>
 <section class="fit" hidden><h2>핏 윤곽 미리보기</h2><div class="sizes" role="radiogroup" aria-label="윤곽을 볼 사이즈"></div>
 <figure class="fitfig"><img alt="내 사진 위 옷 윤곽"><svg xmlns="http://www.w3.org/2000/svg" role="img" aria-label="옷 윤곽"></svg></figure>
-<p class="fitmsg" role="status"></p></section>
+<p class="fitmsg" role="status"></p></section><p class="sizenote" hidden></p>
 <div class="out" hidden><img alt="입어 본 모습"><p class="fitnote"></p><p>AI가 만든 예상 모습이라 실제와 다를 수 있어요.</p></div>
 <p class="note">누르면 내 사진과 옷 사진이 Hugging Face AI로 보내져요.</p>
 <button type="button" class="go" disabled>입혀 보기</button>

@@ -1,4 +1,13 @@
 // 브라우저 전용 이미지 도구 (canvas 사용). 사진은 서버로 보내기 전에 여기서 줄입니다.
+import { checkPhoto, isWholeImage, photoMessage } from './photoCheck.js'
+
+const brokenPhoto = () => new Error(photoMessage(checkPhoto({ broken: true })))
+
+/** 고른 파일이 끝까지 있는 사진인지 확인하고, 일부만 남았으면 안내 문구로 던져요. */
+export async function assertWholeImage(file) {
+  const bytes = await file.arrayBuffer().catch(() => null)
+  if (!bytes || !isWholeImage(new Uint8Array(bytes))) throw brokenPhoto()
+}
 
 export function loadImage(src, { crossOrigin = false } = {}) {
   return new Promise((resolve, reject) => {
@@ -26,8 +35,11 @@ export async function fileToDataUrl(file, maxSide = 1024) {
   if (!file || !/^image\/(png|jpe?g|webp)$/.test(file.type)) {
     throw new Error('PNG, JPG, WEBP 사진만 올릴 수 있어요.')
   }
+  await assertWholeImage(file)
   const raw = await readAsDataUrl(file)
-  const img = await loadImage(raw)
+  const img = await loadImage(raw).catch(() => {
+    throw brokenPhoto()
+  })
   const scale = Math.min(1, maxSide / Math.max(img.naturalWidth, img.naturalHeight))
   const w = Math.round(img.naturalWidth * scale)
   const h = Math.round(img.naturalHeight * scale)

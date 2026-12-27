@@ -12,7 +12,7 @@
     "start": "node server/start.js",
     "serve": "node server/standalone.js",
     "icons": "node scripts/makeIcons.mjs",
-    "smoke": "node scripts/smoke.mjs && node scripts/smokeImageSearch.mjs",
+    "smoke": "node scripts/smoke.mjs && node scripts/smokeImageSearch.mjs && node scripts/smokePhotoCheck.mjs",
     "validate:fit": "node scripts/validateFit.mjs",
     "check:fit": "node scripts/checkPreferredFit.mjs",
     "eval:fit": "node scripts/evalFit.mjs",

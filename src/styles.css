@@ -533,6 +533,7 @@ p.muted { max-width: 60ch; }
 .fit-photo { position: relative; }
 .fit-overlay { position: absolute; inset: 0; width: 100%; height: 100%; pointer-events: none; overflow: visible; }
 .fit-note { margin: 8px 0 0; }
+.photo-check { margin: 8px 0 0; font-weight: 600; color: var(--sub, #4e5968); }
 .size-compare { margin: 14px 0; padding: 12px; border: 1px dashed var(--line); border-radius: var(--radius-sm); }
 .size-compare h4 { margin: 0; font-size: 15px; }
 .size-compare-photo { position: relative; overflow: hidden; margin-top: 10px; border-radius: var(--radius-sm); }
