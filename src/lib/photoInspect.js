@@ -33,8 +33,13 @@ export const notInspected = () => ({ check: checkPhoto({ unavailable: true }), p
  * @returns {{ check, pose, retry }} pose: 입힐 사람 { landmarks, mask, maskW, maskH, width, height } 또는 null. 던지지 않아요
  */
 export async function inspectPhoto(src, category) {
+  let img
   try {
-    const img = await loadImage(src)
+    img = await loadImage(src)
+  } catch {
+    return { check: checkPhoto({ broken: true }), pose: null, retry: false }
+  }
+  try {
     const { width, height, people } = await detectPeople(img)
     const first = checkPhoto({ width, height, people, category })
     const person = people[first.main] || null

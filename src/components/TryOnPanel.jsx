@@ -285,7 +285,7 @@ export default function TryOnPanel({ product, profile, verdicts, selectedSize, c
       ) : (
         <>
           <button type="button" className="btn primary block tryon-run" disabled={!ready || ai.loading} onClick={runTryOn}>
-            {ai.loading ? '입혀 보는 중…' : photo && !outline.check ? '사진 확인 중…' : !ai.image ? '입어 보기' : ai.size && outline.size && outline.size !== ai.size ? `${outline.size} 사이즈로 다시 입혀 보기` : '다시 입혀 보기'}
+            {ai.loading ? '입혀 보는 중…' : photo && aiAvailable !== false && !outline.check ? '사진 확인 중…' : !ai.image ? '입어 보기' : ai.size && outline.size && outline.size !== ai.size ? `${outline.size} 사이즈로 다시 입혀 보기` : '다시 입혀 보기'}
           </button>
           {outline.show && !blocked && sizeNotice() && <p className="muted small">{sizeNotice()}</p>}
           {ai.error && <p className="error">{ai.error}</p>}

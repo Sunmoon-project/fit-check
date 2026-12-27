@@ -113,6 +113,10 @@ await test('사진 검사: 여러 사람은 비슷한 크기면 막고, 멀리 �
   assert.equal(far.level, 'pass')
   assert.equal(far.main, 1, '가장 큰 사람을 써요')
   assert.equal(check([person(), person({ at: 392, scale: 0.95 })]).level, 'pass')
+  const ghost = person({ at: 640, scale: 1.1 })
+  for (const p of ghost.landmarks) p.visibility = 0.1
+  const g = check([ghost, person({ at: 250 })])
+  assert.deepEqual([g.level, g.main], ['pass', 1], '옷걸이처럼 보이지 않는 관절은 사람으로 세지 않아요')
 })
 
 await test('사진 검사: 확실하지 않은 것은 막지 않고 주의로 알린다', () => {
@@ -208,11 +212,11 @@ await test('AI 오류 문구: 이유 없는 오류는 모른다고 하고, 멀�
 })
 
 // mobile/tryon.js를 가짜 화면에서 그대로 실행해요.
-async function openSheet({ detect, profile = null, sizes = null, run = async () => ({ image: 'data:image/png;base64,AA' }) }) {
+async function openSheet({ detect, bad = false, profile = null, sizes = null, run = async () => ({ image: 'data:image/png;base64,AA' }) }) {
   const out = await build({
     entryPoints: [resolve(import.meta.dirname, '../mobile/tryon.js')], bundle: true, write: false, format: 'iife', logLevel: 'silent',
     plugins: [{ name: 'fakes', setup(b) {
-      b.onLoad({ filter: /poseRuntime\.js$/ }, () => ({ contents: 'export const loadImage = async (s) => s; export const detectPeople = (i) => globalThis.__detect(i)' }))
+      b.onLoad({ filter: /poseRuntime\.js$/ }, () => ({ contents: 'export const loadImage = async (s) => { if (globalThis.__bad) throw new Error(\'img\'); return s }; export const detectPeople = (i) => globalThis.__detect(i)' }))
       b.onLoad({ filter: /hfTryOn\.js$/ }, () => ({ contents: 'export const runHfTryOn = (a) => globalThis.__run(a)' }))
     } }],
   })
@@ -226,7 +230,7 @@ async function openSheet({ detect, profile = null, sizes = null, run = async () 
   let sent = 0
   const winOn = {}
   const ctx = {
-    console, URL, setTimeout, clearTimeout, __detect: detect, __run: (a) => { sent += 1; return run(a) },
+    console, URL, setTimeout, clearTimeout, __detect: detect, __bad: bad, __run: (a) => { sent += 1; return run(a) },
     document: { querySelector: $, createElement: el, createElementNS: el },
     addEventListener: (t, f) => { winOn[t] = f },
     chrome: { storage: { local: { get: (_, cb) => cb(saved), set() {} } } },
@@ -278,6 +282,12 @@ await test('모바일: 분석 기능을 못 불러오면 합성은 되고, 다�
   assert.match(s.$('.photomsg').textContent, /사진 문제가 아니/)
   offline = false
   await s.online()
+  assert.equal(s.$('.go').disabled, true)
+})
+
+await test('모바일: 저장된 사진이 깨져 열리지 않으면 인터넷 탓을 하지 않고 막는다', async () => {
+  const s = await openSheet({ bad: true, detect: async () => found(person()) })
+  assert.match(s.$('.photomsg').textContent, /손상/)
   assert.equal(s.$('.go').disabled, true)
 })
 
