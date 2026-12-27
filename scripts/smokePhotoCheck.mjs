@@ -121,6 +121,8 @@ await test('사진 검사: 여러 사람은 비슷한 크기면 막고, 멀리 �
   for (const p of ghost.landmarks) p.visibility = 0.1
   const g = check([ghost, person({ at: 250 })])
   assert.deepEqual([g.level, g.main], ['pass', 1], '옷걸이처럼 보이지 않는 관절은 사람으로 세지 않아요')
+  assert.deepEqual(codes(check([ghost, person({ rot: 180, top: 700 })])), ['tilted'])
+  assert.deepEqual(codes(check([ghost, ghost])), ['none'])
 })
 
 await test('사진 검사: 확실하지 않은 것은 막지 않고 주의로 알린다', () => {

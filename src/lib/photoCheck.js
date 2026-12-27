@@ -71,11 +71,13 @@ function yawOf({ world }, t) {
   return facing > 0 ? yaw : 180 - yaw
 }
 
-// 가장 큰 사람(main)과, 그 사람과 비슷하게 큰 다른 사람이 있는지. 같은 사람을 두 번 찾은 것과,
-// 얼굴·어깨·골반이 모두 보이지 않거나 뒤집힌 엉뚱한 관절(옷걸이·마네킹 등)은 세지 않아요.
+// 관절이 하나도 보이지 않으면 사람이 아니라 헛잡힌 것이에요(옷걸이·마네킹 등)
+const isSeen = ({ landmarks }) => landmarks.some((p) => (p.visibility ?? 1) >= PHOTO_RULES.MIN_VIS)
+
+// 가장 큰 사람(main)과, 그 사람과 비슷하게 큰 다른 사람이 있는지. 같은 사람을 두 번 찾은 것과 뒤집힌 엉뚱한 관절은 세지 않아요.
 function pickPerson(people, width, height) {
-  const list = people.map((p, i) => ({ i, t: torsoOf(p, width, height) }))
-  const upright = list.filter(({ t }) => t.h.y > t.s.y && [J.nose, J.shL, J.shR, J.hipL, J.hipR].some((k) => t.at(k).v >= PHOTO_RULES.MIN_VIS))
+  const list = people.map((p, i) => ({ i, t: torsoOf(p, width, height) })).filter(({ i }) => isSeen(people[i]))
+  const upright = list.filter(({ t }) => t.h.y > t.s.y)
   const from = (upright.length ? upright : list).sort((a, b) => b.t.len - a.t.len)
   const [main, ...rest] = from
   const apart = ({ t }) => Math.hypot(t.s.x - main.t.s.x, t.s.y - main.t.s.y) > Math.max(main.t.half, t.half)
@@ -127,7 +129,7 @@ export function checkPhoto({ broken = false, unavailable = false, width = 0, hei
   if (broken) return result(['broken'])
   if (unavailable) return result(['unavailable'])
   if (Math.max(width, height) < R.LOW_SIDE) return result(['lowres'])
-  if (!people.length) return result([stats && stats.median < R.DARK_MEDIAN ? 'noneDark' : 'none'])
+  if (!people.some(isSeen)) return result([stats && stats.median < R.DARK_MEDIAN ? 'noneDark' : 'none'])
 
   const { main, others } = pickPerson(people, width, height)
   const { t, i } = main
