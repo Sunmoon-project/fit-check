@@ -9220,6 +9220,16 @@ await atest('핏 윤곽(웹): 인터넷 문제로 사진 분석이 실패하면 
   assert.equal(calls, 1)
   assert.ok(!b.now().fit)
   assert.deepEqual([b.now().check.level, b.now().check.issues[0].code], ['block', 'none'], '까닭은 사진 검사 안내가 말해요')
+  // 다시 분석하는 동안에도 지난 결과를 그대로 둬요(합성 버튼이 도로 꺼지지 않게)
+  calls = 0
+  const d = await openFitOutline({ measures: FIT_CHART, selectedSize: 'M', detect: () => { calls += 1; return calls === 1 ? Promise.reject(new TypeError('Failed to fetch')) : new Promise(() => {}) } })
+  await d.tapSize('S')
+  assert.equal(calls, 2)
+  assert.equal(d.now().check?.issues[0].code, 'unavailable')
+  // 합성도 윤곽도 못 하는 상품이면 분석하지 않아요
+  calls = 0
+  await openFitOutline({ measures: {}, selectedSize: 'M', inspect: false, detect: async () => { calls += 1; return good } })
+  assert.equal(calls, 0)
   // 분석하는 동안 다시 연결됐는데 그 분석이 실패하면, 연결 알림이 또 오지 않으니 바로 한 번 더 해요
   calls = 0
   let fail

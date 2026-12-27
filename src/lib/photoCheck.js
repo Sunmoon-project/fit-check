@@ -13,6 +13,8 @@ export const PHOTO_RULES = Object.freeze({
   TILT: 35,
   // 허벅지가 아래를 향한 정도(1 = 똑바로 섬). 무릎이 사진 안에 보일 때만 봐요. 한쪽이라도 sat보다, 또는 모두 bent보다 작으면 앉은 자세예요
   THIGH_DOWN: { sat: 0.5, bent: 0.7 },
+  // 손목이 몸 가운데 선을 넘어 반대쪽 어깨 폭의 이 비율보다 더 가면 팔이 몸을 가로지른 거예요(휴대폰을 든 한 손은 가운데 근처)
+  CROSS: 0.25,
   // 몸통(어깨~골반) 가운데 사진에 들어온 비율이 이보다 작으면 상의가 잘린 거예요
   TORSO_IN: 0.7,
   // 두 번째 사람의 몸통이 가장 큰 사람의 이 비율보다 크면 누구에게 입힐지 알 수 없어요
@@ -40,6 +42,7 @@ export const PHOTO_ISSUES = Object.freeze({
   sitting: { level: 'block', why: '앉아 있는 사진이에요.', todo: `똑바로 서서 ${FRONT}` },
   arms: { level: 'block', why: '팔이 몸을 가리고 있어요.', todo: `팔을 내리고 ${FRONT}` },
   crop: { level: 'block', why: '상의가 들어갈 자리가 사진 밖으로 잘렸어요.', todo: '어깨부터 골반까지 다 나온 사진을 올려 주세요.' },
+  legs: { level: 'block', why: '하의가 들어갈 자리가 사진 밖으로 잘렸어요.', todo: '골반부터 발까지 다 나온 사진을 올려 주세요.' },
   slight: { level: 'warn', why: '몸이 조금 비스듬해서 윤곽과 그림이 어긋날 수 있어요.', todo: '더 정확하게 보려면 정면 사진을 올려 주세요.' },
   hand: { level: 'warn', outline: false, why: '손이 옷 앞을 가려서 그림이 어색할 수 있고 핏 윤곽은 그리지 않아요.', todo: '더 정확하게 보려면 팔을 내린 사진을 올려 주세요.' },
   hem: { level: 'warn', outline: false, why: '골반이 보이지 않아 옷 밑단을 확인할 수 없고 핏 윤곽은 그리지 않아요.', todo: '밑단까지 보려면 허벅지까지 나온 사진을 올려 주세요.' },
@@ -102,7 +105,7 @@ function handsOf(t, axis, seen) {
     return { u: ((p.x - (t.s.x + (t.h.x - t.s.x) * v)) * side) / t.half, v }
   }).filter(({ v }) => v > 0.1 && v < 0.9)
   const front = hands.filter(({ u }) => Math.abs(u) < 0.6)
-  return { crossed: front.length > 1 || hands.some(({ u }) => u < -0.1), front: front.length > 0 }
+  return { crossed: front.length > 1 || hands.some(({ u }) => u < -PHOTO_RULES.CROSS), front: front.length > 0 }
 }
 
 const result = (codes, main = -1) => {
@@ -114,7 +117,7 @@ const result = (codes, main = -1) => {
 /**
  * people: [{ landmarks: [{x,y,visibility}] 33개(0~1), world: [{x,y,z}] 33개(m) 또는 null }], width·height: 사진 크기(px)
  * stats: imageStats 결과 또는 null, broken: 파일이 손상됨, unavailable: 사람 찾기 기능을 못 불러옴(사진 탓이 아님)
- * category: 옷 종류. 하의는 상체 기준(팔·밑단)을 보지 않아요
+ * category: 옷 종류. 하의는 상체 기준(팔·밑단) 대신 골반이 보이는지만 봐요
  * @returns {{ level: 'pass'|'warn'|'block', issues: {code, level, why, todo}[], main: number, outline: boolean }}
  *   main: people에서 입힐 사람의 자리(없으면 -1), outline: 핏 윤곽을 그려도 되는지. 막음이면 가장 먼저 고칠 이유 하나만 줘요
  */
@@ -146,6 +149,7 @@ export function checkPhoto({ broken = false, unavailable = false, width = 0, hei
   if (sit === 'sat') return block('sitting')
   if (torso?.crossed) return block('arms')
   if (sit) return block('sitting')
+  if (!torso && (![J.hipL, J.hipR].every(seen) || t.h.y > height)) return block('legs')
   if (torso) {
     if ((height - t.s.y) / (t.h.y - t.s.y) < R.TORSO_IN) return block('crop')
     if (torso.front) warn.push('hand')

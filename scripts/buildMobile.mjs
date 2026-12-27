@@ -141,7 +141,7 @@ body{margin:0;padding:8px 24px calc(150px + env(safe-area-inset-bottom));font:16
 </style></head><body>
 <p class="name"></p>
 <div class="pair"><figure class="cloth"><img alt="옷 사진"><figcaption>옷</figcaption></figure>
-<figure class="me"><img alt="내 사진" hidden><span class="empty">머리부터 허리까지 정면으로 나온 사진이 필요해요</span><figcaption>나</figcaption></figure></div>
+<figure class="me"><img alt="내 사진" hidden><span class="empty">머리부터 골반까지 정면으로 나온 사진이 필요해요</span><figcaption>나</figcaption></figure></div>
 <button type="button" class="pick">전신 사진 고르기</button><input type="file" accept="image/*" hidden>
 <p class="photomsg" role="status" aria-live="polite"></p><p class="msg" role="status" aria-live="polite"></p>
 <section class="fit" hidden><h2>핏 윤곽 미리보기</h2><div class="sizes" role="radiogroup" aria-label="윤곽을 볼 사이즈"></div>

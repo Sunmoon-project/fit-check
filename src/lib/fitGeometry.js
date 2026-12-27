@@ -299,5 +299,5 @@ export function overlayShapes(fit, width, height) {
   return { paths, labels: boxes, stroke, dash: `${r1(stroke * 3)} ${r1(stroke * 2)}`, font, missingText: miss.length ? `${miss.join('·')} 정보 없음` : '' }
 }
 
-/** 그린 밑단이 사진 아래로 나갔으면 알리는 문장(앞에 한 칸), 아니면 ''. height: 사진 세로(px) */
-export const hemNote = (fit, height) => (fit?.parts?.hemY > height ? ' 이 사이즈의 밑단은 사진 밖이라 보이지 않아요.' : '')
+/** 그린 밑단이 사진 아래로 나갔으면 알리는 문장(앞에 한 칸), 아니면 ''. 총장을 모르면 밑단도 어림이라 말하지 않아요. height: 사진 세로(px) */
+export const hemNote = (fit, height) => (!fit?.missing?.includes('length') && fit?.parts?.hemY > height ? ' 이 사이즈의 밑단은 사진 밖이라 보이지 않아요.' : '')

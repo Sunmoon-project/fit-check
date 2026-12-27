@@ -6,6 +6,7 @@ import { readFileSync } from 'node:fs'
 import { resolve } from 'node:path'
 import { build } from 'esbuild'
 import * as PC from '../src/lib/photoCheck.js'
+import { hemNote } from '../src/lib/fitGeometry.js'
 import { sizeNotice, SEND_FIT_MASK } from '../src/lib/fitMask.js'
 import { runHfTryOn, clearTryOnCache } from '../server/hfTryOn.js'
 
@@ -68,6 +69,17 @@ await test('사진 검사: 정면 전신·상체 사진은 통과하고, 손을 
   assert.notEqual(check(person({ set: { 15: [400, 240] } })).level, 'block', '거울 셀카: 휴대폰을 얼굴 앞에')
 })
 
+await test('사진 검사: 한 손에 든 휴대폰이 몸 가운데를 조금 넘어도 막지 않고 주의만 준다', () => {
+  for (const x of [389, 372]) assert.deepEqual(codes(check(person({ set: { 15: [x, 400] } }))), ['hand'])
+  assert.deepEqual(codes(check(person({ set: { 15: [330, 400] } }))), ['arms'])
+})
+
+await test('밑단 안내: 총장을 모르면 밑단이 사진 밖이라고 말하지 않는다', () => {
+  assert.match(hemNote({ parts: { hemY: 760 }, missing: [] }, 740), /사진 밖/)
+  assert.equal(hemNote({ parts: { hemY: 760 }, missing: ['length'] }, 740), '')
+  assert.equal(hemNote({ parts: { hemY: 700 }, missing: [] }, 740), '')
+})
+
 await test('사진 검사: 막아야 하는 사진은 이유 코드로 막는다', () => {
   const blocked = (r, code) => {
     assert.equal(r.level, 'block', code)
@@ -124,6 +136,7 @@ await test('사진 검사: 분석 기능을 못 불러오면 사진 탓을 하�
 await test('사진 검사: 하의는 상체 기준(팔·밑단)으로 막지 않는다', () => {
   assert.equal(check(person({ set: { 15: [340, 430], 16: [430, 430] } }), { category: 'bottom' }).level, 'pass')
   assert.equal(check(person({ yaw: 85 }), { category: 'bottom' }).level, 'block')
+  assert.deepEqual(codes(check(person({ scale: 2, top: 460 }), { category: 'bottom' })), ['legs'], '골반이 사진 밖이면 하의를 입힐 자리가 없어요')
 })
 
 await test('안내 문구: 모든 이유가 이유 한 문장 + 할 일 한 문장이고, 관절 3D 값이 없어도 판단한다', () => {

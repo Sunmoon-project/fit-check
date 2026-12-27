@@ -54,7 +54,7 @@ export default function TryOnPanel({ product, profile, verdicts, selectedSize, c
   const garmentInput = useRef(null)
   const garmentImage = source === 'upload' ? uploaded : canProductImage ? product.image : null
   // 핏 윤곽 미리보기: 사이즈표 치수 → 사진 위 점선 윤곽 (AI 없이, 입어 보기를 누르기 전에도)
-  const outline = useFitOutline({ photo, product, profile, measures: chart, selectedSize, bodyValues: compared?.body || bodyValues, verdictsBySize: compared?.bySize, pickFirst: !compared })
+  const outline = useFitOutline({ photo, product, profile, measures: chart, selectedSize, bodyValues: compared?.body || bodyValues, verdictsBySize: compared?.bySize, pickFirst: !compared, inspect: supported && aiAvailable !== false })
   // 사진 검사: 확인 중이거나 막힌 사진이면 합성 요청을 보내지 않아요
   const blocked = outline.check?.level === 'block'
   const photoOk = Boolean(outline.check) && !blocked
@@ -263,7 +263,7 @@ export default function TryOnPanel({ product, profile, verdicts, selectedSize, c
         </ul>
       </div>
 
-      {supported && photo && !ai.image && outline.check?.issues.length > 0 && (
+      {supported && photo && (blocked || !ai.image) && outline.check?.issues.length > 0 && (
         <p className={blocked ? 'error' : 'small photo-check'} role="status">{photoMessage(outline.check)}</p>
       )}
 

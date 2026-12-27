@@ -11,9 +11,10 @@ import { bodyValuesForProfile, chartKeyOf } from '../lib/fitEngine.js'
  * verdictsBySize: { 사이즈: 부위별 판정 } (tryOnFit). 주면 라벨이 표·칩과 같은 숫자를 써요.
  * pickFirst: 고른 사이즈가 사이즈표에 없을 때 첫 사이즈로 그릴지. false면 사이즈를 누를 때까지 그리지 않아요.
  * 사진 검사(photoCheck)도 같은 분석으로 해요. 사이즈표나 키가 없어 윤곽을 못 그려도 검사는 하고, 결과는 check로 줘요(확인 중이면 null).
+ * inspect: 합성할 수 있는 상품인지. false이고 윤곽도 못 그리면 분석 모델을 받지 않아요.
  * measures: { 사이즈: 실측 } (sizeChart.measures). 사이즈 칩을 바꾸면 사진은 다시 재지 않고 윤곽만 다시 계산해요.
  */
-export function useFitOutline({ photo, product, profile, measures, selectedSize, bodyValues = null, verdictsBySize = null, pickFirst = true }) {
+export function useFitOutline({ photo, product, profile, measures, selectedSize, bodyValues = null, verdictsBySize = null, pickFirst = true, inspect = true }) {
   const category = product?.category
   const height = Number(profile?.height)
   const usable = FIT_CATEGORIES.includes(category) && height >= 130 && height <= 220
@@ -21,13 +22,13 @@ export function useFitOutline({ photo, product, profile, measures, selectedSize,
   const [picked, setPicked] = useState(null)
   useEffect(() => setPicked(null), [selectedSize, measures])
   const size = (picked && sizes.includes(picked) ? picked : chartKeyOf(sizes, selectedSize)) || (pickFirst && sizes[0]) || null
-  const [seen, setSeen] = useState(null) // { for: 사진, check, pose, retry }. retry: 분석을 못 끝냈어요(인터넷 등). 다시 분석할 수 있어요
+  const wanted = inspect || (usable && sizes.length > 0)
+  const [seen, setSeen] = useState(null) // { for: 사진, category, check, pose, retry }. retry: 분석을 못 끝냈어요(인터넷 등). 다시 분석할 수 있어요
   // 못 끝낸 분석은 인터넷이 다시 연결되거나 사이즈를 누르면 다시 해요(모바일 시트와 같아요). 사람이 안 보이는 사진은 다시 해도 같아서 하지 않아요.
   const [attempt, setAttempt] = useState(0)
   const again = () => setAttempt((n) => n + 1)
   useEffect(() => {
-    setSeen(null)
-    if (!photo) return undefined
+    if (!photo || !wanted) return undefined
     let alive = true
     let failed = false
     let reconnected = false // 분석 중에 다시 연결됐어요. 그 분석이 실패하면 바로 한 번 더 해요
@@ -36,22 +37,22 @@ export function useFitOutline({ photo, product, profile, measures, selectedSize,
       else reconnected = true
     }
     window.addEventListener('online', onOnline)
-    const slow = setTimeout(() => setSeen({ for: photo, ...notInspected() }), INSPECT_WAIT_MS)
+    const slow = setTimeout(() => setSeen({ for: photo, category, ...notInspected() }), INSPECT_WAIT_MS)
     inspectPhoto(photo, category).then((r) => {
       clearTimeout(slow)
       if (!alive) return
       if (r.retry && reconnected) return again()
       failed = r.retry
-      setSeen({ for: photo, ...r })
+      setSeen({ for: photo, category, ...r })
     })
     return () => {
       alive = false
       clearTimeout(slow)
       window.removeEventListener('online', onOnline)
     }
-  }, [photo, category, attempt])
-  // 지금 사진을 분석한 값만 써요(사진을 막 바꿨으면 아직 확인 중)
-  const inspected = photo && seen?.for === photo ? seen : null
+  }, [photo, category, wanted, attempt])
+  // 지금 사진을 분석한 값만 써요(사진을 막 바꿨으면 아직 확인 중). 같은 사진을 다시 분석하는 동안은 지난 결과를 그대로 둬요
+  const inspected = photo && seen?.for === photo && seen.category === category ? seen : null
   const pose = useMemo(() => {
     if (!photo || !usable || !sizes.length) return { status: 'idle' }
     if (!inspected) return { status: 'loading' }
