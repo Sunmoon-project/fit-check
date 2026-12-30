@@ -1,0 +1,102 @@
+body_p1|{R}\out\s2r\body_p1.npz|python|code\body.py out\s2r\body_p1.npz height=174 gender=0
+body_p2|{R}\out\s2r\body_p2.npz|python|code\body.py out\s2r\body_p2.npz height=160 gender=1 weight=0.4
+pat_A_Lm3|{R}\out\s2r\pat_A_Lm3.npz|python|code\pattern.py out\s2r\pat_A_Lm3.npz length=67 sleeve=22
+r2sim_p1A_Lm3|{R}\out\s2r\p1A_Lm3.json|blender|-b -t 7 --python-exit-code 1 -P code\sim.py -- out\s2r\body_p1.npz p1 out\s2r\pat_A_Lm3.npz out\s2r\p1A_Lm3
+r2front_p1A_Lm3|{R}\out\s2r\p1A_Lm3_front.png|blender|-b -t 7 --python-exit-code 1 -P code\render.py -- out\s2r\body_p1.npz p1 out\s2r\p1A_Lm3.npz {R}\out\s2r\p1A_Lm3_front.png view=front color=0.10,0.20,0.42
+r2mask_p1A_Lm3|{R}\out\s2r\p1A_Lm3_truth.json|blender|-b -t 7 --python-exit-code 1 -P code\render.py -- out\s2r\body_p1.npz p1 out\s2r\p1A_Lm3.npz {R}\out\s2r\p1A_Lm3_mask.png view=front mask=1 truth=out\s2r\pat_A_Lm3.npz
+pat_A_base|{R}\out\s2r\pat_A_base.npz|python|code\pattern.py out\s2r\pat_A_base.npz length=70 sleeve=22
+r2sim_p1A_base|{R}\out\s2r\p1A_base.json|blender|-b -t 7 --python-exit-code 1 -P code\sim.py -- out\s2r\body_p1.npz p1 out\s2r\pat_A_base.npz out\s2r\p1A_base
+r2front_p1A_base|{R}\out\s2r\p1A_base_front.png|blender|-b -t 7 --python-exit-code 1 -P code\render.py -- out\s2r\body_p1.npz p1 out\s2r\p1A_base.npz {R}\out\s2r\p1A_base_front.png view=front color=0.10,0.20,0.42
+r2mask_p1A_base|{R}\out\s2r\p1A_base_truth.json|blender|-b -t 7 --python-exit-code 1 -P code\render.py -- out\s2r\body_p1.npz p1 out\s2r\p1A_base.npz {R}\out\s2r\p1A_base_mask.png view=front mask=1 truth=out\s2r\pat_A_base.npz
+pat_A_Lp3|{R}\out\s2r\pat_A_Lp3.npz|python|code\pattern.py out\s2r\pat_A_Lp3.npz length=73 sleeve=22
+r2sim_p1A_Lp3|{R}\out\s2r\p1A_Lp3.json|blender|-b -t 7 --python-exit-code 1 -P code\sim.py -- out\s2r\body_p1.npz p1 out\s2r\pat_A_Lp3.npz out\s2r\p1A_Lp3
+r2front_p1A_Lp3|{R}\out\s2r\p1A_Lp3_front.png|blender|-b -t 7 --python-exit-code 1 -P code\render.py -- out\s2r\body_p1.npz p1 out\s2r\p1A_Lp3.npz {R}\out\s2r\p1A_Lp3_front.png view=front color=0.10,0.20,0.42
+r2mask_p1A_Lp3|{R}\out\s2r\p1A_Lp3_truth.json|blender|-b -t 7 --python-exit-code 1 -P code\render.py -- out\s2r\body_p1.npz p1 out\s2r\p1A_Lp3.npz {R}\out\s2r\p1A_Lp3_mask.png view=front mask=1 truth=out\s2r\pat_A_Lp3.npz
+pat_A_Lp6|{R}\out\s2r\pat_A_Lp6.npz|python|code\pattern.py out\s2r\pat_A_Lp6.npz length=76 sleeve=22
+r2sim_p1A_Lp6|{R}\out\s2r\p1A_Lp6.json|blender|-b -t 7 --python-exit-code 1 -P code\sim.py -- out\s2r\body_p1.npz p1 out\s2r\pat_A_Lp6.npz out\s2r\p1A_Lp6
+r2front_p1A_Lp6|{R}\out\s2r\p1A_Lp6_front.png|blender|-b -t 7 --python-exit-code 1 -P code\render.py -- out\s2r\body_p1.npz p1 out\s2r\p1A_Lp6.npz {R}\out\s2r\p1A_Lp6_front.png view=front color=0.10,0.20,0.42
+r2mask_p1A_Lp6|{R}\out\s2r\p1A_Lp6_truth.json|blender|-b -t 7 --python-exit-code 1 -P code\render.py -- out\s2r\body_p1.npz p1 out\s2r\p1A_Lp6.npz {R}\out\s2r\p1A_Lp6_mask.png view=front mask=1 truth=out\s2r\pat_A_Lp6.npz
+pat_A_Sm3|{R}\out\s2r\pat_A_Sm3.npz|python|code\pattern.py out\s2r\pat_A_Sm3.npz length=70 sleeve=19
+r2sim_p1A_Sm3|{R}\out\s2r\p1A_Sm3.json|blender|-b -t 7 --python-exit-code 1 -P code\sim.py -- out\s2r\body_p1.npz p1 out\s2r\pat_A_Sm3.npz out\s2r\p1A_Sm3
+r2front_p1A_Sm3|{R}\out\s2r\p1A_Sm3_front.png|blender|-b -t 7 --python-exit-code 1 -P code\render.py -- out\s2r\body_p1.npz p1 out\s2r\p1A_Sm3.npz {R}\out\s2r\p1A_Sm3_front.png view=front color=0.10,0.20,0.42
+r2mask_p1A_Sm3|{R}\out\s2r\p1A_Sm3_truth.json|blender|-b -t 7 --python-exit-code 1 -P code\render.py -- out\s2r\body_p1.npz p1 out\s2r\p1A_Sm3.npz {R}\out\s2r\p1A_Sm3_mask.png view=front mask=1 truth=out\s2r\pat_A_Sm3.npz
+pat_A_Sp3|{R}\out\s2r\pat_A_Sp3.npz|python|code\pattern.py out\s2r\pat_A_Sp3.npz length=70 sleeve=25
+r2sim_p1A_Sp3|{R}\out\s2r\p1A_Sp3.json|blender|-b -t 7 --python-exit-code 1 -P code\sim.py -- out\s2r\body_p1.npz p1 out\s2r\pat_A_Sp3.npz out\s2r\p1A_Sp3
+r2front_p1A_Sp3|{R}\out\s2r\p1A_Sp3_front.png|blender|-b -t 7 --python-exit-code 1 -P code\render.py -- out\s2r\body_p1.npz p1 out\s2r\p1A_Sp3.npz {R}\out\s2r\p1A_Sp3_front.png view=front color=0.10,0.20,0.42
+r2mask_p1A_Sp3|{R}\out\s2r\p1A_Sp3_truth.json|blender|-b -t 7 --python-exit-code 1 -P code\render.py -- out\s2r\body_p1.npz p1 out\s2r\p1A_Sp3.npz {R}\out\s2r\p1A_Sp3_mask.png view=front mask=1 truth=out\s2r\pat_A_Sp3.npz
+measure_p1A|{R}\out\none|python|code\measure.py out\s2r p1A
+sheet_p1A|{R}\out\s2r\sheet_p1A.jpg|python|code\sheet.py out\s2r\sheet_p1A.jpg 3 0.7 out\s2r\p1A_Lm3_front.png out\s2r\p1A_base_front.png out\s2r\p1A_Lp3_front.png out\s2r\p1A_Lp6_front.png out\s2r\p1A_Sm3_front.png out\s2r\p1A_Sp3_front.png
+pat_A_base|{R}\out\s2r\pat_A_base.npz|python|code\pattern.py out\s2r\pat_A_base.npz length=70 sleeve=22
+r2sim_p2A_base|{R}\out\s2r\p2A_base.json|blender|-b -t 7 --python-exit-code 1 -P code\sim.py -- out\s2r\body_p2.npz p1 out\s2r\pat_A_base.npz out\s2r\p2A_base
+r2front_p2A_base|{R}\out\s2r\p2A_base_front.png|blender|-b -t 7 --python-exit-code 1 -P code\render.py -- out\s2r\body_p2.npz p1 out\s2r\p2A_base.npz {R}\out\s2r\p2A_base_front.png view=front color=0.10,0.20,0.42
+r2mask_p2A_base|{R}\out\s2r\p2A_base_truth.json|blender|-b -t 7 --python-exit-code 1 -P code\render.py -- out\s2r\body_p2.npz p1 out\s2r\p2A_base.npz {R}\out\s2r\p2A_base_mask.png view=front mask=1 truth=out\s2r\pat_A_base.npz
+pat_B_base|{R}\out\s2r\pat_B_base.npz|python|code\pattern.py out\s2r\pat_B_base.npz chest=60 shoulder=52 neck=19.5 armhole=27 bicep=46 cuff=42 length=72 sleeve=24
+r2sim_p1B_base|{R}\out\s2r\p1B_base.json|blender|-b -t 7 --python-exit-code 1 -P code\sim.py -- out\s2r\body_p1.npz p2 out\s2r\pat_B_base.npz out\s2r\p1B_base
+r2front_p1B_base|{R}\out\s2r\p1B_base_front.png|blender|-b -t 7 --python-exit-code 1 -P code\render.py -- out\s2r\body_p1.npz p2 out\s2r\p1B_base.npz {R}\out\s2r\p1B_base_front.png view=front color=0.42,0.36,0.27
+r2mask_p1B_base|{R}\out\s2r\p1B_base_truth.json|blender|-b -t 7 --python-exit-code 1 -P code\render.py -- out\s2r\body_p1.npz p2 out\s2r\p1B_base.npz {R}\out\s2r\p1B_base_mask.png view=front mask=1 truth=out\s2r\pat_B_base.npz
+pat_B_base|{R}\out\s2r\pat_B_base.npz|python|code\pattern.py out\s2r\pat_B_base.npz chest=60 shoulder=52 neck=19.5 armhole=27 bicep=46 cuff=42 length=72 sleeve=24
+r2sim_p2B_base|{R}\out\s2r\p2B_base.json|blender|-b -t 7 --python-exit-code 1 -P code\sim.py -- out\s2r\body_p2.npz p2 out\s2r\pat_B_base.npz out\s2r\p2B_base
+r2front_p2B_base|{R}\out\s2r\p2B_base_front.png|blender|-b -t 7 --python-exit-code 1 -P code\render.py -- out\s2r\body_p2.npz p2 out\s2r\p2B_base.npz {R}\out\s2r\p2B_base_front.png view=front color=0.42,0.36,0.27
+r2mask_p2B_base|{R}\out\s2r\p2B_base_truth.json|blender|-b -t 7 --python-exit-code 1 -P code\render.py -- out\s2r\body_p2.npz p2 out\s2r\p2B_base.npz {R}\out\s2r\p2B_base_mask.png view=front mask=1 truth=out\s2r\pat_B_base.npz
+pat_A_Lm3|{R}\out\s2r\pat_A_Lm3.npz|python|code\pattern.py out\s2r\pat_A_Lm3.npz length=67 sleeve=22
+r2sim_p2A_Lm3|{R}\out\s2r\p2A_Lm3.json|blender|-b -t 7 --python-exit-code 1 -P code\sim.py -- out\s2r\body_p2.npz p1 out\s2r\pat_A_Lm3.npz out\s2r\p2A_Lm3
+r2front_p2A_Lm3|{R}\out\s2r\p2A_Lm3_front.png|blender|-b -t 7 --python-exit-code 1 -P code\render.py -- out\s2r\body_p2.npz p1 out\s2r\p2A_Lm3.npz {R}\out\s2r\p2A_Lm3_front.png view=front color=0.10,0.20,0.42
+r2mask_p2A_Lm3|{R}\out\s2r\p2A_Lm3_truth.json|blender|-b -t 7 --python-exit-code 1 -P code\render.py -- out\s2r\body_p2.npz p1 out\s2r\p2A_Lm3.npz {R}\out\s2r\p2A_Lm3_mask.png view=front mask=1 truth=out\s2r\pat_A_Lm3.npz
+pat_B_Lm3|{R}\out\s2r\pat_B_Lm3.npz|python|code\pattern.py out\s2r\pat_B_Lm3.npz chest=60 shoulder=52 neck=19.5 armhole=27 bicep=46 cuff=42 length=69 sleeve=24
+r2sim_p1B_Lm3|{R}\out\s2r\p1B_Lm3.json|blender|-b -t 7 --python-exit-code 1 -P code\sim.py -- out\s2r\body_p1.npz p2 out\s2r\pat_B_Lm3.npz out\s2r\p1B_Lm3
+r2front_p1B_Lm3|{R}\out\s2r\p1B_Lm3_front.png|blender|-b -t 7 --python-exit-code 1 -P code\render.py -- out\s2r\body_p1.npz p2 out\s2r\p1B_Lm3.npz {R}\out\s2r\p1B_Lm3_front.png view=front color=0.42,0.36,0.27
+r2mask_p1B_Lm3|{R}\out\s2r\p1B_Lm3_truth.json|blender|-b -t 7 --python-exit-code 1 -P code\render.py -- out\s2r\body_p1.npz p2 out\s2r\p1B_Lm3.npz {R}\out\s2r\p1B_Lm3_mask.png view=front mask=1 truth=out\s2r\pat_B_Lm3.npz
+pat_B_Lm3|{R}\out\s2r\pat_B_Lm3.npz|python|code\pattern.py out\s2r\pat_B_Lm3.npz chest=60 shoulder=52 neck=19.5 armhole=27 bicep=46 cuff=42 length=69 sleeve=24
+r2sim_p2B_Lm3|{R}\out\s2r\p2B_Lm3.json|blender|-b -t 7 --python-exit-code 1 -P code\sim.py -- out\s2r\body_p2.npz p2 out\s2r\pat_B_Lm3.npz out\s2r\p2B_Lm3
+r2front_p2B_Lm3|{R}\out\s2r\p2B_Lm3_front.png|blender|-b -t 7 --python-exit-code 1 -P code\render.py -- out\s2r\body_p2.npz p2 out\s2r\p2B_Lm3.npz {R}\out\s2r\p2B_Lm3_front.png view=front color=0.42,0.36,0.27
+r2mask_p2B_Lm3|{R}\out\s2r\p2B_Lm3_truth.json|blender|-b -t 7 --python-exit-code 1 -P code\render.py -- out\s2r\body_p2.npz p2 out\s2r\p2B_Lm3.npz {R}\out\s2r\p2B_Lm3_mask.png view=front mask=1 truth=out\s2r\pat_B_Lm3.npz
+pat_A_Lp3|{R}\out\s2r\pat_A_Lp3.npz|python|code\pattern.py out\s2r\pat_A_Lp3.npz length=73 sleeve=22
+r2sim_p2A_Lp3|{R}\out\s2r\p2A_Lp3.json|blender|-b -t 7 --python-exit-code 1 -P code\sim.py -- out\s2r\body_p2.npz p1 out\s2r\pat_A_Lp3.npz out\s2r\p2A_Lp3
+r2front_p2A_Lp3|{R}\out\s2r\p2A_Lp3_front.png|blender|-b -t 7 --python-exit-code 1 -P code\render.py -- out\s2r\body_p2.npz p1 out\s2r\p2A_Lp3.npz {R}\out\s2r\p2A_Lp3_front.png view=front color=0.10,0.20,0.42
+r2mask_p2A_Lp3|{R}\out\s2r\p2A_Lp3_truth.json|blender|-b -t 7 --python-exit-code 1 -P code\render.py -- out\s2r\body_p2.npz p1 out\s2r\p2A_Lp3.npz {R}\out\s2r\p2A_Lp3_mask.png view=front mask=1 truth=out\s2r\pat_A_Lp3.npz
+pat_B_Lp3|{R}\out\s2r\pat_B_Lp3.npz|python|code\pattern.py out\s2r\pat_B_Lp3.npz chest=60 shoulder=52 neck=19.5 armhole=27 bicep=46 cuff=42 length=75 sleeve=24
+r2sim_p1B_Lp3|{R}\out\s2r\p1B_Lp3.json|blender|-b -t 7 --python-exit-code 1 -P code\sim.py -- out\s2r\body_p1.npz p2 out\s2r\pat_B_Lp3.npz out\s2r\p1B_Lp3
+r2front_p1B_Lp3|{R}\out\s2r\p1B_Lp3_front.png|blender|-b -t 7 --python-exit-code 1 -P code\render.py -- out\s2r\body_p1.npz p2 out\s2r\p1B_Lp3.npz {R}\out\s2r\p1B_Lp3_front.png view=front color=0.42,0.36,0.27
+r2mask_p1B_Lp3|{R}\out\s2r\p1B_Lp3_truth.json|blender|-b -t 7 --python-exit-code 1 -P code\render.py -- out\s2r\body_p1.npz p2 out\s2r\p1B_Lp3.npz {R}\out\s2r\p1B_Lp3_mask.png view=front mask=1 truth=out\s2r\pat_B_Lp3.npz
+pat_B_Lp3|{R}\out\s2r\pat_B_Lp3.npz|python|code\pattern.py out\s2r\pat_B_Lp3.npz chest=60 shoulder=52 neck=19.5 armhole=27 bicep=46 cuff=42 length=75 sleeve=24
+r2sim_p2B_Lp3|{R}\out\s2r\p2B_Lp3.json|blender|-b -t 7 --python-exit-code 1 -P code\sim.py -- out\s2r\body_p2.npz p2 out\s2r\pat_B_Lp3.npz out\s2r\p2B_Lp3
+r2front_p2B_Lp3|{R}\out\s2r\p2B_Lp3_front.png|blender|-b -t 7 --python-exit-code 1 -P code\render.py -- out\s2r\body_p2.npz p2 out\s2r\p2B_Lp3.npz {R}\out\s2r\p2B_Lp3_front.png view=front color=0.42,0.36,0.27
+r2mask_p2B_Lp3|{R}\out\s2r\p2B_Lp3_truth.json|blender|-b -t 7 --python-exit-code 1 -P code\render.py -- out\s2r\body_p2.npz p2 out\s2r\p2B_Lp3.npz {R}\out\s2r\p2B_Lp3_mask.png view=front mask=1 truth=out\s2r\pat_B_Lp3.npz
+pat_A_Lp6|{R}\out\s2r\pat_A_Lp6.npz|python|code\pattern.py out\s2r\pat_A_Lp6.npz length=76 sleeve=22
+r2sim_p2A_Lp6|{R}\out\s2r\p2A_Lp6.json|blender|-b -t 7 --python-exit-code 1 -P code\sim.py -- out\s2r\body_p2.npz p1 out\s2r\pat_A_Lp6.npz out\s2r\p2A_Lp6
+r2front_p2A_Lp6|{R}\out\s2r\p2A_Lp6_front.png|blender|-b -t 7 --python-exit-code 1 -P code\render.py -- out\s2r\body_p2.npz p1 out\s2r\p2A_Lp6.npz {R}\out\s2r\p2A_Lp6_front.png view=front color=0.10,0.20,0.42
+r2mask_p2A_Lp6|{R}\out\s2r\p2A_Lp6_truth.json|blender|-b -t 7 --python-exit-code 1 -P code\render.py -- out\s2r\body_p2.npz p1 out\s2r\p2A_Lp6.npz {R}\out\s2r\p2A_Lp6_mask.png view=front mask=1 truth=out\s2r\pat_A_Lp6.npz
+pat_B_Lp6|{R}\out\s2r\pat_B_Lp6.npz|python|code\pattern.py out\s2r\pat_B_Lp6.npz chest=60 shoulder=52 neck=19.5 armhole=27 bicep=46 cuff=42 length=78 sleeve=24
+r2sim_p1B_Lp6|{R}\out\s2r\p1B_Lp6.json|blender|-b -t 7 --python-exit-code 1 -P code\sim.py -- out\s2r\body_p1.npz p2 out\s2r\pat_B_Lp6.npz out\s2r\p1B_Lp6
+r2front_p1B_Lp6|{R}\out\s2r\p1B_Lp6_front.png|blender|-b -t 7 --python-exit-code 1 -P code\render.py -- out\s2r\body_p1.npz p2 out\s2r\p1B_Lp6.npz {R}\out\s2r\p1B_Lp6_front.png view=front color=0.42,0.36,0.27
+r2mask_p1B_Lp6|{R}\out\s2r\p1B_Lp6_truth.json|blender|-b -t 7 --python-exit-code 1 -P code\render.py -- out\s2r\body_p1.npz p2 out\s2r\p1B_Lp6.npz {R}\out\s2r\p1B_Lp6_mask.png view=front mask=1 truth=out\s2r\pat_B_Lp6.npz
+pat_B_Lp6|{R}\out\s2r\pat_B_Lp6.npz|python|code\pattern.py out\s2r\pat_B_Lp6.npz chest=60 shoulder=52 neck=19.5 armhole=27 bicep=46 cuff=42 length=78 sleeve=24
+r2sim_p2B_Lp6|{R}\out\s2r\p2B_Lp6.json|blender|-b -t 7 --python-exit-code 1 -P code\sim.py -- out\s2r\body_p2.npz p2 out\s2r\pat_B_Lp6.npz out\s2r\p2B_Lp6
+r2front_p2B_Lp6|{R}\out\s2r\p2B_Lp6_front.png|blender|-b -t 7 --python-exit-code 1 -P code\render.py -- out\s2r\body_p2.npz p2 out\s2r\p2B_Lp6.npz {R}\out\s2r\p2B_Lp6_front.png view=front color=0.42,0.36,0.27
+r2mask_p2B_Lp6|{R}\out\s2r\p2B_Lp6_truth.json|blender|-b -t 7 --python-exit-code 1 -P code\render.py -- out\s2r\body_p2.npz p2 out\s2r\p2B_Lp6.npz {R}\out\s2r\p2B_Lp6_mask.png view=front mask=1 truth=out\s2r\pat_B_Lp6.npz
+pat_A_Sm3|{R}\out\s2r\pat_A_Sm3.npz|python|code\pattern.py out\s2r\pat_A_Sm3.npz length=70 sleeve=19
+r2sim_p2A_Sm3|{R}\out\s2r\p2A_Sm3.json|blender|-b -t 7 --python-exit-code 1 -P code\sim.py -- out\s2r\body_p2.npz p1 out\s2r\pat_A_Sm3.npz out\s2r\p2A_Sm3
+r2front_p2A_Sm3|{R}\out\s2r\p2A_Sm3_front.png|blender|-b -t 7 --python-exit-code 1 -P code\render.py -- out\s2r\body_p2.npz p1 out\s2r\p2A_Sm3.npz {R}\out\s2r\p2A_Sm3_front.png view=front color=0.10,0.20,0.42
+r2mask_p2A_Sm3|{R}\out\s2r\p2A_Sm3_truth.json|blender|-b -t 7 --python-exit-code 1 -P code\render.py -- out\s2r\body_p2.npz p1 out\s2r\p2A_Sm3.npz {R}\out\s2r\p2A_Sm3_mask.png view=front mask=1 truth=out\s2r\pat_A_Sm3.npz
+pat_B_Sm3|{R}\out\s2r\pat_B_Sm3.npz|python|code\pattern.py out\s2r\pat_B_Sm3.npz chest=60 shoulder=52 neck=19.5 armhole=27 bicep=46 cuff=42 length=72 sleeve=21
+r2sim_p1B_Sm3|{R}\out\s2r\p1B_Sm3.json|blender|-b -t 7 --python-exit-code 1 -P code\sim.py -- out\s2r\body_p1.npz p2 out\s2r\pat_B_Sm3.npz out\s2r\p1B_Sm3
+r2front_p1B_Sm3|{R}\out\s2r\p1B_Sm3_front.png|blender|-b -t 7 --python-exit-code 1 -P code\render.py -- out\s2r\body_p1.npz p2 out\s2r\p1B_Sm3.npz {R}\out\s2r\p1B_Sm3_front.png view=front color=0.42,0.36,0.27
+r2mask_p1B_Sm3|{R}\out\s2r\p1B_Sm3_truth.json|blender|-b -t 7 --python-exit-code 1 -P code\render.py -- out\s2r\body_p1.npz p2 out\s2r\p1B_Sm3.npz {R}\out\s2r\p1B_Sm3_mask.png view=front mask=1 truth=out\s2r\pat_B_Sm3.npz
+pat_B_Sm3|{R}\out\s2r\pat_B_Sm3.npz|python|code\pattern.py out\s2r\pat_B_Sm3.npz chest=60 shoulder=52 neck=19.5 armhole=27 bicep=46 cuff=42 length=72 sleeve=21
+r2sim_p2B_Sm3|{R}\out\s2r\p2B_Sm3.json|blender|-b -t 7 --python-exit-code 1 -P code\sim.py -- out\s2r\body_p2.npz p2 out\s2r\pat_B_Sm3.npz out\s2r\p2B_Sm3
+r2front_p2B_Sm3|{R}\out\s2r\p2B_Sm3_front.png|blender|-b -t 7 --python-exit-code 1 -P code\render.py -- out\s2r\body_p2.npz p2 out\s2r\p2B_Sm3.npz {R}\out\s2r\p2B_Sm3_front.png view=front color=0.42,0.36,0.27
+r2mask_p2B_Sm3|{R}\out\s2r\p2B_Sm3_truth.json|blender|-b -t 7 --python-exit-code 1 -P code\render.py -- out\s2r\body_p2.npz p2 out\s2r\p2B_Sm3.npz {R}\out\s2r\p2B_Sm3_mask.png view=front mask=1 truth=out\s2r\pat_B_Sm3.npz
+pat_A_Sp3|{R}\out\s2r\pat_A_Sp3.npz|python|code\pattern.py out\s2r\pat_A_Sp3.npz length=70 sleeve=25
+r2sim_p2A_Sp3|{R}\out\s2r\p2A_Sp3.json|blender|-b -t 7 --python-exit-code 1 -P code\sim.py -- out\s2r\body_p2.npz p1 out\s2r\pat_A_Sp3.npz out\s2r\p2A_Sp3
+r2front_p2A_Sp3|{R}\out\s2r\p2A_Sp3_front.png|blender|-b -t 7 --python-exit-code 1 -P code\render.py -- out\s2r\body_p2.npz p1 out\s2r\p2A_Sp3.npz {R}\out\s2r\p2A_Sp3_front.png view=front color=0.10,0.20,0.42
+r2mask_p2A_Sp3|{R}\out\s2r\p2A_Sp3_truth.json|blender|-b -t 7 --python-exit-code 1 -P code\render.py -- out\s2r\body_p2.npz p1 out\s2r\p2A_Sp3.npz {R}\out\s2r\p2A_Sp3_mask.png view=front mask=1 truth=out\s2r\pat_A_Sp3.npz
+pat_B_Sp3|{R}\out\s2r\pat_B_Sp3.npz|python|code\pattern.py out\s2r\pat_B_Sp3.npz chest=60 shoulder=52 neck=19.5 armhole=27 bicep=46 cuff=42 length=72 sleeve=27
+r2sim_p1B_Sp3|{R}\out\s2r\p1B_Sp3.json|blender|-b -t 7 --python-exit-code 1 -P code\sim.py -- out\s2r\body_p1.npz p2 out\s2r\pat_B_Sp3.npz out\s2r\p1B_Sp3
+r2front_p1B_Sp3|{R}\out\s2r\p1B_Sp3_front.png|blender|-b -t 7 --python-exit-code 1 -P code\render.py -- out\s2r\body_p1.npz p2 out\s2r\p1B_Sp3.npz {R}\out\s2r\p1B_Sp3_front.png view=front color=0.42,0.36,0.27
+r2mask_p1B_Sp3|{R}\out\s2r\p1B_Sp3_truth.json|blender|-b -t 7 --python-exit-code 1 -P code\render.py -- out\s2r\body_p1.npz p2 out\s2r\p1B_Sp3.npz {R}\out\s2r\p1B_Sp3_mask.png view=front mask=1 truth=out\s2r\pat_B_Sp3.npz
+pat_B_Sp3|{R}\out\s2r\pat_B_Sp3.npz|python|code\pattern.py out\s2r\pat_B_Sp3.npz chest=60 shoulder=52 neck=19.5 armhole=27 bicep=46 cuff=42 length=72 sleeve=27
+r2sim_p2B_Sp3|{R}\out\s2r\p2B_Sp3.json|blender|-b -t 7 --python-exit-code 1 -P code\sim.py -- out\s2r\body_p2.npz p2 out\s2r\pat_B_Sp3.npz out\s2r\p2B_Sp3
+r2front_p2B_Sp3|{R}\out\s2r\p2B_Sp3_front.png|blender|-b -t 7 --python-exit-code 1 -P code\render.py -- out\s2r\body_p2.npz p2 out\s2r\p2B_Sp3.npz {R}\out\s2r\p2B_Sp3_front.png view=front color=0.42,0.36,0.27
+r2mask_p2B_Sp3|{R}\out\s2r\p2B_Sp3_truth.json|blender|-b -t 7 --python-exit-code 1 -P code\render.py -- out\s2r\body_p2.npz p2 out\s2r\p2B_Sp3.npz {R}\out\s2r\p2B_Sp3_mask.png view=front mask=1 truth=out\s2r\pat_B_Sp3.npz
+measure_all|{R}\out\none|python|code\measure.py out\s2r p1A p2A p1B p2B
+sheet_all|{R}\out\s2r\sheet_all.jpg|python|code\sheet.py out\s2r\sheet_all.jpg 6 0.45 out\s2r\p1A_Lm3_front.png out\s2r\p1A_base_front.png out\s2r\p1A_Lp3_front.png out\s2r\p1A_Lp6_front.png out\s2r\p1A_Sm3_front.png out\s2r\p1A_Sp3_front.png out\s2r\p2A_Lm3_front.png out\s2r\p2A_base_front.png out\s2r\p2A_Lp3_front.png out\s2r\p2A_Lp6_front.png out\s2r\p2A_Sm3_front.png out\s2r\p2A_Sp3_front.png out\s2r\p1B_Lm3_front.png out\s2r\p1B_base_front.png out\s2r\p1B_Lp3_front.png out\s2r\p1B_Lp6_front.png out\s2r\p1B_Sm3_front.png out\s2r\p1B_Sp3_front.png out\s2r\p2B_Lm3_front.png out\s2r\p2B_base_front.png out\s2r\p2B_Lp3_front.png out\s2r\p2B_Lp6_front.png out\s2r\p2B_Sm3_front.png out\s2r\p2B_Sp3_front.png

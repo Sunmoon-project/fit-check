@@ -1,0 +1,15 @@
+hydra-core==1.3.8
+iopath==0.1.10
+mediapipe==1.5.0
+numpy==2.5.5
+pillow==13.0.0
+psutil==7.2.2
+# SAM-2: 공식 저장소(facebookresearch/sam2)의 main.zip 으로 설치. sha256 은 models 문서 참고
+scikit-image==0.26.0
+scipy==1.18.1
+torch==2.16.0+cpu
+torchvision==0.29.2+cpu
+c6748b1253a99067ef71f7e26ca71096cd449baefa8f101900ea23016507e0e0 *models/multiclass.tflite
+5134a3aad27a58b93da0088d431f366da362b44e3ccfbe3462b3827a839011b1 *models/pose_full.task
+7402e0d864fa82708a20fbd15bc84245c2f26dff0eb43a4b5b93452deb34be69 *models/sam2.1_hiera_tiny.pt
+ee2376bdd18ee951f616c151f26fefd4339ab6a20402f93772b5cec06952b747 *sam2.zip

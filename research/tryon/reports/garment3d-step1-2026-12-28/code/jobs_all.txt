@@ -1,0 +1,14 @@
+body|{R}\out\body_m1.npz|python|code\body.py out\body_m1.npz height=174 gender=0
+sim_tee_L70|{R}\out\tee_L70.json|blender|-b -t 7 -P code\sim.py -- out\body_m1.npz p1 out\t70.npz out\tee_L70
+sim_tee_L73|{R}\out\tee_L73.json|blender|-b -t 7 -P code\sim.py -- out\body_m1.npz p1 out\t73.npz out\tee_L73
+ren_tee_L70_front|{R}\out\tee_L70_front.png|blender|-b -t 7 -P code\render.py -- out\body_m1.npz p1 out\tee_L70.npz {R}\out\tee_L70_front.png view=front
+ren_tee_L70_mask|{R}\out\tee_L70_mask.png|blender|-b -t 7 -P code\render.py -- out\body_m1.npz p1 out\tee_L70.npz {R}\out\tee_L70_mask.png view=front mask=1
+ren_tee_L73_front|{R}\out\tee_L73_front.png|blender|-b -t 7 -P code\render.py -- out\body_m1.npz p1 out\tee_L73.npz {R}\out\tee_L73_front.png view=front
+ren_tee_L73_mask|{R}\out\tee_L73_mask.png|blender|-b -t 7 -P code\render.py -- out\body_m1.npz p1 out\tee_L73.npz {R}\out\tee_L73_mask.png view=front mask=1
+hem_tee_L70_tee_L73|{R}\out\none|python|code\hem.py out\tee_L70.json out\tee_L70_mask.png out\tee_L73.json out\tee_L73_mask.png
+ren_tee_L70_threeq|{R}\out\tee_L70_threeq.png|blender|-b -t 7 -P code\render.py -- out\body_m1.npz p1 out\tee_L70.npz {R}\out\tee_L70_threeq.png view=threeq
+ren_tee_L73_threeq|{R}\out\tee_L73_threeq.png|blender|-b -t 7 -P code\render.py -- out\body_m1.npz p1 out\tee_L73.npz {R}\out\tee_L73_threeq.png view=threeq
+ren_tee_L70_back|{R}\out\tee_L70_back.png|blender|-b -t 7 -P code\render.py -- out\body_m1.npz p1 out\tee_L70.npz {R}\out\tee_L70_back.png view=back
+sim_repeat_L70|{R}\out\repeat_L70.json|blender|-b -t 7 -P code\sim.py -- out\body_m1.npz p1 out\t70.npz out\repeat_L70
+sim_pants2_L70|{R}\out\pants2_L70.json|blender|-b -t 7 -P code\sim.py -- out\body_m1.npz p2 out\t70.npz out\pants2_L70
+ren_pants2|{R}\out\pants2_L70_front.png|blender|-b -t 7 -P code\render.py -- out\body_m1.npz p2 out\pants2_L70.npz {R}\out\pants2_L70_front.png view=front
