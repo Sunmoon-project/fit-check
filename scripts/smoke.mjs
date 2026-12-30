@@ -5380,7 +5380,8 @@ test('사이즈표 DB: 사이즈표가 없거나 상품 단서가 없으면 저�
   assert.equal(toEntry(rec({ sizeChart: { rows: [] } })), null)
   assert.equal(toEntry({ sizeChart: CHART }), null, '주소·품번·모델명이 없음')
   const withExtra = chartRecordFromProduct({ name: '재킷', category: 'outer', url: 'https://shop.example/p/5', reviews: [{ text: 'SECRETREVIEW' }], height: 175, sizeChart: CHART, targetGender: { gender: 'male' } })
-  const e = toEntry({ ...withExtra, reviews: [{ text: 'SECRETREVIEW' }], profile: { height: 175 } })
+  // 저장 시각을 고정해요. 현재 시각의 숫자에 175가 들어가면 값이 새지 않아도 실패해요
+  const e = toEntry({ ...withExtra, reviews: [{ text: 'SECRETREVIEW' }], profile: { height: 175 } }, 1000)
   const json = JSON.stringify(e)
   assert.ok(!json.includes('SECRETREVIEW') && !json.includes('175') && !/reviews|profile/.test(json))
   assert.equal(e.gender, 'male')
