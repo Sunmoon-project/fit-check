@@ -1,0 +1,13 @@
+huggingface_hub==2.8.0
+hydra-core==1.3.8
+iopath==0.1.10
+mediapipe==1.5.0
+numpy==2.5.5
+pillow==13.0.0
+safetensors==0.8.0
+# SAM-2: 공식 저장소(facebookresearch/sam2)의 main.zip 으로 설치. sha256 은 models 문서 참고
+scipy==1.18.1
+tokenizers==0.23.3
+torch==2.16.0+cpu
+torchvision==0.29.2+cpu
+transformers==5.27.1
